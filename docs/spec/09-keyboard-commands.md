@@ -652,22 +652,7 @@ Under D29 these files defer to this one. Each item is an exact edit; none is mad
 
 ### 11-menus.md
 
-1. **App menu, Pause Agents / Resume Agents:** ⌘ shortcut `⇧⌘.`, command `agents.toggle_pause`.
-2. **File › Save Attachments…:** ⌘ shortcut `⌥⇧⌘S` (06).
-3. **View, Expand All / Collapse All Messages:** remove `⌥⌘→` / `⌥⌘←` (they are Next / Previous Account); keep `;` and `:`.
-4. **Go menu:** remove every `⌘1`–`⌘9` view shortcut. Set the Key column to: Inbox (rename from Important) `G I`, Other `G O`, Notifications `G N`, Marketing (replaces Feed) `G P`, Screener `G Y` (not `G E`), Starred `G S`, Drafts `G D`, Sent `G T`, Agent Drafts `G A`, Done — All Mail `G E` (not `G M`), Muted `G M` (new), Outbox `G Q` (new), Attachments `G F` (new), Snoozed `G Z`, Go to Label or View `G L` with no ⌘ shortcut (`⇧⌘L` is Send Later in compose). Remove the Critical item (Critical is the pinned band of every inbox view, 03).
-5. **Go › Account ▸ each account:** `⌃1`–`⌃9` → `⌘1`–`⌘9` (`⌃1`–`⌃9` switch Spaces). **All Accounts:** `⌃0` → `⌘0`, enabled always.
-6. **Message menu:** Mute `M` → `⇧M`. Replace "Mark as Critical / Not Critical `⇧C`" with "Classify ▸ Critical `⇧C 1`, Important `⇧C 2`, Notifications `⇧C 3`, Marketing `⇧C 4`, Always for This Sender `⇧C S`". Screener ▸ Allow `Y`, Screen Out `N` (not `X`); remove Send to Feed (`⇧F`). Approve Agent Draft `⏎`; replace Reject Agent Draft `⌫` with Discard Agent Draft `⌫` / `#`, and add Edit Agent Draft `I` and Reject Agent Draft with Reason… `⇧⌫`.
-7. **Mailbox › Account ▸ Re-authenticate…:** Key `⇧R`.
-8. **Window menu:** Message Viewer loses `⌘0` (now All Accounts); Agent Drafts Review loses `⌥⌘D` (the system Dock toggle) and shows `G A` instead.
-9. **Message-row context menu:** Mute `M` → `⇧M`; Mark as Critical `⇧C` → Classify ▸ `⇧C 1`–`⇧C 4`; "Allow Sender, Block Sender, Send to Feed" → "Allow Sender, Screen Out Sender".
-10. **Account context menu:** "the same as ⌃1–⌃9" → "the same as ⌘1–⌘9".
-11. **Windows mapping, modifier translation:** replace "`⌃⌘` becomes `Ctrl+Win` … otherwise it falls back to `Ctrl+Alt`" with "No Windows default uses `Ctrl+Win` or `Ctrl+Alt`; every `⌃⌘` and `⌥⌘` binding has an explicit Windows key in KEY's table."
-12. **Windows mapping table:** `⌃⌘S` → `Ctrl+Shift+E` (not `Ctrl+Shift+B`, which is Bcc in compose); Send row: `⌘⏎` → `Ctrl+Enter` and `⇧⌘D` → `Ctrl+Shift+D`. Add a line that KEY's table is authoritative for every other row.
-13. **Decisions table, Go shortcuts row:** replace with "`⌘0` all accounts, `⌘1`–`⌘9` accounts; views by `G` chords" (D23, D74), rejecting "`⌘1`–`⌘9` for views (Apple Mail's favourites) because D23 fixed accounts, and `⌃1`–`⌃9` because they switch Spaces".
-14. **REQ-MNU-13 Acceptance:** "with ⌃4" → "with ⌘4".
-15. **REQ-MNU-15 Acceptance:** "Raw Source Ctrl+Alt+U" → "Raw Source Ctrl+U".
-16. **REQ-MNU-16:** "listing every binding grouped by menu" → "listing every binding grouped as in REQ-KEY-14"; its Acceptance becomes "its section headings match REQ-KEY-14's categories, with the focused context's section first".
+Applied; verified by `--crossref` (`menu_mismatch=0`). The non-key items, Pause Agents `⇧⌘.`, the Windows modifier-translation text and the REQ-MNU-13/15/16 Acceptance wording, were each checked against the current 11 and are met.
 
 ### 10-window-layout.md
 
