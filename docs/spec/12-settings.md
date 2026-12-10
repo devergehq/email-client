@@ -162,7 +162,7 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 | Shortcut preset | Popup: Riffle / Superhuman | Riffle | `keyboard.preset` = `riffle` \| `superhuman` (09's key name and its two presets, D20) |
 | Single-key shortcuts | Toggle | on | `keyboard.single_keys`; off leaves only ⌘ shortcuts |
 | Chord timeout (`G` then `I`) | Slider 1000–2500 ms, 100 ms steps | 1500 ms | `keyboard.chord_timeout_ms` (09's 1,500 ms chord window for `G` and `Shift-C`; 09 D6 rejects 1000 ms as the default, and the range keeps 1000 ms as the shortest choice) |
-| Show shortcut bar | Toggle | on | `view.footer` (mirrors View › Show Shortcut Bar, command `riffle.view.footer`) |
+| Show shortcut bar | Toggle | on | `view.footer` (mirrors View › Show Shortcut Bar, command `riffle.view.shortcut_bar`, key per 09) |
 | Show shortcuts in tooltips | Toggle | on | `keyboard.tooltips` |
 | Shortcuts | Table with search: command, binding, conflict marker; click a binding to record a new one | the preset's map | saved to `keymap.json` as overrides only |
 | Conflicts | Info row per conflict | none | warns on duplicates and macOS-reserved combinations (KEY list) |

@@ -98,7 +98,7 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 - **New message (`riffle.compose`, `Cmd-N` in 09)** opens a separate compose window, cascading 24 pt from the last. Any number may be open. This matches Apple Mail and Mimestream, and it lets Patrick look things up in the main window while writing.
 - **Reply, Reply All and Forward** open **inline** at the bottom of the reader, under the message being replied to, as Superhuman and Gmail do. `riffle.compose.pop_out` (`Cmd-Shift-O` in 09, File › Open in Window) pops an inline draft out into a compose window with its content, cursor and attachments intact. Popping back in is not offered, to keep the draft-ownership rules simple.
 - **Stacked mode:** an inline reply takes the full width of the stacked reader.
-- **Full screen:** compose windows do not open a new Space. They appear as a centred 720 pt card over a 48 % scrim inside the full-screen window (`Compose — New Message` frame, card style), dismissed with `riffle.compose.close` (`Cmd-W` in 09).
+- **Full screen:** compose windows do not open a new Space. They appear as a centred 720 pt card over a 48 % scrim inside the full-screen window (`Compose — New Message` frame, card style), dismissed with `riffle.compose.close` (`Esc` in 09). The card is not a window, so `⌘W` (`window.close`) does not dismiss it.
 - **Closing:** closing a compose window or inline reply with content saves it as a Gmail draft, with no prompt (Mimestream behaviour). An empty draft is discarded silently. `riffle.compose.discard` (`Cmd-Shift-Delete` in 09) discards a draft, with an undo toast that stays for the Settings value (default 5 s, matching REQ-TRI-26).
 - Send, undo-send and signature rules are in CMP; the window only hosts them.
 

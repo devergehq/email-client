@@ -79,7 +79,7 @@ Compose-only items (Send, Attach, the Format menu) are disabled outside compose 
 | — | | | | |
 | Add Account… | `riffle.account.add` † | | | always |
 | — | | | | |
-| Page Setup… | `system` | ⇧⌘P | | *reader* (09 keeps `Cmd-Shift-P` for this item, which is why HTML preview is `⌥⌘P`) |
+| Page Setup… | `system` | | | *reader* |
 | Print… | `riffle.print` | ⌘P | | *reader* |
 
 ## Edit
