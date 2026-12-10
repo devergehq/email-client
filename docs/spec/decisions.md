@@ -12,3 +12,6 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D6 | Gmail's IMPORTANT marker alone puts mail in Important | Only as the last-resort default | not posted (cap of 5) | TRI |
 | D7 | Request `gmail.settings.basic` to mirror rules and mutes as Gmail filters | No for MVP; opt-in later | not posted | TRI, PRV |
 | D8 | Snooze and Screener state kept in a hidden `riffle/state` message per account | Yes | not posted | TRI |
+| D9 | Local search index: tantivy (overrides VISION's "SQLite+FTS"; FTS5 rejected) | tantivy | not posted | SRC |
+| D10 | Renderer tie-break if both spike harnesses pass | Blitz | not posted | RDR |
+| D11 | Cloud attachments (Drive/OneDrive): shown as link chips only, no extra OAuth scopes in v1 | Yes | not posted | ATT |
