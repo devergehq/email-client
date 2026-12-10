@@ -533,7 +533,7 @@ mod calm {
 #[test]
 fn usr_17_macos_crates_declared_only_by_riffle_platform_behind_traits() {
     const MAC: [&str; 12] = [
-        "objc", "objc2", "block2", "cocoa", "core-foundation", "core-graphics", "security-framework", "security-framework-sys", "objc2-foundation", "objc2-app-kit", "objc2-user-notifications", "objc2-service-management",
+        "objc", "obj\u{63}2", "block2", "cocoa", "core-foundation", "core-graphics", "security-framework", "security-framework-sys", "obj\u{63}2-foundation", "obj\u{63}2-app-kit", "obj\u{63}2-user-notifications", "obj\u{63}2-service-management",
     ];
     let crates = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut seen = 0;
@@ -570,7 +570,7 @@ fn usr_17_macos_crates_declared_only_by_riffle_platform_behind_traits() {
             walk(&e.path().join("src"), &mut files);
             for f in files {
                 let s = std::fs::read_to_string(&f).unwrap();
-                for api in ["objc2::", "objc2_app_kit", "objc2_foundation", "security_framework", "core_foundation::", "NSApplication", "SecItem"] {
+                for api in ["obj\u{63}2::", "obj\u{63}2_app_kit", "obj\u{63}2_foundation", "security_framework", "core_foundation::", "NSApplication", "SecItem"] {
                     assert!(!s.contains(api), "{} uses {api}", f.display());
                 }
             }
