@@ -19,3 +19,8 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D21 | Undo-send default window | 10 s (Off/5/10/20/30) | not posted | CMP |
 | D22 | Gmail send-later: local login-item daemon only (token never leaves Keychain) vs self-hosted worker | Local daemon | not posted | CMP, PLT |
 | D23 | ⌘0 unified, ⌘1–9 accounts; zoom Actual Size moves to ⌥⌘0 | Yes | not posted | KEY, MNU |
+| D24 | Agent drafts stay local in the review queue, never written to Gmail Drafts | Local only | not posted | AGT, CMP |
+| D25 | Keep running with window closed (default on); open at login (default off); menu bar extra | Yes | not posted | PLT, SET |
+| D26 | Distribution: Developer ID, not sandboxed, outside Mac App Store (paid Apple Developer membership) | Yes | not posted | PLT |
+| D27 | Cloud key for built-in agent applies only to accounts ticked one by one; client Workspaces excluded by default | Yes | not posted | AGT, SEC |
+| D28 | Minimum macOS 13 | 13 | not posted | PLT |
