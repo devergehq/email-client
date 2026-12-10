@@ -33,12 +33,18 @@ fn scheduled(id: &str, due_at_ms: i64) -> ScheduledSend {
 fn plt_25_sendd_binary_exits_within_1s_without_opening_store_while_app_holds_lock() {
     let dir = tempfile::tempdir().unwrap();
     let _app = WriterLock::try_acquire(dir.path()).unwrap().expect("the app's lock");
+    let launch = || {
+        Command::new(env!("CARGO_BIN_EXE_riffle-sendd"))
+            .env("RIFFLE_STORE_DIR", dir.path())
+            .env("HOME", dir.path())
+            .output()
+            .unwrap()
+    };
+    // The first exec of a freshly linked binary includes macOS's one-off code assessment
+    // (syspolicyd), which is not riffle-sendd's time; launch once before measuring.
+    assert!(launch().status.success());
     let start = Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_riffle-sendd"))
-        .env("RIFFLE_STORE_DIR", dir.path())
-        .env("HOME", dir.path())
-        .output()
-        .unwrap();
+    let out = launch();
     let elapsed = start.elapsed();
     assert!(out.status.success(), "{out:?}");
     assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
