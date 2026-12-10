@@ -1,0 +1,323 @@
+//! Appearance tokens (13 APP).
+
+use riffle_app::state::layout::WindowKind;
+use riffle_app::theme::color::{contrast, delta_e00, in_critical_band, Rgba};
+use riffle_app::theme::dark_html::{present, DarkHtmlSetting, OriginalToggles, Presentation};
+use riffle_app::theme::tokens::*;
+use riffle_app::theme::*;
+use riffle_app::settings::Settings;
+use std::path::{Path, PathBuf};
+
+fn themes() -> Vec<Theme> {
+    let mut v = Vec::new();
+    for set in ACCENT_SETS.iter() {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            v.push(Theme { appearance, accent: set, ..Theme::default() });
+        }
+    }
+    v
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            walk(&p, out)
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p)
+        }
+    }
+}
+
+#[test]
+fn app_01_no_literal_colours_outside_theme() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+    let mut hits = Vec::new();
+    for f in files.iter().filter(|f| !f.starts_with(src.join("theme"))) {
+        let text = std::fs::read_to_string(f).unwrap();
+        let b = text.as_bytes();
+        for i in 0..b.len() {
+            if b[i] == b'#' && i + 7 <= b.len() && b[i + 1..i + 7].iter().all(|c| c.is_ascii_hexdigit()) {
+                hits.push(format!("{}: {}", f.display(), &text[i..i + 7]));
+            }
+        }
+        if text.contains("rgb(") {
+            hits.push(format!("{}: rgb(", f.display()));
+        }
+    }
+    assert!(files.len() > 15);
+    assert!(hits.is_empty(), "{hits:#?}");
+}
+
+#[test]
+fn app_02_app_03_system_appearance_and_override() {
+    let mut s = Settings::default();
+    assert_eq!(s.theme, ThemeMode::System);
+    assert_eq!(s.theme.resolve(Appearance::Dark), Appearance::Dark);
+    assert_eq!(s.theme.resolve(Appearance::Light), Appearance::Light);
+    s.theme = ThemeMode::Dark;
+    let dir = std::env::temp_dir().join(format!("riffle-app03-{}", std::process::id()));
+    s.save(&dir).unwrap();
+    let back = Settings::load(&dir);
+    assert_eq!(back.theme.resolve(Appearance::Light), Appearance::Dark, "dark wins over system light after relaunch");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn app_04_app_07_contrast_for_every_set_and_theme() {
+    let mut lowest_text = f64::MAX;
+    let mut lowest_non_text = f64::MAX;
+    let mut fails = Vec::new();
+    for t in themes() {
+        for (fg, surfaces, min) in USAGE_MATRIX {
+            for s in surfaces.iter() {
+                let r = contrast(t.any(fg).unwrap(), t.any(s).unwrap());
+                if *min >= 4.5 { lowest_text = lowest_text.min(r) } else { lowest_non_text = lowest_non_text.min(r) }
+                if r < *min {
+                    fails.push(format!("{} {:?} {fg} on {s}: {r:.2}", t.accent.name, t.appearance));
+                }
+            }
+        }
+        for (fg, bg, min) in OWN_FILL_PAIRS {
+            let r = contrast(t.any(fg).unwrap(), t.any(bg).unwrap());
+            lowest_text = lowest_text.min(r);
+            if r < *min {
+                fails.push(format!("{fg} on {bg}: {r:.2}"));
+            }
+        }
+        for i in 0..8 {
+            for s in ACCOUNT_MARKER_SURFACES {
+                let r = contrast(t.account_color(i), t.any(s).unwrap());
+                lowest_non_text = lowest_non_text.min(r);
+                if r < 3.0 {
+                    fails.push(format!("account {i} on {s}: {r:.2}"));
+                }
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{fails:#?}");
+    assert!((lowest_text - 4.72).abs() < 0.01, "lowest text {lowest_text:.3}");
+    assert!((lowest_non_text - 3.08).abs() < 0.01, "lowest non-text {lowest_non_text:.3}");
+    // Follow system accent.
+    let pick = |a| AccentChoice::FollowSystem.resolve(a).name;
+    assert_eq!(pick(SystemAccent::Red), "Pink");
+    assert_eq!(pick(SystemAccent::Orange), "Graphite");
+    assert_eq!(pick(SystemAccent::Yellow), "Graphite");
+    assert_eq!(ACCENT_SETS.len(), 8);
+    assert_eq!(ACCENT_SETS[0].name, "Riffle Blue");
+}
+
+#[test]
+fn app_05_critical_hue_band_only_in_critical_tokens() {
+    let mut inband = std::collections::BTreeSet::new();
+    for t in STATIC_TOKENS {
+        for c in [t.light, t.dark] {
+            if in_critical_band(c) {
+                inband.insert(t.name);
+            }
+        }
+    }
+    for s in ACCENT_SETS.iter() {
+        for c in [s.light_fill, s.light_selected, s.dark_fill, s.dark_text, s.dark_selected] {
+            assert!(!in_critical_band(c), "accent set {}", s.name);
+        }
+    }
+    for a in ACCOUNT_COLORS.iter() {
+        assert!(!in_critical_band(a.light) && !in_critical_band(a.dark), "account {}", a.name);
+    }
+    let want: std::collections::BTreeSet<&str> = ["critical.text", "critical.bar", "danger.fill", "bg.critical.tint"].into_iter().collect();
+    assert_eq!(inband, want);
+}
+
+#[test]
+fn app_06_accent_reaches_views_only_through_five_roles() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+    for f in files.iter().filter(|f| !f.starts_with(src.join("theme"))) {
+        let text = std::fs::read_to_string(f).unwrap();
+        for name in ["\"accent.fill\"", "\"accent.text\"", "\"focus.ring\"", "\"unread.dot\"", "\"bg.row.selected\""] {
+            assert!(!text.contains(name), "{} names {name} directly", f.display());
+        }
+    }
+    // No account dot is mistakable for the accent: ΔE00 > 5 in every set and theme.
+    for t in themes() {
+        for i in 0..8 {
+            for role in [AccentRole::DefaultButton, AccentRole::Link] {
+                let d = delta_e00(t.account_color(i), t.accent(role));
+                assert!(d > 5.0, "account {i} vs {} {:?}: {d:.1}", t.accent.name, role);
+            }
+        }
+    }
+}
+
+#[test]
+fn app_08_three_accounts_get_cyan_ochre_orchid_with_labels() {
+    use riffle_app::state::fixture::Builder;
+    let mb = Builder::default().account("me", "ME", "me@x").account("dev", "DEV", "dev@deverge.example").account("acme", "ACME", "a@x").build();
+    let names: Vec<&str> = mb.accounts.iter().map(|a| ACCOUNT_COLORS[a.color].name).collect();
+    assert_eq!(names, ["Cyan", "Ochre", "Orchid"]);
+    for a in &mb.accounts {
+        assert!((2..=4).contains(&a.short_label.chars().count()));
+    }
+    let row = riffle_app::views::main::a11y::row_label(&{
+        let mut b = Builder::default().account("dev", "DEV", "dev@deverge.example");
+        b = b.thread("dev", "t", "S", "s", riffle_core::class::MailClass::Important, &[]);
+        b.build()
+    }, &riffle_core::ids::ThreadId::new("t"));
+    assert!(row.contains("DEV"));
+}
+
+#[test]
+fn app_09_density_heights_and_fixed_toolbar() {
+    let mut t = Theme::default();
+    let mut rows = Vec::new();
+    for d in Density::ALL {
+        t.density = d;
+        let m = t.metrics();
+        rows.push(m.list_row_height);
+        assert_eq!(m.toolbar_height, 52.0);
+    }
+    assert_eq!(rows, vec![32.0, 56.0, 76.0]);
+    assert_eq!(Theme::default().density, Density::Comfortable);
+    let t = Theme { font_size: 18.0, ..Theme::default() };
+    let m = t.metrics();
+    assert_eq!(m.list_row_height, 78.0);
+    let need = t.font("font.list.subject").line + m.snippet_lines as f32 * t.font("font.list.snippet").line;
+    assert!(need <= m.list_row_height, "{need} > {}", m.list_row_height);
+}
+
+#[test]
+fn app_10_system_ui_and_mono_fonts() {
+    let t = Theme { windows: false, ..Theme::default() };
+    assert_eq!(t.font("font.list.subject").family, ".SystemUIFont");
+    let mono = t.font("font.mono");
+    assert_eq!((mono.family, mono.fallback), ("SF Mono", Some("Menlo")));
+    let w = Theme { windows: true, ..Theme::default() };
+    assert_eq!(w.font("font.ui").family, "Segoe UI Variable");
+}
+
+#[test]
+fn app_11_font_size_scales_tokens() {
+    let t = Theme { font_size: 16.0, ..Theme::default() };
+    assert_eq!(t.font("font.list.subject").size, 16.0);
+    let body = t.font("font.reader.body").size;
+    assert!((body - 17.2).abs() < 0.05, "{body}");
+    assert_eq!(t.font("font.list.subject").line, (18.0f32 * 16.0 / 13.0).round());
+    assert_eq!(Theme { font_size: 40.0, ..Theme::default() }.scale(), 18.0 / 13.0);
+}
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
+}
+
+#[test]
+fn app_12_dark_mode_adapt_branches() {
+    let t = Theme { appearance: Appearance::Dark, ..Theme::default() };
+    match present(&t, DarkHtmlSetting::Adapt, Some(&fixture("dark-mq.eml")), false) {
+        Presentation::OwnDarkScheme { background, text } => {
+            assert_eq!(background, Some(Rgba::hex(0x101010)));
+            assert_eq!(text, Some(Rgba::hex(0xEEEEEE)));
+        }
+        p => panic!("{p:?}"),
+    }
+    match present(&t, DarkHtmlSetting::Adapt, Some(&fixture("plain.eml")), false) {
+        Presentation::ThemeColours { text, background, .. } => {
+            assert_eq!(text, t.c("text.primary"));
+            assert_eq!(background, t.c("bg.window"));
+        }
+        p => panic!("{p:?}"),
+    }
+    // Branded: unchanged on a white card; nothing is inverted.
+    assert_eq!(present(&t, DarkHtmlSetting::Adapt, Some(&fixture("branded-bg.eml")), false), Presentation::PaperCard { card: Rgba::hex(0xFFFFFF) });
+}
+
+#[test]
+fn app_13_per_message_original_toggle() {
+    let t = Theme { appearance: Appearance::Dark, ..Theme::default() };
+    let mut o = OriginalToggles::default();
+    o.toggle("A");
+    assert!(o.is_original("A") && !o.is_original("B"));
+    let html = fixture("plain.eml");
+    assert!(matches!(present(&t, DarkHtmlSetting::Adapt, Some(&html), o.is_original("A")), Presentation::PaperCard { .. }));
+    assert!(matches!(present(&t, DarkHtmlSetting::Adapt, Some(&html), o.is_original("B")), Presentation::ThemeColours { .. }));
+    o.toggle("A");
+    assert!(!o.is_original("A"));
+}
+
+#[test]
+fn app_15_increase_contrast_token_set() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let t = Theme { appearance, high_contrast: true, ..Theme::default() };
+        assert_eq!(t.c("border.subtle"), t.c("text.secondary"), "dividers");
+        let r = contrast(t.c("text.tertiary"), t.c("bg.window"));
+        assert!(r >= 5.8, "{appearance:?} timestamps {r:.2}");
+    }
+}
+
+#[test]
+fn app_17_account_colours_distinct_from_accents_and_critical() {
+    let mut lo_blue = f64::MAX;
+    let mut lo_alt = f64::MAX;
+    let mut lo_crit = f64::MAX;
+    for dark in [false, true] {
+        let crit = STATIC_TOKENS.iter().find(|t| t.name == "critical.text").map(|t| if dark { t.dark } else { t.light }).unwrap();
+        for a in ACCOUNT_COLORS.iter() {
+            let c = if dark { a.dark } else { a.light };
+            assert!(!in_critical_band(c));
+            lo_crit = lo_crit.min(delta_e00(c, crit));
+            for (i, s) in ACCENT_SETS.iter().enumerate() {
+                let vals: Vec<Rgba> = if dark { vec![s.dark_fill, s.dark_text, s.dark_selected] } else { vec![s.light_fill, s.light_selected] };
+                for v in vals {
+                    let d = delta_e00(c, v);
+                    if i == 0 { lo_blue = lo_blue.min(d) } else { lo_alt = lo_alt.min(d) }
+                }
+            }
+        }
+    }
+    assert!(lo_blue >= 20.0 && lo_alt >= 10.0 && lo_crit >= 20.0, "{lo_blue:.1} {lo_alt:.1} {lo_crit:.1}");
+    assert!((lo_blue - 22.7).abs() < 0.1, "{lo_blue:.2}");
+    assert!((lo_alt - 10.4).abs() < 0.1, "{lo_alt:.2}");
+    assert!((lo_crit - 21.2).abs() < 0.1, "{lo_crit:.2}");
+}
+
+#[test]
+fn app_18_zoom_scales_reader_only() {
+    let t = Theme::default();
+    let z = Zoom::default().bigger().bigger();
+    assert!((z.reader_body(&t) - 16.8).abs() < 0.01, "{}", z.reader_body(&t));
+    assert_eq!(t.metrics().list_row_height, 56.0, "rows keep their height");
+    assert_eq!(z.reset().reader_body(&t), 14.0);
+    let mut lo = Zoom::default();
+    for _ in 0..20 {
+        lo = lo.smaller();
+    }
+    assert_eq!(lo.0, 50);
+    let mut hi = Zoom::default();
+    for _ in 0..40 {
+        hi = hi.bigger();
+    }
+    assert_eq!(hi.0, 300);
+    let _ = WindowKind::Viewer;
+}
+
+#[test]
+fn app_19_new_tokens_and_composites_resolve() {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let t = Theme { appearance, ..Theme::default() };
+        for n in ["bg.warning.tint", "bg.agent.tint", "bg.badge", "danger.fill", "danger.on", "critical.bar"] {
+            assert!(t.color(n).is_some(), "{n}");
+        }
+        for want in ["chip.critical", "banner.critical", "banner.warning", "marker.possibly_critical", "marker.new_sender", "button.destructive", "summary.block"] {
+            let (_, fgs, bg) = COMPOSITES.iter().find(|c| c.0 == want).unwrap_or_else(|| panic!("{want}"));
+            for f in fgs.iter() {
+                assert!(t.any(f).is_some(), "{want} {f}");
+            }
+            assert!(t.any(bg).is_some(), "{want} {bg}");
+        }
+        let (_, fg, bg) = COMPOSITES.iter().find(|c| c.0 == "chip.critical").unwrap();
+        assert_eq!((fg[0], *bg), ("critical.text", "bg.critical.tint"));
+    }
+}

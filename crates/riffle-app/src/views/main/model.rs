@@ -1,0 +1,1631 @@
+//! The state of one Riffle window, free of GPUI so every behaviour is
+//! testable directly. Keys, menu items, the palette and clicks all end in
+//! [`WindowModel::run`], the one command dispatcher (REQ-PLT-04).
+
+use crate::commands::{self, Category, UNSHIPPED};
+use crate::keymap::chord::{ChordState, KeyOutcome};
+use crate::keymap::user::KeymapIssue;
+use crate::keymap::{Contexts, Keymap, Stroke};
+use crate::menus::model::MenuState;
+use crate::menus::{AccountMenuInfo, Dynamic};
+use crate::palette::{self, Entry, EntryKind, Ranked, Usage};
+use crate::settings::Settings;
+use crate::state::compose::{ComposeFocus, Draft};
+use crate::state::layout::{Frame, Layout, Mode, ReaderPosition, WindowKind};
+use crate::state::session::{view_from_key, view_key, SavedWindow};
+use crate::state::mailbox::{Health, Mailbox, Provider, Row, View};
+use crate::state::text::TextBuffer;
+use crate::theme::dark_html::OriginalToggles;
+use crate::theme::{Appearance, Density, SystemAccent, Theme, ThemeMode, Zoom};
+use riffle_core::class::MailClass;
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::triage::TriageAction;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::time::Instant;
+
+/// State every window shares.
+pub struct Shared {
+    pub mailbox: Mailbox,
+    pub keymap: Keymap,
+    pub keymap_issues: Vec<KeymapIssue>,
+    pub settings: Settings,
+    pub usage: Usage,
+    pub system_appearance: Appearance,
+    pub system_accent: SystemAccent,
+    pub reduce_motion: bool,
+    pub high_contrast: bool,
+    pub default_mailto: bool,
+    /// Milliseconds since the epoch, for frecency.
+    pub now_ms: i64,
+}
+
+impl Shared {
+    pub fn new(mailbox: Mailbox, keymap: Keymap) -> Shared {
+        Shared {
+            mailbox,
+            keymap,
+            keymap_issues: vec![],
+            settings: Settings::default(),
+            usage: Usage::default(),
+            system_appearance: Appearance::Light,
+            system_accent: SystemAccent::Blue,
+            reduce_motion: false,
+            high_contrast: false,
+            default_mailto: false,
+            now_ms: 1_800_000_000_000,
+        }
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme {
+            appearance: self.settings.theme.resolve(self.system_appearance),
+            accent: self.settings.accent.resolve(self.system_accent),
+            density: self.settings.density,
+            font_size: self.settings.font_size,
+            high_contrast: self.high_contrast,
+            reduce_motion: self.reduce_motion,
+            windows: cfg!(target_os = "windows"),
+        }
+    }
+}
+
+pub type SharedRef = Rc<RefCell<Shared>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pane {
+    Sidebar,
+    List,
+    Reader,
+    Banner,
+    Search,
+    Compose,
+}
+
+/// Where a draft lives (10 "Compose: window and inline").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Placement {
+    Inline,
+    Window,
+    /// Centred card over a scrim inside a full-screen window (REQ-WIN-12).
+    Card,
+}
+
+#[derive(Clone, Debug)]
+pub struct ComposeHost {
+    pub draft: Draft,
+    pub placement: Placement,
+}
+
+/// What a window asks the app to do; drained by the GPUI layer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    OpenCompose(Box<Draft>),
+    OpenViewer,
+    OpenThread(ThreadId),
+    Close,
+    FocusOrigin,
+    OAuth(AccountId),
+    Settings,
+    ToggleFullScreen,
+    Minimize,
+    Quit,
+    AgentActivity,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dialog {
+    EmptyTrash { account: AccountId, label: String, count: u32 },
+    EmptySpam { account: AccountId, label: String, count: u32 },
+    MarkAllDone { critical: Vec<ThreadId>, others: Vec<ThreadId>, include_critical: bool },
+    Revoke { account: AccountId, address: String, typed: String },
+}
+
+impl Dialog {
+    pub fn title(&self) -> String {
+        match self {
+            Dialog::EmptyTrash { label, count, .. } => format!("Empty Trash for {label}? {count} messages will be deleted permanently."),
+            Dialog::EmptySpam { label, count, .. } => format!("Empty Spam for {label}? {count} messages will be deleted permanently."),
+            Dialog::MarkAllDone { critical, others, include_critical } => {
+                let n = others.len() + if *include_critical { critical.len() } else { 0 };
+                format!("Mark {n} threads done?")
+            }
+            Dialog::Revoke { address, .. } => format!("Revoke access and remove {address}? Type the address to confirm."),
+        }
+    }
+
+    /// "Also mark the N Critical threads done" (REQ-MNU-21).
+    pub fn checkbox(&self) -> Option<String> {
+        match self {
+            Dialog::MarkAllDone { critical, .. } if !critical.is_empty() => Some(format!("Also mark the {} Critical threads done", critical.len())),
+            _ => None,
+        }
+    }
+
+    pub fn confirm_enabled(&self) -> bool {
+        match self {
+            Dialog::Revoke { address, typed, .. } => typed == address,
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PaletteState {
+    pub query: TextBuffer,
+    pub entries: Vec<Entry>,
+    pub results: Vec<Ranked>,
+    pub cursor: usize,
+    /// The selection captured when the palette opened (REQ-KEY-09).
+    pub captured: Vec<ThreadId>,
+}
+
+impl PaletteState {
+    pub fn header(&self) -> Option<String> {
+        match self.captured.len() {
+            0 => None,
+            1 => Some("Acting on 1 thread".into()),
+            n => Some(format!("Acting on {n} threads")),
+        }
+    }
+
+    pub fn titles(&self) -> Vec<String> {
+        self.results.iter().map(|r| self.entries[r.index].title.clone()).collect()
+    }
+
+    pub fn row(&self, i: usize) -> Option<&Entry> {
+        self.results.get(i).map(|r| &self.entries[r.index])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverlayRow {
+    pub command: String,
+    pub title: String,
+    pub keys: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverlaySection {
+    pub title: String,
+    pub rows: Vec<OverlayRow>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ShortcutOverlay {
+    pub filter: TextBuffer,
+    /// The context focused when it opened.
+    pub context: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum Overlay {
+    Palette(Box<PaletteState>),
+    Shortcuts(ShortcutOverlay),
+}
+
+/// A banner over the mail (10 "Banners").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Banner {
+    pub account: Option<AccountId>,
+    pub text: String,
+    pub critical: bool,
+}
+
+pub struct WindowModel {
+    pub shared: SharedRef,
+    pub kind: WindowKind,
+    pub view: View,
+    pub filter: Vec<AccountId>,
+    pub focus: Pane,
+    pub overlay: Option<Overlay>,
+    pub cursor: usize,
+    pub selection: BTreeSet<ThreadId>,
+    pub layout: Layout,
+    pub width: f32,
+    pub height: f32,
+    /// Stacked mode with the thread open full width.
+    pub stacked_open: bool,
+    pub chord: ChordState,
+    pub search: TextBuffer,
+    pub compose: Option<ComposeHost>,
+    pub back: Vec<View>,
+    pub forward: Vec<View>,
+    /// Index of the first visible row.
+    pub scroll_top: usize,
+    pub original: OriginalToggles,
+    pub zoom: Zoom,
+    pub full_screen: bool,
+    pub dialog: Option<Dialog>,
+    pub toast: Option<String>,
+    pub requests: Vec<Request>,
+    /// Every command run, in order (the audit trail tests read).
+    pub ran: Vec<String>,
+    /// The thread a thread window shows.
+    pub thread: Option<ThreadId>,
+    /// "Approve first" style transient hint shown in the footer.
+    pub hint: Option<String>,
+    pub expanded_accounts: BTreeSet<AccountId>,
+    pub spellcheck: bool,
+    pub key_window: bool,
+    /// The saved frame to reopen at (REQ-WIN-20).
+    pub frame: Option<Frame>,
+    /// Feature areas, asked before the shell (see `crate::areas`).
+    pub areas: Vec<Box<dyn crate::areas::Area>>,
+}
+
+const LIST_PAGE: usize = 20;
+
+impl WindowModel {
+    pub fn new(shared: SharedRef, kind: WindowKind) -> WindowModel {
+        let (w, h) = kind.default_size();
+        let footer = shared.borrow().settings.footer;
+        WindowModel {
+            shared,
+            kind,
+            view: View::Inbox,
+            filter: vec![],
+            focus: if kind == WindowKind::Compose { Pane::Compose } else { Pane::List },
+            overlay: None,
+            cursor: 0,
+            selection: BTreeSet::new(),
+            layout: Layout { footer_visible: footer, ..Layout::default() },
+            width: w,
+            height: h,
+            stacked_open: false,
+            chord: ChordState::default(),
+            search: TextBuffer::default(),
+            compose: None,
+            back: vec![],
+            forward: vec![],
+            scroll_top: 0,
+            original: OriginalToggles::default(),
+            zoom: Zoom::default(),
+            full_screen: false,
+            dialog: None,
+            toast: None,
+            requests: vec![],
+            ran: vec![],
+            thread: None,
+            hint: None,
+            expanded_accounts: BTreeSet::new(),
+            spellcheck: true,
+            key_window: true,
+            frame: None,
+            areas: crate::areas::all(),
+        }
+    }
+
+    pub fn thread_window(shared: SharedRef, thread: ThreadId) -> WindowModel {
+        let mut m = WindowModel::new(shared, WindowKind::Thread);
+        m.thread = Some(thread);
+        m.focus = Pane::Reader;
+        m
+    }
+
+    pub fn compose_window(shared: SharedRef, draft: Draft) -> WindowModel {
+        let mut m = WindowModel::new(shared, WindowKind::Compose);
+        m.compose = Some(ComposeHost { draft, placement: Placement::Window });
+        m.focus = Pane::Compose;
+        m
+    }
+
+    /// What relaunch needs to reopen this window (REQ-WIN-05, REQ-WIN-20).
+    pub fn saved(&self, frame: Frame) -> SavedWindow {
+        let draft = self.compose.as_ref().map(|c| &c.draft);
+        SavedWindow {
+            kind: self.kind,
+            frame,
+            view: self.thread.as_ref().map(|t| format!("thread:{t}")).unwrap_or_else(|| view_key(&self.view)),
+            selection: self.focused_thread().map(|t| t.to_string()),
+            layout: self.layout.clone(),
+            draft_body: draft.map(|d| d.body.text.clone()),
+            draft_cursor: draft.map(|d| d.body.cursor).unwrap_or(0),
+            draft_account: draft.map(|d| d.account.to_string()),
+        }
+    }
+
+    pub fn restore(shared: SharedRef, w: &SavedWindow) -> WindowModel {
+        let mut m = match (w.kind, w.view.strip_prefix("thread:")) {
+            (WindowKind::Thread, Some(t)) => WindowModel::thread_window(shared, ThreadId::new(t)),
+            (WindowKind::Compose, _) => {
+                let account = AccountId::new(w.draft_account.clone().unwrap_or_default());
+                let mut d = Draft::new(account, None);
+                d.body = TextBuffer::new(w.draft_body.as_deref().unwrap_or(""));
+                d.body.set_cursor(w.draft_cursor);
+                WindowModel::compose_window(shared, d)
+            }
+            _ => {
+                let mut m = WindowModel::new(shared, WindowKind::Viewer);
+                m.view = view_from_key(&w.view);
+                m
+            }
+        };
+        m.layout = w.layout.clone();
+        m.frame = Some(w.frame);
+        if let Some(sel) = &w.selection {
+            if let Some(i) = m.rows().iter().position(|r| r.thread.as_str() == sel) {
+                m.cursor = i;
+            }
+        }
+        m
+    }
+
+    // ---- derived state -------------------------------------------------
+
+    pub fn rows(&self) -> Vec<Row> {
+        if let Some(t) = &self.thread {
+            let s = self.shared.borrow();
+            return s.mailbox.thread(t).map(|th| vec![Row { thread: t.clone(), account: th.account_id.clone(), critical_band: false }]).unwrap_or_default();
+        }
+        self.shared.borrow().mailbox.rows(&self.view, &self.filter)
+    }
+
+    pub fn focused_thread(&self) -> Option<ThreadId> {
+        if let Some(t) = &self.thread {
+            return Some(t.clone());
+        }
+        self.rows().get(self.cursor).map(|r| r.thread.clone())
+    }
+
+    /// The threads an action applies to: the selection, else the focused row.
+    pub fn targets(&self) -> Vec<ThreadId> {
+        if !self.selection.is_empty() {
+            return self.selection.iter().cloned().collect();
+        }
+        self.focused_thread().into_iter().collect()
+    }
+
+    pub fn mode(&self) -> Mode {
+        if self.kind != WindowKind::Viewer {
+            return Mode::ThreePane;
+        }
+        self.layout.mode(self.width)
+    }
+
+    /// The 09 context of the current focus.
+    pub fn context(&self) -> String {
+        if let Some(o) = &self.overlay {
+            return match o {
+                Overlay::Palette(_) => "Palette".into(),
+                Overlay::Shortcuts(_) => "Overlay".into(),
+            };
+        }
+        if self.dialog.as_ref().is_some_and(|d| matches!(d, Dialog::Revoke { .. })) {
+            return "TextInput".into();
+        }
+        match self.focus {
+            Pane::Search => "SearchText".into(),
+            Pane::Banner => "Banner".into(),
+            Pane::Compose => self.compose.as_ref().map(|c| c.draft.context()).unwrap_or("Compose").into(),
+            Pane::Reader => "Reader".into(),
+            Pane::List | Pane::Sidebar => self.view.list_context().into(),
+        }
+    }
+
+    pub fn banners(&self) -> Vec<Banner> {
+        let s = self.shared.borrow();
+        let mut out = Vec::new();
+        for issue in &s.keymap_issues {
+            out.push(Banner { account: None, text: issue.banner_text(), critical: false });
+        }
+        if !s.mailbox.online {
+            out.push(Banner { account: None, text: "You're offline. Changes are queued and sent when you reconnect.".into(), critical: false });
+        }
+        for a in &s.mailbox.accounts {
+            if !self.filter.is_empty() && !self.filter.contains(a.id()) {
+                continue;
+            }
+            match &a.health {
+                Health::AuthExpired => out.push(Banner {
+                    account: Some(a.id().clone()),
+                    text: format!("{}: sign-in expired. Press ⏎ to sign in again.", a.short_label),
+                    critical: true,
+                }),
+                Health::ProviderError { status, retry_in } => out.push(Banner {
+                    account: Some(a.id().clone()),
+                    text: format!("Gmail returned an error for {} ({status}). Retrying in {retry_in} s", a.account.email),
+                    critical: false,
+                }),
+                Health::RateLimited { paused_for } => out.push(Banner {
+                    account: Some(a.id().clone()),
+                    text: format!("Gmail is rate limiting {} (429). Retrying in {paused_for} s", a.account.email),
+                    critical: false,
+                }),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The window title (REQ-WIN-23): "Inbox · DEV — Riffle".
+    pub fn title(&self) -> String {
+        let s = self.shared.borrow();
+        if let Some(t) = &self.thread {
+            let subj = s.mailbox.thread(t).map(|t| t.subject.clone()).unwrap_or_default();
+            return format!("{subj} — Riffle");
+        }
+        if self.kind == WindowKind::Compose {
+            return "New Message — Riffle".into();
+        }
+        let mut t = self.view.title();
+        if !self.filter.is_empty() {
+            let labels: Vec<String> = self.filter.iter().filter_map(|a| s.mailbox.account(a)).map(|a| a.short_label.clone()).collect();
+            t = format!("{t} · {}", labels.join(", "));
+        }
+        format!("{t} — Riffle")
+    }
+
+    /// Footer hints for the focused pane, 4–7 of them, from the live keymap (REQ-WIN-13).
+    pub fn footer_hints(&self) -> Vec<String> {
+        let ctx = self.context();
+        let cmds: &[&str] = match ctx.as_str() {
+            "ComposeText" | "Compose" | "Autocomplete" | "QuoteBlock" => {
+                &["riffle.send", "riffle.send_and_done", "riffle.compose.attach", "riffle.compose.pop_out", "riffle.compose.close"]
+            }
+            "Reader" | "AttachmentStrip" => {
+                &["riffle.done", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.next_message", "riffle.palette"]
+            }
+            "SearchText" => &["riffle.search.run", "riffle.search.recent_next", "riffle.search.close", "riffle.palette"],
+            "Banner" => &["riffle.reauth_account", "riffle.focus_next_pane", "riffle.palette", "riffle.shortcuts"],
+            _ => &["riffle.done", "riffle.star", "riffle.reply", "riffle.open", "riffle.search", "riffle.palette"],
+        };
+        let s = self.shared.borrow();
+        let chain = Contexts::get().chain(&ctx);
+        cmds.iter()
+            .filter_map(|c| {
+                let b = s.keymap.bindings_for(c).into_iter().find(|b| chain.contains(&b.context))?;
+                Some(format!("{} {}", b.keys.display(s.keymap.platform), short_title(c)))
+            })
+            .take(7)
+            .collect()
+    }
+
+    /// The chord continuation hint, after 300 ms (REQ-KEY-07).
+    pub fn chord_hint(&self, now: Instant) -> Option<String> {
+        if !self.chord.hint_visible(now) {
+            return None;
+        }
+        let s = self.shared.borrow();
+        let conts = s.keymap.continuations(&self.context(), self.chord.prefix());
+        Some(conts.iter().map(|(k, c)| format!("{} {}", k.display(s.keymap.platform), short_title(c))).collect::<Vec<_>>().join("  "))
+    }
+
+    /// Footer right side: sync state, offline badge, last agent action.
+    pub fn footer_status(&self) -> String {
+        let s = self.shared.borrow();
+        let mut parts = Vec::new();
+        if !s.mailbox.online {
+            parts.push(format!("Offline · {} queued", s.mailbox.queue.len()));
+        } else if let Some(t) = s.mailbox.accounts.iter().filter_map(|a| a.last_sync.clone()).max() {
+            parts.push(format!("Synced {t}"));
+        }
+        for a in &s.mailbox.accounts {
+            if let Health::FirstSync { done, total } = a.health {
+                parts.push(format!("{}: syncing {done} of {total}", a.short_label));
+            }
+        }
+        if s.mailbox.agents_paused {
+            parts.push("Agents paused".into());
+        }
+        if let Some(a) = &s.mailbox.last_agent_action {
+            parts.push(a.clone());
+        }
+        parts.join(" · ")
+    }
+
+    /// 03's empty state lines (REQ-WIN-19), or none when the view has rows.
+    pub fn empty_state(&self) -> Option<Vec<String>> {
+        if !self.rows().is_empty() || self.kind != WindowKind::Viewer {
+            return None;
+        }
+        let s = self.shared.borrow();
+        let mut lines = vec![self.view.title(), "Nothing here".to_string()];
+        for a in s.mailbox.accounts.iter().filter(|a| self.filter.is_empty() || self.filter.contains(a.id())) {
+            match a.unhealthy_line() {
+                Some(l) => lines.push(l),
+                None => lines.push(format!("{} synced {}", a.short_label, a.last_sync.clone().unwrap_or_else(|| "never".into()))),
+            }
+        }
+        if self.view.is_inbox_view() {
+            let next = [View::Important, View::Other, View::Screener]
+                .into_iter()
+                .filter(|v| v != &self.view && !(self.view == View::Inbox && v == &View::Important))
+                .map(|v| (s.mailbox.count(&v, &self.filter), v))
+                .find(|(n, _)| *n > 0);
+            if let Some((n, v)) = next {
+                let key = v
+                    .go_to_command()
+                    .and_then(|c| s.keymap.bindings_for(c).into_iter().find(|b| b.keys.is_chord() || !b.keys.is_modifier_shortcut()).map(|b| b.keys.display(s.keymap.platform)))
+                    .unwrap_or_default();
+                lines.push(format!("{} has {n} · {key}", v.title()));
+            }
+        }
+        Some(lines)
+    }
+
+    /// Sidebar rows in order (REQ-WIN-22): (label, view or None for headings).
+    pub fn sidebar(&self) -> Vec<(String, Option<View>)> {
+        let s = self.shared.borrow();
+        let mut out: Vec<(String, Option<View>)> = Vec::new();
+        for v in View::SIDEBAR {
+            if v == View::Snoozed && UNSHIPPED.contains(&"riffle.go_to.snoozed") {
+                continue;
+            }
+            let label = match v {
+                View::Notifications | View::Marketing => format!("Other › {}", v.title()),
+                _ => v.title(),
+            };
+            out.push((label, Some(v)));
+        }
+        if s.mailbox.mcp_enabled {
+            out.push(("Agent Drafts".into(), Some(View::AgentDrafts)));
+        }
+        out.push(("Searches".into(), None));
+        for q in &s.mailbox.saved_searches {
+            out.push((q.clone(), Some(View::Search(q.clone()))));
+        }
+        for a in &s.mailbox.accounts {
+            let auth = if a.needs_reauth() { " ⚠ auth" } else { "" };
+            out.push((format!("{}{auth}", a.short_label), None));
+            if self.expanded_accounts.contains(a.id()) {
+                for f in ["Drafts", "Sent", "All Mail", "Spam", "Trash"].iter().map(|s| s.to_string()).chain(a.labels.iter().cloned()) {
+                    out.push((format!("{} › {f}", a.short_label), Some(View::Folder { account: a.id().clone(), folder: f })));
+                }
+            }
+        }
+        out
+    }
+
+    /// The account filter tokens beside the view title (REQ-WIN-23).
+    pub fn filter_tokens(&self) -> Vec<(String, usize)> {
+        let s = self.shared.borrow();
+        self.filter.iter().filter_map(|a| s.mailbox.account(a)).map(|a| (format!("● {} ×", a.short_label), a.color)).collect()
+    }
+
+    /// The menu predicate state (REQ-MNU-03, REQ-PLT-04).
+    pub fn menu_state(&self) -> MenuState {
+        let s = self.shared.borrow();
+        let mb = &s.mailbox;
+        let targets = self.targets();
+        let focused = self.focused_thread();
+        let reader = focused.is_some() && (self.focus == Pane::Reader || self.kind == WindowKind::Thread || self.layout.reader != ReaderPosition::Off);
+        let ctx = self.context();
+        let compose = self.compose.is_some() && self.focus == Pane::Compose;
+        let text_ctx = Contexts::get().in_text(&ctx);
+        let rows = self.rows();
+        let selected_account = focused.as_ref().and_then(|t| mb.thread(t)).map(|t| t.account_id.clone()).or_else(|| self.filter.first().cloned());
+        let acc = selected_account.as_ref().and_then(|a| mb.account(a));
+        let mut st = MenuState {
+            selection: if self.focus == Pane::Compose { 0 } else { targets.len() },
+            compose,
+            compose_text: compose && self.compose.as_ref().is_some_and(|c| c.draft.focus != ComposeFocus::Quote),
+            compose_inline: compose && self.compose.as_ref().is_some_and(|c| c.placement == Placement::Inline),
+            reader,
+            reader_focus: self.focus == Pane::Reader,
+            online: mb.online,
+            list_focus: self.focus == Pane::List,
+            in_inbox_or_other: matches!(self.view, View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing),
+            main_window: self.kind == WindowKind::Viewer,
+            window_key: self.key_window,
+            thread_window_key: self.kind == WindowKind::Thread,
+            windows_open: 1,
+            mcp_enabled: mb.mcp_enabled,
+            gmail_account: acc.is_some(),
+            thread_messages: focused.as_ref().map(|t| mb.thread_messages(t).len()).unwrap_or(0),
+            attachments: focused.as_ref().map(|t| mb.attachment_count(t) as usize).unwrap_or(0),
+            dark_mode: s.theme().dark(),
+            html_message: reader,
+            blocked_remote: false,
+            list_unsubscribe: false,
+            recipients: focused.as_ref().map(|t| mb.recipient_count(t)).unwrap_or(0),
+            active_find: false,
+            zoom_not_100: self.zoom != Zoom::default(),
+            accounts: mb.accounts.len(),
+            selected_account: acc.is_some(),
+            selected_account_online: mb.online && acc.is_some_and(|a| a.health == Health::Ok),
+            banner_account: mb.accounts.iter().any(|a| a.needs_reauth()),
+            trash_not_empty: acc.is_some_and(|a| a.trash > 0),
+            spam_not_empty: acc.is_some_and(|a| a.spam > 0),
+            view_unread: rows.iter().any(|r| mb.is_unread(&r.thread)),
+            inbox_view: self.view.is_inbox_view(),
+            view_threads: rows.len(),
+            search_active: matches!(self.view, View::Search(_)),
+            saved_searches: mb.saved_searches.len(),
+            screener_on: true,
+            possibly_critical: !mb.possibly_critical.is_empty(),
+            default_mailto: s.default_mailto,
+            at_top: self.scroll_top == 0,
+            list_has_more: rows.len() > self.scroll_top + LIST_PAGE,
+            history_back: !self.back.is_empty(),
+            history_forward: !self.forward.is_empty(),
+            last_message: true,
+            first_message: true,
+            selection_in_inbox: targets.iter().all(|t| mb.in_inbox(t)),
+            screener_sender: targets.iter().any(|t| mb.belongs(&View::Screener, t)),
+            agent_draft_selected: false,
+            draft_is_reply: self.compose.as_ref().is_some_and(|c| c.draft.reply_to.is_some()),
+            draft_has_recipient: self.compose.as_ref().is_some_and(|c| !c.draft.recipients.is_empty()),
+            undo: !mb.undo.is_empty(),
+            text_undo: text_ctx && self.text_buffer().is_some_and(|b| b.can_undo()),
+            redo: !mb.redo.is_empty(),
+            text_selection: false,
+            editable_focus: text_ctx,
+            quoted_lines_selected: false,
+        };
+        drop(s);
+        for a in &self.areas {
+            a.menu_state(self, &mut st);
+        }
+        st
+    }
+
+    pub fn dynamic(&self) -> Dynamic {
+        let s = self.shared.borrow();
+        let mb = &s.mailbox;
+        let f = self.focused_thread();
+        Dynamic {
+            sidebar_visible: !self.layout.sidebar_hidden,
+            footer_visible: self.layout.footer_visible,
+            reader: self.layout.reader,
+            density: s.settings.density,
+            theme: s.settings.theme,
+            starred: f.as_ref().is_some_and(|t| mb.is_starred(t)),
+            unread: f.as_ref().is_some_and(|t| mb.is_unread(t)),
+            muted: f.as_ref().is_some_and(|t| mb.is_muted(t)),
+            agents_paused: mb.agents_paused,
+            offline: !mb.online,
+            original_colours: false,
+            full_screen: self.full_screen,
+            undo_title: mb.undo_title(),
+            spellcheck: self.spellcheck,
+            plain_text: false,
+            account_sync_paused: false,
+            accounts: mb
+                .accounts
+                .iter()
+                .map(|a| AccountMenuInfo {
+                    id: a.id().to_string(),
+                    label: a.short_label.clone(),
+                    email: a.account.email.clone(),
+                    online_authorised: mb.online && a.health == Health::Ok,
+                    trash: a.trash,
+                    spam: a.spam,
+                    needs_reauth: a.needs_reauth(),
+                })
+                .collect(),
+        }
+    }
+
+    fn text_buffer(&self) -> Option<&TextBuffer> {
+        if let Some(Overlay::Palette(p)) = &self.overlay {
+            return Some(&p.query);
+        }
+        if let Some(Overlay::Shortcuts(o)) = &self.overlay {
+            return Some(&o.filter);
+        }
+        match self.focus {
+            Pane::Search => Some(&self.search),
+            Pane::Compose => self.compose.as_ref().map(|c| match c.draft.focus {
+                ComposeFocus::Recipients => &c.draft.recipients,
+                _ => &c.draft.body,
+            }),
+            _ => None,
+        }
+    }
+
+    // ---- keys ----------------------------------------------------------
+
+    /// Feed one keystroke. Returns whether Riffle consumed it.
+    pub fn key(&mut self, stroke: Stroke, now: Instant) -> bool {
+        self.chord.expire(now);
+        let ctx = self.context();
+        let outcome = {
+            let s = self.shared.borrow();
+            self.chord.press(&s.keymap, &ctx, stroke.clone(), now)
+        };
+        match outcome {
+            KeyOutcome::Run { command, keys, .. } => {
+                let arg = if command == "riffle.account.n" { keys.last().map(|s| s.key.clone()) } else { None };
+                self.run_arg(&command, arg.as_deref());
+                true
+            }
+            KeyOutcome::Pending | KeyOutcome::Swallowed => true,
+            KeyOutcome::Unhandled => self.unhandled(&stroke),
+        }
+    }
+
+    /// Typing and editing keys in text contexts; arrow navigation that 09
+    /// leaves to the field.
+    fn unhandled(&mut self, s: &Stroke) -> bool {
+        let ctx = self.context();
+        if !Contexts::get().in_text(&ctx) && ctx != "QuoteBlock" && ctx != "Overlay" {
+            return false;
+        }
+        if s.cmd || s.ctrl {
+            return false;
+        }
+        if s.key == "down" && ctx == "ComposeText" {
+            if let Some(c) = &mut self.compose {
+                if c.draft.focus == ComposeFocus::Body && c.draft.quote.is_some() {
+                    c.draft.focus = ComposeFocus::Quote;
+                    return true;
+                }
+            }
+            return false;
+        }
+        let text = match s.key.as_str() {
+            "backspace" => None,
+            "space" => Some(" ".to_string()),
+            k if k.chars().count() == 1 => Some(if s.shift { k.to_uppercase() } else { k.to_string() }),
+            _ => return false,
+        };
+        self.edit(text.as_deref());
+        true
+    }
+
+    /// Insert text (or backspace with `None`) into the focused field.
+    pub fn edit(&mut self, text: Option<&str>) {
+        let apply = |b: &mut TextBuffer| match text {
+            Some(t) => b.insert(t),
+            None => b.backspace(),
+        };
+        match &mut self.overlay {
+            Some(Overlay::Palette(p)) => {
+                apply(&mut p.query);
+                self.rerank();
+                return;
+            }
+            Some(Overlay::Shortcuts(o)) => {
+                apply(&mut o.filter);
+                return;
+            }
+            None => {}
+        }
+        if let Some(Dialog::Revoke { typed, .. }) = &mut self.dialog {
+            match text {
+                Some(t) => typed.push_str(t),
+                None => {
+                    typed.pop();
+                }
+            }
+            return;
+        }
+        match self.focus {
+            Pane::Search => apply(&mut self.search),
+            Pane::Compose => {
+                if let Some(c) = &mut self.compose {
+                    match text {
+                        Some(t) => c.draft.type_text(t),
+                        None => match c.draft.focus {
+                            ComposeFocus::Recipients => c.draft.recipients.backspace(),
+                            _ => c.draft.body.backspace(),
+                        },
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---- commands ------------------------------------------------------
+
+    pub fn run(&mut self, cmd: &str) -> bool {
+        self.run_arg(cmd, None)
+    }
+
+    /// Run a command by id. Unknown ids are refused; unshipped ones too
+    /// (REQ-MNU-08).
+    pub fn run_arg(&mut self, cmd: &str, arg: Option<&str>) -> bool {
+        if UNSHIPPED.contains(&cmd) {
+            return false;
+        }
+        self.ran.push(cmd.to_string());
+        let mut areas = std::mem::take(&mut self.areas);
+        let handled = areas.iter_mut().any(|a| a.run(self, cmd, arg));
+        self.areas = areas;
+        if handled {
+            return true;
+        }
+        self.hint = None;
+        let targets = self.targets();
+        match cmd {
+            "riffle.palette" => self.open_palette(),
+            "palette.close" | "overlay.close" => self.overlay = None,
+            "palette.next" => self.palette_move(1),
+            "palette.previous" => self.palette_move(-1),
+            "palette.run" | "palette.go_to" => self.palette_run(),
+            "riffle.shortcuts" => {
+                let context = self.context();
+                self.overlay = Some(Overlay::Shortcuts(ShortcutOverlay { filter: TextBuffer::default(), context }));
+            }
+            "riffle.next" => self.move_cursor(1),
+            "riffle.previous" => self.move_cursor(-1),
+            "riffle.first" => self.set_cursor(0),
+            "riffle.last" => {
+                let n = self.rows().len();
+                self.set_cursor(n.saturating_sub(1))
+            }
+            "riffle.select" => {
+                if let Some(t) = self.focused_thread() {
+                    if !self.selection.remove(&t) {
+                        self.selection.insert(t);
+                    }
+                }
+            }
+            "riffle.select_next" | "riffle.select_previous" => {
+                if let Some(t) = self.focused_thread() {
+                    self.selection.insert(t);
+                }
+                self.move_cursor(if cmd.ends_with("next") { 1 } else { -1 });
+                if let Some(t) = self.focused_thread() {
+                    self.selection.insert(t);
+                }
+            }
+            "riffle.select_all" => self.selection = self.rows().into_iter().map(|r| r.thread).collect(),
+            "riffle.open" => {
+                if self.focused_thread().is_some() {
+                    if self.mode() == Mode::Stacked {
+                        self.stacked_open = true;
+                    }
+                    self.focus = Pane::Reader;
+                }
+            }
+            "riffle.open_in_window" => {
+                if let Some(t) = self.focused_thread() {
+                    self.requests.push(Request::OpenThread(t));
+                }
+            }
+            "riffle.back" => {
+                if !self.selection.is_empty() {
+                    self.selection.clear();
+                } else if self.focus == Pane::Reader {
+                    self.stacked_open = false;
+                    self.focus = Pane::List;
+                }
+            }
+            "riffle.done" => self.triage(TriageAction::Done, targets),
+            "riffle.undone" => self.triage(TriageAction::MoveToInbox, targets),
+            "riffle.star" => self.triage(TriageAction::ToggleStar, targets),
+            "riffle.toggle_read" => {
+                let unread = targets.iter().any(|t| self.shared.borrow().mailbox.is_unread(t));
+                self.triage(if unread { TriageAction::MarkRead } else { TriageAction::MarkUnread }, targets)
+            }
+            "riffle.mute" => self.triage(TriageAction::Mute, targets),
+            "riffle.classify.critical" => self.triage(TriageAction::Reclassify(MailClass::Critical), targets),
+            "riffle.classify.important" => self.triage(TriageAction::Reclassify(MailClass::Important), targets),
+            "riffle.classify.notification" => self.triage(TriageAction::Reclassify(MailClass::Notification), targets),
+            "riffle.classify.marketing" => self.triage(TriageAction::Reclassify(MailClass::Marketing), targets),
+            "riffle.screener.allow" => self.triage(TriageAction::ScreenIn, targets),
+            "riffle.screener.block" => self.triage(TriageAction::ScreenOut, targets),
+            "riffle.trash" | "riffle.spam" => {
+                let label = if cmd == "riffle.trash" { Label::Trash } else { Label::Spam };
+                self.move_to(&targets, label);
+            }
+            "riffle.undo" => {
+                let t = self.shared.borrow_mut().mailbox.undo();
+                if let Some(t) = t {
+                    self.toast = Some(format!("Undid {t}"));
+                }
+                self.clamp_cursor();
+            }
+            "riffle.redo" => {
+                self.shared.borrow_mut().mailbox.redo();
+                self.clamp_cursor();
+            }
+            "text.undo" => {
+                self.text_undo(true);
+            }
+            "text.redo" => {
+                self.text_undo(false);
+            }
+            "riffle.next_split" | "riffle.previous_split" => {
+                const SPLITS: [View; 3] = [View::Important, View::Other, View::Screener];
+                let cur = if self.view == View::Inbox { View::Important } else { self.view.clone() };
+                let i = SPLITS.iter().position(|v| *v == cur).unwrap_or(0) as isize;
+                let d = if cmd.ends_with("next_split") { 1 } else { -1 };
+                let n = SPLITS[((i + d).rem_euclid(3)) as usize].clone();
+                self.go(n);
+            }
+            "riffle.focus_next_pane" => self.cycle_pane(1),
+            "riffle.focus_previous_pane" => self.cycle_pane(-1),
+            "riffle.account.all" => self.filter.clear(),
+            "riffle.account.n" => {
+                let n: usize = arg.and_then(|a| a.parse().ok()).unwrap_or(1);
+                let id = self.shared.borrow().mailbox.registry.shortcut_account(n as u8).map(|a| a.id.clone());
+                if let Some(id) = id {
+                    self.filter = vec![id];
+                    self.clamp_cursor();
+                }
+            }
+            "riffle.account.next" | "riffle.account.previous" => {
+                let ids: Vec<AccountId> = self.shared.borrow().mailbox.accounts.iter().map(|a| a.id().clone()).collect();
+                if !ids.is_empty() {
+                    let cur = self.filter.first().and_then(|f| ids.iter().position(|i| i == f));
+                    let n = match (cur, cmd.ends_with("next")) {
+                        (None, true) => 0,
+                        (None, false) => ids.len() - 1,
+                        (Some(i), true) => (i + 1) % ids.len(),
+                        (Some(i), false) => (i + ids.len() - 1) % ids.len(),
+                    };
+                    self.filter = vec![ids[n].clone()];
+                }
+            }
+            "riffle.history.back" => {
+                if let Some(v) = self.back.pop() {
+                    self.forward.push(std::mem::replace(&mut self.view, v));
+                    self.cursor = 0;
+                }
+            }
+            "riffle.history.forward" => {
+                if let Some(v) = self.forward.pop() {
+                    self.back.push(std::mem::replace(&mut self.view, v));
+                    self.cursor = 0;
+                }
+            }
+            "riffle.search" => self.focus = Pane::Search,
+            "riffle.search.close" => {
+                self.focus = Pane::List;
+            }
+            "riffle.search.run" => {
+                let q = self.search.text.trim().to_string();
+                if !q.is_empty() {
+                    self.go(View::Search(q));
+                }
+                self.focus = Pane::List;
+            }
+            "riffle.view.sidebar" => self.layout.sidebar_hidden = !self.layout.sidebar_hidden,
+            "riffle.view.shortcut_bar" => self.layout.footer_visible = !self.layout.footer_visible,
+            "riffle.view.reader_position" => {
+                self.layout.reader = match arg {
+                    Some("Below") => ReaderPosition::Below,
+                    Some("Off") => ReaderPosition::Off,
+                    _ => ReaderPosition::Right,
+                }
+            }
+            "riffle.view.density" => {
+                let d = Density::ALL.into_iter().find(|d| Some(d.title()) == arg).unwrap_or(Density::Comfortable);
+                self.shared.borrow_mut().settings.density = d;
+            }
+            "riffle.view.theme" => {
+                self.shared.borrow_mut().settings.theme = match arg {
+                    Some("Light") => ThemeMode::Light,
+                    Some("Dark") => ThemeMode::Dark,
+                    _ => ThemeMode::System,
+                }
+            }
+            "riffle.view.zoom_in" => self.zoom = self.zoom.bigger(),
+            "riffle.view.zoom_out" => self.zoom = self.zoom.smaller(),
+            "riffle.view.zoom_reset" => self.zoom = self.zoom.reset(),
+            "riffle.view.original_colours" => {
+                if let Some(m) = self.focused_message() {
+                    self.original.toggle(&m.to_string());
+                }
+            }
+            "riffle.compose" => {
+                let account = self.compose_account();
+                if let Some(a) = account {
+                    let d = Draft::new(a, None);
+                    if self.full_screen {
+                        self.compose = Some(ComposeHost { draft: d, placement: Placement::Card });
+                        self.focus = Pane::Compose;
+                    } else {
+                        self.requests.push(Request::OpenCompose(Box::new(d)));
+                    }
+                }
+            }
+            "riffle.reply" | "riffle.reply_all" | "riffle.forward" => {
+                if let Some(t) = self.focused_thread() {
+                    let account = self.shared.borrow().mailbox.thread(&t).map(|t| t.account_id.clone());
+                    if let Some(a) = account {
+                        let mut d = Draft::new(a, Some(t));
+                        d.focus = if cmd == "riffle.forward" { ComposeFocus::Recipients } else { ComposeFocus::Body };
+                        self.compose = Some(ComposeHost { draft: d, placement: Placement::Inline });
+                        self.focus = Pane::Compose;
+                    }
+                }
+            }
+            "riffle.compose.pop_out" => {
+                if let Some(c) = self.compose.take_if(|c| c.placement != Placement::Window) {
+                    self.requests.push(Request::OpenCompose(Box::new(c.draft)));
+                    self.focus = Pane::Reader;
+                }
+            }
+            "riffle.compose.close" => {
+                if let Some(c) = &mut self.compose {
+                    if c.draft.autocomplete_open {
+                        c.draft.autocomplete_open = false;
+                    } else if c.placement != Placement::Window {
+                        self.close_compose();
+                    }
+                }
+            }
+            "autocomplete.dismiss" => {
+                if let Some(c) = &mut self.compose {
+                    c.draft.autocomplete_open = false;
+                }
+            }
+            "riffle.compose.save" => {
+                if let Some(c) = &self.compose {
+                    let d = c.draft.clone();
+                    self.save_draft(&d);
+                }
+            }
+            "riffle.compose.discard" => {
+                self.compose = None;
+                self.focus = if self.kind == WindowKind::Compose { Pane::Compose } else { Pane::List };
+                if self.kind == WindowKind::Compose {
+                    self.requests.push(Request::Close);
+                }
+            }
+            "riffle.quote.toggle" => {
+                if let Some(q) = self.compose.as_mut().and_then(|c| c.draft.quote.as_mut()) {
+                    q.expanded = !q.expanded;
+                }
+            }
+            "riffle.quote.remove" => {
+                if let Some(c) = &mut self.compose {
+                    c.draft.remove_quote();
+                }
+            }
+            "riffle.quote.leave" => {
+                if let Some(c) = &mut self.compose {
+                    c.draft.focus = ComposeFocus::Body;
+                }
+            }
+            "riffle.send" | "riffle.send_and_done" => {
+                // Sending belongs to the compose worker (riffle-send); the shell
+                // only closes the host once the send is handed over.
+                if self.compose.is_some() && self.focus == Pane::Compose {
+                    self.compose = None;
+                    self.focus = Pane::List;
+                    if self.kind == WindowKind::Compose {
+                        self.requests.push(Request::Close);
+                    }
+                }
+            }
+            "riffle.reauth_account" => {
+                let account = {
+                    let s = self.shared.borrow();
+                    let banner_acc = self.banners().into_iter().find(|b| b.critical).and_then(|b| b.account);
+                    banner_acc.or_else(|| s.mailbox.accounts.iter().find(|a| a.needs_reauth()).map(|a| a.id().clone()))
+                };
+                if let Some(a) = account {
+                    self.shared.borrow_mut().mailbox.provider.reauthenticate(&a);
+                    self.requests.push(Request::OAuth(a));
+                }
+            }
+            "agents.toggle_pause" => {
+                let mut s = self.shared.borrow_mut();
+                s.mailbox.agents_paused = !s.mailbox.agents_paused;
+            }
+            "riffle.toggle_offline" => {
+                let mut s = self.shared.borrow_mut();
+                let on = s.mailbox.online;
+                s.mailbox.set_online(!on);
+            }
+            "riffle.done_all_in_view" => {
+                let rows = self.rows();
+                let (critical, others): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.critical_band);
+                self.dialog = Some(Dialog::MarkAllDone {
+                    critical: critical.into_iter().map(|r| r.thread).collect(),
+                    others: others.into_iter().map(|r| r.thread).collect(),
+                    include_critical: false,
+                });
+            }
+            "riffle.empty_trash" | "riffle.empty_spam" => {
+                let s = self.shared.borrow();
+                let a = arg.and_then(|a| s.mailbox.account(&AccountId::new(a))).or_else(|| s.mailbox.accounts.first());
+                if let Some(a) = a {
+                    let (account, label) = (a.id().clone(), a.short_label.clone());
+                    let d = if cmd == "riffle.empty_trash" {
+                        Dialog::EmptyTrash { account, label, count: a.trash }
+                    } else {
+                        Dialog::EmptySpam { account, label, count: a.spam }
+                    };
+                    drop(s);
+                    self.dialog = Some(d);
+                }
+            }
+            "riffle.account.remove" => {
+                let s = self.shared.borrow();
+                let a = arg.and_then(|a| s.mailbox.account(&AccountId::new(a))).or_else(|| s.mailbox.accounts.first());
+                if let Some(a) = a {
+                    let d = Dialog::Revoke { account: a.id().clone(), address: a.account.email.clone(), typed: String::new() };
+                    drop(s);
+                    self.dialog = Some(d);
+                }
+            }
+            "riffle.window.new_viewer" => self.requests.push(Request::OpenViewer),
+            "riffle.window.agent_activity" => self.requests.push(Request::AgentActivity),
+            "riffle.settings" => self.requests.push(Request::Settings),
+            "window.full_screen" => {
+                self.full_screen = !self.full_screen;
+                self.requests.push(Request::ToggleFullScreen);
+            }
+            "window.minimize" => self.requests.push(Request::Minimize),
+            "app.quit" => self.requests.push(Request::Quit),
+            "window.close" => self.close_window(),
+            "riffle.compose.spellcheck_toggle" => self.spellcheck = !self.spellcheck,
+            c if c.starts_with("riffle.go_to.") => {
+                if let Some(v) = View::from_go_to(c) {
+                    self.go(v);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn compose_account(&self) -> Option<AccountId> {
+        let s = self.shared.borrow();
+        self.filter.first().cloned().or_else(|| s.mailbox.registry.default_compose_account().map(|a| a.id.clone()))
+    }
+
+    fn focused_message(&self) -> Option<MessageId> {
+        let t = self.focused_thread()?;
+        self.shared.borrow().mailbox.latest(&t).map(|m| m.id.clone())
+    }
+
+    fn text_undo(&mut self, undo: bool) -> bool {
+        match &mut self.overlay {
+            Some(Overlay::Palette(p)) => {
+                let r = if undo { p.query.undo() } else { p.query.redo() };
+                self.rerank();
+                return r;
+            }
+            Some(Overlay::Shortcuts(o)) => return if undo { o.filter.undo() } else { o.filter.redo() },
+            None => {}
+        }
+        match self.focus {
+            Pane::Search => {
+                if undo {
+                    self.search.undo()
+                } else {
+                    self.search.redo()
+                }
+            }
+            Pane::Compose => self.compose.as_mut().is_some_and(|c| if undo { c.draft.text_undo() } else { c.draft.text_redo() }),
+            _ => false,
+        }
+    }
+
+    fn save_draft(&mut self, d: &Draft) {
+        let mut s = self.shared.borrow_mut();
+        s.mailbox.provider.save_draft(&d.account, &d.body.text);
+        if let Some(t) = &d.reply_to {
+            let ids: Vec<MessageId> = s.mailbox.thread(t).map(|t| t.messages.clone()).unwrap_or_default();
+            if let Some(m) = ids.last().and_then(|id| s.mailbox.messages.get_mut(id)) {
+                m.labels.insert(Label::Draft);
+            }
+        }
+    }
+
+    /// Close the composer: content is saved as a draft, an empty one discarded (REQ-WIN-09).
+    fn close_compose(&mut self) {
+        if let Some(c) = self.compose.take() {
+            if c.draft.has_content() {
+                self.save_draft(&c.draft);
+            }
+        }
+        self.focus = match self.kind {
+            WindowKind::Compose => Pane::Compose,
+            _ if self.focused_thread().is_some() => Pane::Reader,
+            _ => Pane::List,
+        };
+    }
+
+    fn close_window(&mut self) {
+        if self.overlay.is_some() {
+            self.overlay = None;
+            return;
+        }
+        if let Some(c) = &self.compose {
+            if c.placement != Placement::Inline || self.kind == WindowKind::Compose {
+                self.close_compose();
+                if self.kind == WindowKind::Compose {
+                    self.requests.push(Request::Close);
+                }
+                return;
+            }
+        }
+        self.requests.push(Request::Close);
+    }
+
+    fn move_to(&mut self, targets: &[ThreadId], label: Label) {
+        let mut s = self.shared.borrow_mut();
+        for t in targets {
+            let ids: Vec<MessageId> = s.mailbox.thread(t).map(|t| t.messages.clone()).unwrap_or_default();
+            for id in ids {
+                if let Some(m) = s.mailbox.messages.get_mut(&id) {
+                    m.labels.remove(&Label::Inbox);
+                    m.labels.insert(label.clone());
+                }
+            }
+        }
+        drop(s);
+        self.selection.clear();
+        self.clamp_cursor();
+    }
+
+    fn triage(&mut self, action: TriageAction, targets: Vec<ThreadId>) {
+        if targets.is_empty() {
+            return;
+        }
+        let removes = matches!(action, TriageAction::Done | TriageAction::Mute | TriageAction::ScreenOut);
+        let applied = self.shared.borrow_mut().mailbox.triage(action, &targets);
+        if !applied {
+            return;
+        }
+        self.selection.clear();
+        if self.kind == WindowKind::Thread && removes {
+            self.requests.push(Request::Close);
+            self.requests.push(Request::FocusOrigin);
+            return;
+        }
+        self.clamp_cursor();
+        if self.mode() == Mode::Stacked && removes {
+            self.stacked_open = false;
+            self.focus = Pane::List;
+        }
+    }
+
+    fn clamp_cursor(&mut self) {
+        let n = self.rows().len();
+        if self.cursor >= n {
+            self.cursor = n.saturating_sub(1);
+        }
+    }
+
+    fn set_cursor(&mut self, i: usize) {
+        self.cursor = i;
+        self.clamp_cursor();
+        if self.cursor < self.scroll_top {
+            self.scroll_top = self.cursor;
+        } else if self.cursor >= self.scroll_top + LIST_PAGE {
+            self.scroll_top = self.cursor + 1 - LIST_PAGE;
+        }
+    }
+
+    fn move_cursor(&mut self, d: isize) {
+        if self.focus == Pane::Sidebar {
+            return;
+        }
+        let n = self.rows().len() as isize;
+        if n == 0 {
+            return;
+        }
+        let c = (self.cursor as isize + d).clamp(0, n - 1);
+        self.set_cursor(c as usize);
+    }
+
+    /// Show a view (history kept for ⌘[ and ⌘]).
+    pub fn go(&mut self, v: View) {
+        if v != self.view {
+            self.back.push(std::mem::replace(&mut self.view, v));
+            self.forward.clear();
+        }
+        self.cursor = 0;
+        self.scroll_top = 0;
+        self.selection.clear();
+        self.stacked_open = false;
+        if !matches!(self.focus, Pane::Compose) {
+            self.focus = Pane::List;
+        }
+    }
+
+    fn visible_panes(&self) -> Vec<Pane> {
+        let mut p = Vec::new();
+        if self.mode() != Mode::Stacked && !self.layout.sidebar_hidden {
+            p.push(Pane::Sidebar);
+        }
+        if self.banners().iter().any(|b| b.account.is_some()) {
+            p.push(Pane::Banner);
+        }
+        p.push(Pane::List);
+        if self.layout.reader != ReaderPosition::Off && self.mode() != Mode::Stacked {
+            p.push(Pane::Reader);
+        }
+        p
+    }
+
+    fn cycle_pane(&mut self, d: isize) {
+        let p = self.visible_panes();
+        let i = p.iter().position(|x| *x == self.focus).unwrap_or(0) as isize;
+        let n = p.len() as isize;
+        self.focus = p[((i + d).rem_euclid(n)) as usize];
+    }
+
+    /// The Critical chip (REQ-WIN-03).
+    pub fn critical_count(&self) -> usize {
+        self.shared.borrow().mailbox.critical_count()
+    }
+
+    pub fn click_critical_chip(&mut self) {
+        if !self.view.is_inbox_view() {
+            self.go(View::Inbox);
+        }
+        self.scroll_top = 0;
+        self.cursor = 0;
+        self.focus = Pane::List;
+    }
+
+    /// Clicking a row selects only it (unless ⌘-clicking) and focuses it.
+    pub fn click_row(&mut self, i: usize, toggle: bool) {
+        if toggle {
+            if let Some(r) = self.rows().get(i) {
+                if !self.selection.remove(&r.thread) {
+                    self.selection.insert(r.thread.clone());
+                }
+            }
+        } else {
+            self.selection.clear();
+        }
+        self.set_cursor(i);
+        self.focus = Pane::List;
+    }
+
+    /// Right-click: select the clicked row first if it was not selected (REQ-MNU-10).
+    pub fn context_click_row(&mut self, i: usize) -> Vec<Option<crate::menus::ContextItem>> {
+        let Some(r) = self.rows().get(i).cloned() else { return vec![] };
+        if !self.selection.contains(&r.thread) {
+            self.selection.clear();
+        }
+        self.cursor = i;
+        let count = self.selection.len().max(1);
+        let screener = self.menu_state().screener_sender;
+        crate::menus::message_row_menu(&self.shared.borrow().keymap, count, screener)
+    }
+
+    pub fn click_filter_clear(&mut self) {
+        self.filter.clear();
+    }
+
+    pub fn click_banner(&mut self) {
+        self.focus = Pane::Banner;
+    }
+
+    pub fn click_sidebar(&mut self, i: usize) {
+        let rows = self.sidebar();
+        let Some((label, view)) = rows.get(i).cloned() else { return };
+        match view {
+            Some(v) => self.go(v),
+            None => {
+                let id = self.shared.borrow().mailbox.accounts.iter().find(|a| label.starts_with(&a.short_label)).map(|a| a.id().clone());
+                if let Some(id) = id {
+                    if !self.expanded_accounts.remove(&id) {
+                        self.expanded_accounts.insert(id);
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- dialogs -------------------------------------------------------
+
+    pub fn dialog_toggle_checkbox(&mut self) {
+        if let Some(Dialog::MarkAllDone { include_critical, .. }) = &mut self.dialog {
+            *include_critical = !*include_critical;
+        }
+    }
+
+    pub fn dialog_cancel(&mut self) {
+        self.dialog = None;
+    }
+
+    pub fn dialog_confirm(&mut self) -> bool {
+        let Some(d) = self.dialog.clone() else { return false };
+        if !d.confirm_enabled() {
+            return false;
+        }
+        self.dialog = None;
+        match d {
+            Dialog::MarkAllDone { critical, others, include_critical } => {
+                let mut t = others;
+                if include_critical {
+                    t.extend(critical);
+                }
+                self.triage(TriageAction::Done, t);
+            }
+            Dialog::EmptyTrash { account, .. } => {
+                if let Some(a) = self.shared.borrow_mut().mailbox.account_mut(&account) {
+                    a.trash = 0;
+                }
+            }
+            Dialog::EmptySpam { account, .. } => {
+                if let Some(a) = self.shared.borrow_mut().mailbox.account_mut(&account) {
+                    a.spam = 0;
+                }
+            }
+            Dialog::Revoke { account, .. } => {
+                let mut s = self.shared.borrow_mut();
+                s.mailbox.accounts.retain(|a| a.id() != &account);
+                let _ = s.mailbox.registry.remove(&account);
+                s.mailbox.reindex();
+            }
+        }
+        true
+    }
+
+    // ---- palette -------------------------------------------------------
+
+    /// Every palette entry: commands, labels, accounts and saved searches.
+    pub fn palette_entries(&self) -> Vec<Entry> {
+        let s = self.shared.borrow();
+        let state = self.menu_state();
+        let mut out = Vec::new();
+        for info in commands::registry().values() {
+            if !info.in_palette() || UNSHIPPED.contains(&info.id.as_str()) {
+                continue;
+            }
+            let aliases: Vec<&str> = info.aliases.to_vec();
+            let mut e = Entry::command(&info.id, &info.title, &aliases);
+            e.shortcut = s.keymap.shortcut_label(&info.id);
+            e.unavailable = unavailable_reason(&info.id, &state);
+            e.applies_to_selection = Category::of(&info.id) == Category::Triage && state.selection > 0;
+            out.push(e);
+        }
+        for a in &s.mailbox.accounts {
+            for l in &a.labels {
+                out.push(Entry {
+                    kind: EntryKind::Label { account: a.id().to_string(), name: l.clone() },
+                    title: format!("{} › {l}", a.short_label),
+                    aliases: vec![],
+                    shortcut: None,
+                    unavailable: None,
+                    applies_to_selection: false,
+                });
+            }
+            out.push(Entry {
+                kind: EntryKind::Account(a.id().to_string()),
+                title: format!("{} ({})", a.short_label, a.account.email),
+                aliases: vec![],
+                shortcut: None,
+                unavailable: None,
+                applies_to_selection: false,
+            });
+        }
+        for q in &s.mailbox.saved_searches {
+            out.push(Entry {
+                kind: EntryKind::SavedSearch(q.clone()),
+                title: q.clone(),
+                aliases: vec![],
+                shortcut: None,
+                unavailable: None,
+                applies_to_selection: false,
+            });
+        }
+        out
+    }
+
+    fn open_palette(&mut self) {
+        let captured = if self.focus == Pane::Compose { vec![] } else { self.targets() };
+        let entries = self.palette_entries();
+        let mut p = PaletteState { query: TextBuffer::default(), entries, results: vec![], cursor: 0, captured };
+        let s = self.shared.borrow();
+        p.results = palette::rank(&p.entries, "", &s.usage, s.now_ms);
+        drop(s);
+        self.overlay = Some(Overlay::Palette(Box::new(p)));
+    }
+
+    fn rerank(&mut self) {
+        let s = self.shared.borrow();
+        if let Some(Overlay::Palette(p)) = &mut self.overlay {
+            p.results = palette::rank(&p.entries, &p.query.text, &s.usage, s.now_ms);
+            p.cursor = 0;
+        }
+    }
+
+    fn palette_move(&mut self, d: isize) {
+        if let Some(Overlay::Palette(p)) = &mut self.overlay {
+            let n = p.results.len() as isize;
+            if n > 0 {
+                p.cursor = (p.cursor as isize + d).clamp(0, n - 1) as usize;
+            }
+        }
+    }
+
+    /// Type a query into the open palette (tests and the GPUI input path).
+    pub fn palette_type(&mut self, q: &str) {
+        for ch in q.chars() {
+            self.edit(Some(&ch.to_string()));
+        }
+    }
+
+    fn palette_run(&mut self) {
+        let Some(Overlay::Palette(p)) = self.overlay.take() else { return };
+        let Some(r) = p.results.get(p.cursor) else { return };
+        if r.dimmed.is_some() {
+            self.overlay = Some(Overlay::Palette(p));
+            return;
+        }
+        let e = p.entries[r.index].clone();
+        {
+            let mut s = self.shared.borrow_mut();
+            let now = s.now_ms;
+            s.usage.record(&e.key(), now);
+        }
+        match e.kind {
+            EntryKind::Command(id) => {
+                let saved = std::mem::take(&mut self.selection);
+                self.selection = p.captured.into_iter().collect();
+                self.run(&id);
+                if !self.selection.is_empty() {
+                    self.selection = saved;
+                }
+            }
+            EntryKind::Label { account, name } => self.go(View::Folder { account: AccountId::new(account), folder: name }),
+            EntryKind::Account(a) => self.filter = vec![AccountId::new(a)],
+            EntryKind::SavedSearch(q) => self.go(View::Search(q)),
+        }
+    }
+
+    // ---- shortcut overlay ---------------------------------------------
+
+    /// The overlay's sections (REQ-KEY-14): categories, with the category the
+    /// focused context binds most placed first; typing filters.
+    pub fn overlay_sections(&self) -> Vec<OverlaySection> {
+        let Some(Overlay::Shortcuts(o)) = &self.overlay else { return vec![] };
+        let s = self.shared.borrow();
+        let q = o.filter.text.trim().to_lowercase();
+        let mut sections: Vec<OverlaySection> = Category::ALL.iter().map(|c| OverlaySection { title: c.title().into(), rows: vec![] }).collect();
+        let mut own = vec![0usize; Category::ALL.len()];
+        for b in s.keymap.bindings() {
+            if UNSHIPPED.contains(&b.command.as_str()) {
+                continue;
+            }
+            let cat = Category::of(&b.command);
+            let i = Category::ALL.iter().position(|c| *c == cat).unwrap_or(0);
+            if b.context == o.context {
+                own[i] += 1;
+            }
+            let keys = if b.keys.is_chord() {
+                b.keys.0.iter().map(|k| k.display(s.keymap.platform)).collect::<Vec<_>>().join(" then ")
+            } else {
+                b.keys.display(s.keymap.platform)
+            };
+            sections[i].rows.push(OverlayRow { command: b.command.clone(), title: commands::title(&b.command), keys });
+        }
+        if !q.is_empty() {
+            let word = |r: &OverlayRow| {
+                r.title.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == q) || r.keys.to_lowercase() == q
+            };
+            let any_word = sections.iter().any(|s| s.rows.iter().any(word));
+            for sec in &mut sections {
+                if any_word {
+                    sec.rows.retain(word);
+                } else {
+                    sec.rows.retain(|r| r.title.to_lowercase().contains(&q) || r.keys.to_lowercase().contains(&q));
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..sections.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(own[i]));
+        let first = order[0];
+        let mut out = vec![sections[first].clone()];
+        for (i, sec) in sections.into_iter().enumerate() {
+            if i != first {
+                out.push(sec);
+            }
+        }
+        out.retain(|s| !s.rows.is_empty());
+        out
+    }
+}
+
+/// Why a command cannot run now (shown dimmed in the palette).
+fn unavailable_reason(id: &str, st: &MenuState) -> Option<String> {
+    let needs_sel = Category::of(id) == Category::Triage || Category::of(id) == Category::Classify;
+    if needs_sel && st.selection == 0 {
+        return Some("Needs a selected thread".into());
+    }
+    None
+}
+
+/// A short title for footer hints ("Done", "Reply").
+pub fn short_title(cmd: &str) -> String {
+    let t = commands::title(cmd);
+    t.split(" / ").next().unwrap_or(&t).trim_end_matches('…').to_string()
+}

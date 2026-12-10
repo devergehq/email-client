@@ -1,0 +1,102 @@
+//! The compose host (10 "Compose: window and inline"). The compose worker
+//! owns the editor, recipients, send and signatures; the shell owns where a
+//! draft lives (inline in the reader, a compose window, or a full-screen
+//! card), popping out, and closing with an automatic draft save.
+
+use super::text::TextBuffer;
+use riffle_core::ids::{AccountId, ThreadId};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ComposeFocus {
+    #[default]
+    Body,
+    Recipients,
+    /// The collapsed quote block (REQ-CMP-20).
+    Quote,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Quote {
+    pub text: String,
+    pub expanded: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Draft {
+    pub account: AccountId,
+    pub reply_to: Option<ThreadId>,
+    pub recipients: TextBuffer,
+    pub body: TextBuffer,
+    pub attachments: Vec<String>,
+    pub focus: ComposeFocus,
+    /// The recipient suggestion list is open.
+    pub autocomplete_open: bool,
+    pub quote: Option<Quote>,
+    /// A removed quote, restorable with `Cmd-Z` in the body (REQ-KEY-27).
+    removed_quote: Option<Quote>,
+}
+
+impl Draft {
+    pub fn new(account: AccountId, reply_to: Option<ThreadId>) -> Draft {
+        let quote = reply_to.as_ref().map(|t| Quote { text: format!("> earlier message in {t}"), expanded: false });
+        Draft {
+            account,
+            reply_to,
+            recipients: TextBuffer::default(),
+            body: TextBuffer::default(),
+            attachments: vec![],
+            focus: ComposeFocus::Body,
+            autocomplete_open: false,
+            quote,
+            removed_quote: None,
+        }
+    }
+
+    pub fn has_content(&self) -> bool {
+        !self.body.is_empty() || !self.attachments.is_empty() || !self.recipients.is_empty()
+    }
+
+    /// The 09 context for the composer's current focus.
+    pub fn context(&self) -> &'static str {
+        match self.focus {
+            ComposeFocus::Quote => "QuoteBlock",
+            ComposeFocus::Recipients if self.autocomplete_open => "Autocomplete",
+            _ => "ComposeText",
+        }
+    }
+
+    pub fn remove_quote(&mut self) {
+        self.removed_quote = self.quote.take();
+        self.focus = ComposeFocus::Body;
+    }
+
+    /// `Cmd-Z` in the body: restore a removed quote first, else undo typing.
+    pub fn text_undo(&mut self) -> bool {
+        if let Some(q) = self.removed_quote.take() {
+            self.quote = Some(q);
+            return true;
+        }
+        match self.focus {
+            ComposeFocus::Recipients => self.recipients.undo(),
+            _ => self.body.undo(),
+        }
+    }
+
+    pub fn text_redo(&mut self) -> bool {
+        match self.focus {
+            ComposeFocus::Recipients => self.recipients.redo(),
+            _ => self.body.redo(),
+        }
+    }
+
+    pub fn type_text(&mut self, s: &str) {
+        match self.focus {
+            ComposeFocus::Recipients => {
+                self.recipients.insert(s);
+                self.autocomplete_open = !self.recipients.is_empty();
+            }
+            ComposeFocus::Body => self.body.insert(s),
+            ComposeFocus::Quote => {}
+        }
+    }
+}

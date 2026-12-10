@@ -1,0 +1,763 @@
+//! The main viewer, thread and compose windows (10). Drawing only: state
+//! and behaviour live in [`model::WindowModel`].
+
+pub mod a11y;
+pub mod model;
+
+use crate::app::{self, RunCommand};
+use crate::state::layout::{Column, Mode, ReaderPosition, WindowKind, DIVIDER_HIT, READER_BODY_MAX};
+use crate::theme::{AccentRole, Theme, RADIUS_CARD, RADIUS_CHIP, RADIUS_INPUT, RADIUS_POPOVER, SPACING, TOOLBAR_HEIGHT};
+use accesskit::Role;
+use gpui::prelude::*;
+use gpui::{
+    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    SharedString, Subscription, UniformListScrollHandle, Window, WindowAppearance,
+};
+use model::{Dialog, Overlay, Pane, Placement, WindowModel};
+
+pub struct MainView {
+    pub model: WindowModel,
+    pub origin: Option<AnyWindowHandle>,
+    focus: FocusHandle,
+    list_scroll: UniformListScrollHandle,
+    drag: Option<(Column, f32, f32)>,
+    _subs: Vec<Subscription>,
+}
+
+fn appearance_of(a: WindowAppearance) -> crate::theme::Appearance {
+    match a {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => crate::theme::Appearance::Dark,
+        _ => crate::theme::Appearance::Light,
+    }
+}
+
+impl MainView {
+    pub fn new(model: WindowModel, origin: Option<AnyWindowHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        model.shared.borrow_mut().system_appearance = appearance_of(window.appearance());
+        // Follow the system appearance within a frame (REQ-APP-02).
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| this.system_appearance_changed(window.appearance(), cx));
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| {
+            let s = window.viewport_size();
+            this.model.width = f32::from(s.width);
+            this.model.height = f32::from(s.height);
+            cx.notify();
+        });
+        let s = window.viewport_size();
+        let mut model = model;
+        model.width = f32::from(s.width);
+        model.height = f32::from(s.height);
+        MainView { model, origin, focus, list_scroll: UniformListScrollHandle::new(), drag: None, _subs: vec![appearance, bounds] }
+    }
+
+    /// The system appearance changed: recolour on the next frame (REQ-APP-02).
+    pub fn system_appearance_changed(&mut self, a: WindowAppearance, cx: &mut Context<Self>) {
+        self.model.shared.borrow_mut().system_appearance = appearance_of(a);
+        cx.notify();
+    }
+
+    /// The theme this window draws with.
+    pub fn current_theme(&self) -> Theme {
+        self.theme()
+    }
+
+    /// Called after every state change: run requests, retitle, refresh menus.
+    pub fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        app::handle_requests(self, window, cx);
+        window.set_window_title(&self.model.title());
+        self.list_scroll.scroll_to_item(self.model.cursor, gpui::ScrollStrategy::Top);
+        if self.model.chord.is_pending() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(crate::keymap::chord::CHORD_HINT_AFTER).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+                cx.background_executor().timer(crate::keymap::chord::CHORD_TIMEOUT).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.model.chord.expire(std::time::Instant::now());
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        let m = &self.model;
+        app::refresh_menus(cx, m);
+        cx.notify();
+    }
+
+    pub fn run(&mut self, cmd: &str, arg: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.run_arg(cmd, arg);
+        self.after_change(window, cx);
+    }
+
+    fn theme(&self) -> Theme {
+        self.model.shared.borrow().theme()
+    }
+}
+
+fn h(t: &Theme, name: &str) -> Hsla {
+    t.hsla(name)
+}
+
+fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
+    let f = t.font(size);
+    div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
+}
+
+impl Render for MainView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme();
+        window.set_window_title(&self.model.title());
+        let kind = self.model.kind;
+        let mut root = div()
+            .id("riffle-root")
+            .role(Role::Window)
+            .aria_label(self.model.title())
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .relative()
+            .bg(h(&t, "bg.window"))
+            .font_family(t.font("font.ui").family)
+            .text_color(h(&t, "text.primary"))
+            .on_action(cx.listener(|this, a: &RunCommand, window, cx| this.run(&a.id, a.arg.as_deref(), window, cx)))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some((col, start_x, start_w)) = this.drag {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.model.layout.set_width(col, start_w + f32::from(e.position.x) - start_x);
+                        cx.notify();
+                    } else {
+                        this.drag = None;
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None));
+        root = root.child(self.toolbar(&t, cx));
+        for (i, b) in self.model.banners().into_iter().enumerate() {
+            let tok = if b.critical { "banner.critical" } else { "banner.warning" };
+            let (_, bg) = crate::theme::tokens::COMPOSITES.iter().find(|c| c.0 == tok).map(|c| (c.1, c.2)).unwrap_or((&[], "bg.raised"));
+            let focused = self.model.focus == Pane::Banner;
+            root = root.child(
+                div()
+                    .id(("banner", i))
+                    .debug_selector(|| format!("banner-{i}"))
+                    .role(Role::Alert)
+                    .aria_label(b.text.clone())
+                    .px(px(SPACING[4]))
+                    .py(px(SPACING[2]))
+                    .bg(h(&t, bg))
+                    .when(focused, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .child(label(&t, b.text, if b.critical { "critical.text" } else { "warning.text" }, "font.ui"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.model.click_banner();
+                        this.after_change(window, cx);
+                    })),
+            );
+        }
+        let body = match kind {
+            WindowKind::Compose => self.compose_area(&t, cx).into_any_element(),
+            WindowKind::Thread => self.reader(&t, cx).into_any_element(),
+            _ => self.columns(&t, cx).into_any_element(),
+        };
+        root = root.child(div().flex_1().min_h_0().flex().child(body));
+        if self.model.layout.footer_visible {
+            root = root.child(self.footer(&t));
+        }
+        if let Some(o) = self.overlay(&t, cx) {
+            root = root.child(o);
+        }
+        if let Some(o) = self.area_slot(crate::areas::Slot::Overlay, cx) {
+            root = root.child(o);
+        }
+        if let Some(d) = self.dialog(&t, cx) {
+            root = root.child(d);
+        }
+        if let Some(c) = &self.model.compose {
+            if c.placement == Placement::Card {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(t.hsla("bg.overlay.scrim"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().id("compose-card").debug_selector(|| "compose-card".into()).w(px(720.)).h(px(560.)).rounded(px(RADIUS_CARD)).bg(h(&t, "bg.raised")).child(self.compose_area(&t, cx))),
+                );
+            }
+        }
+        root
+    }
+}
+
+impl MainView {
+    fn button(&self, t: &Theme, id: &'static str, text: &str, cmd: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id(id)
+            .debug_selector(move || id.to_string())
+            .role(Role::Button)
+            .aria_label(text.to_string())
+            .px(px(SPACING[2]))
+            .py(px(SPACING[1]))
+            .rounded(px(RADIUS_INPUT))
+            .hover(|s| s.bg(h(t, "bg.row.hover")))
+            .child(label(t, text.to_string(), "text.secondary", "font.ui"))
+            .on_click(cx.listener(move |this, _, window, cx| this.run(cmd, None, window, cx)))
+            .into_any_element()
+    }
+
+    /// The 52 pt band: Compose over the sidebar, view title, filter tokens,
+    /// search and Critical chip over the list, thread actions over the reader.
+    fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let mode = m.mode();
+        let sidebar_w = m.layout.sidebar_drawn(m.width);
+        let traffic = if m.full_screen { 0.0 } else { 80.0 };
+        let mut bar = div()
+            .id("toolbar")
+            .debug_selector(|| "toolbar".into())
+            .role(Role::Toolbar)
+            .aria_label("Toolbar")
+            .h(px(TOOLBAR_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .bg(h(t, "bg.toolbar"))
+            .border_b_1()
+            .border_color(h(t, "border.subtle"));
+        if m.kind == WindowKind::Viewer {
+            // Segments sit over their columns, dividers included, so the
+            // thread actions line up with the reader's left edge (REQ-WIN-02).
+            let column_w = if mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w + DIVIDER_HIT } else { sidebar_w };
+            let compose_w = if mode == Mode::Stacked { traffic + 60.0 } else { column_w.max(traffic + 60.0) };
+            bar = bar.child(
+                div()
+                    .w(px(compose_w))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .pr(px(SPACING[2]))
+                    .child(self.button(t, "compose", "Compose", "riffle.compose", cx)),
+            );
+            let mut seg = div()
+                .id("list-segment")
+                .debug_selector(|| "list-segment".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(SPACING[2]))
+                .px(px(SPACING[3]));
+            seg = if mode == Mode::Stacked { seg.flex_1() } else { seg.w(px(m.layout.list_width + DIVIDER_HIT)) };
+            seg = seg.child(label(t, m.view.title(), "text.primary", "font.ui.emphasis"));
+            for (i, (tok, color)) in m.filter_tokens().into_iter().enumerate() {
+                seg = seg.child(
+                    div()
+                        .id(("filter-token", i))
+                        .debug_selector(|| "filter-token".into())
+                        .role(Role::Button)
+                        .aria_label(format!("Account filter {tok}, clear"))
+                        .flex()
+                        .gap(px(SPACING[1]))
+                        .px(px(SPACING[1]))
+                        .rounded(px(RADIUS_CHIP))
+                        .bg(h(t, "bg.badge"))
+                        .child(div().size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))))
+                        .child(label(t, tok, "text.primary", "font.footer"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.click_filter_clear();
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            let search_text = if m.search.text.is_empty() { "Search".to_string() } else { m.search.text.clone() };
+            seg = seg.child(
+                div()
+                    .id("search")
+                    .debug_selector(|| "search".into())
+                    .role(Role::SearchInput)
+                    .aria_label("Search mail")
+                    .flex_1()
+                    .px(px(SPACING[2]))
+                    .py(px(SPACING[1]))
+                    .rounded(px(RADIUS_INPUT))
+                    .bg(h(t, "bg.badge"))
+                    .when(m.focus == Pane::Search, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .child(label(t, search_text, if m.search.text.is_empty() { "text.tertiary" } else { "text.primary" }, "font.ui"))
+                    .on_click(cx.listener(|this, _, window, cx| this.run("riffle.search", None, window, cx))),
+            );
+            let n = m.critical_count();
+            if n > 0 {
+                seg = seg.child(
+                    div()
+                        .id("critical-chip")
+                        .debug_selector(|| "critical-chip".into())
+                        .role(Role::Button)
+                        .aria_label(format!("{n} Critical"))
+                        .px(px(SPACING[2]))
+                        .rounded(px(RADIUS_CHIP))
+                        .bg(h(t, "bg.critical.tint"))
+                        .child(label(t, n.to_string(), "critical.text", "font.footer"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.click_critical_chip();
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            bar = bar.child(seg);
+        } else {
+            bar = bar.child(div().w(px(traffic)).flex_none());
+        }
+        if mode != Mode::Stacked || m.stacked_open || m.kind != WindowKind::Viewer {
+            bar = bar.child(
+                div()
+                    .id("thread-actions")
+                    .debug_selector(|| "thread-actions".into())
+                    .flex()
+                    .gap(px(SPACING[1]))
+                    .pl(px(SPACING[3]))
+                    .child(self.button(t, "act-done", "Done", "riffle.done", cx))
+                    .child(self.button(t, "act-reply", "Reply", "riffle.reply", cx))
+                    .child(self.button(t, "act-reply-all", "Reply All", "riffle.reply_all", cx))
+                    .child(self.button(t, "act-forward", "Forward", "riffle.forward", cx))
+                    .child(self.button(t, "act-star", "Star", "riffle.star", cx)),
+            );
+        }
+        if m.shared.borrow().mailbox.agents_paused {
+            bar = bar.child(div().ml_auto().pr(px(SPACING[4])).id("agents-paused").debug_selector(|| "agents-paused".into()).role(Role::Status).aria_label("Agents paused").child(label(t, "Agents paused", "warning.text", "font.footer")));
+        }
+        bar.into_any_element()
+    }
+
+    fn divider(&self, t: &Theme, col: Column, cx: &mut Context<Self>) -> AnyElement {
+        let name = match col {
+            Column::Sidebar => "divider-sidebar",
+            _ => "divider-list",
+        };
+        div()
+            .id(name)
+            .debug_selector(move || name.to_string())
+            .role(Role::Splitter)
+            .aria_label(if col == Column::Sidebar { "Sidebar divider" } else { "List divider" })
+            .w(px(DIVIDER_HIT))
+            .flex_none()
+            .h_full()
+            .cursor_col_resize()
+            .flex()
+            .justify_center()
+            .child(div().w(px(1.)).h_full().bg(h(t, if t.high_contrast { "text.secondary" } else { "border.subtle" })))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if e.click_count >= 2 {
+                        this.model.layout.reset(col);
+                        this.drag = None;
+                    } else {
+                        this.drag = Some((col, f32::from(e.position.x), this.model.layout.width(col)));
+                    }
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn columns(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let mode = m.mode();
+        let mut row = div().size_full().flex();
+        if mode == Mode::Stacked {
+            let pane = if m.stacked_open { self.reader(t, cx) } else { self.list(t, cx) };
+            return row.child(div().debug_selector(|| "stacked".into()).size_full().child(pane)).into_any_element();
+        }
+        let sw = m.layout.sidebar_drawn(m.width);
+        if sw > 0.0 {
+            row = row.child(self.sidebar(t, sw, mode == Mode::IconRail, cx));
+            if mode == Mode::ThreePane {
+                row = row.child(self.divider(t, Column::Sidebar, cx));
+            }
+        }
+        match m.layout.reader {
+            ReaderPosition::Right => {
+                row = row
+                    .child(div().w(px(m.layout.list_width)).flex_none().h_full().child(self.list(t, cx)))
+                    .child(self.divider(t, Column::List, cx))
+                    .child(div().flex_1().min_w_0().h_full().child(self.reader(t, cx)));
+            }
+            ReaderPosition::Below => {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(div().h(px(m.height * 0.45)).child(self.list(t, cx)))
+                        .child(div().h(px(1.)).bg(h(t, "border.subtle")))
+                        .child(div().flex_1().child(self.reader(t, cx))),
+                );
+            }
+            ReaderPosition::Off => row = row.child(div().flex_1().child(self.list(t, cx))),
+        }
+        row.into_any_element()
+    }
+
+    fn sidebar(&self, t: &Theme, w: f32, rail: bool, cx: &mut Context<Self>) -> AnyElement {
+        let met = t.metrics();
+        let mut col = div()
+            .id("sidebar")
+            .debug_selector(|| if rail { "icon-rail".into() } else { "sidebar".into() })
+            .role(Role::Navigation)
+            .aria_label("Sidebar")
+            .w(px(w))
+            .flex_none()
+            .h_full()
+            .bg(h(t, "bg.sidebar"))
+            .flex()
+            .flex_col()
+            .when(self.model.focus == Pane::Sidebar, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
+        for (i, (text, view)) in self.model.sidebar().into_iter().enumerate() {
+            let selected = view.as_ref() == Some(&self.model.view);
+            let shown = if rail { text.chars().next().map(|c| c.to_string()).unwrap_or_default() } else { text.clone() };
+            col = col.child(
+                div()
+                    .id(("sidebar-row", i))
+                    .debug_selector(move || format!("sidebar-row-{i}"))
+                    .role(if view.is_some() { Role::Link } else { Role::Heading })
+                    .aria_label(text)
+                    .aria_selected(selected)
+                    .h(px(met.sidebar_row_height))
+                    .px(px(SPACING[3]))
+                    .flex()
+                    .items_center()
+                    .when(selected, |d| d.bg(t.row_selected(self.model.focus == Pane::Sidebar)))
+                    .child(label(t, shown, if view.is_some() { "text.primary" } else { "text.secondary" }, "font.ui"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.model.click_sidebar(i);
+                        this.after_change(window, cx);
+                    })),
+            );
+        }
+        col.into_any_element()
+    }
+
+    /// The first area that draws `slot`, if any.
+    fn area_slot(&self, slot: crate::areas::Slot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.model.areas.iter().find_map(|a| a.render(slot, &self.model, cx))
+    }
+
+    fn list(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::List, cx) {
+            return e;
+        }
+        let m = &self.model;
+        if let Some(lines) = m.empty_state() {
+            let mut d = div().id("empty-state").debug_selector(|| "empty-state".into()).role(Role::Group).aria_label(lines.join(", ")).p(px(SPACING[6])).flex().flex_col().gap(px(SPACING[2]));
+            for (i, l) in lines.into_iter().enumerate() {
+                d = d.child(label(t, l, if i == 0 { "text.primary" } else { "text.secondary" }, if i == 0 { "font.ui.emphasis" } else { "font.ui" }));
+            }
+            return d.into_any_element();
+        }
+        let rows = m.rows();
+        let n = rows.len();
+        let row_h = t.metrics().list_row_height;
+        let focused_list = m.focus == Pane::List;
+        let list = uniform_list(
+            "thread-rows",
+            n,
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let t = this.theme();
+                let rows = this.model.rows();
+                range
+                    .filter_map(|i| rows.get(i).cloned().map(|r| (i, r)))
+                    .map(|(i, r)| this.row(&t, i, &r, row_h, focused_list, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.list_scroll)
+        .size_full();
+        div()
+            .id("thread-list")
+            .debug_selector(|| "list".into())
+            .role(Role::List)
+            .aria_label(format!("{} threads", n))
+            .size_full()
+            .child(list)
+            .into_any_element()
+    }
+
+    fn row(&self, t: &Theme, i: usize, r: &crate::state::mailbox::Row, row_h: f32, focused_list: bool, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let s = m.shared.borrow();
+        let mb = &s.mailbox;
+        let msg = mb.latest(&r.thread);
+        let sender = msg.map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
+        let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
+        let snippet = msg.map(|m| m.snippet.clone()).unwrap_or_default();
+        let acc = mb.account(&r.account);
+        let short = acc.map(|a| a.short_label.clone()).unwrap_or_default();
+        let email = acc.map(|a| a.account.email.clone()).unwrap_or_default();
+        let color = acc.map(|a| a.color).unwrap_or(0);
+        let unread = mb.is_unread(&r.thread);
+        let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&riffle_core::label::Label::Draft));
+        let aria = a11y::row_label(mb, &r.thread);
+        drop(s);
+        let cursor = i == m.cursor;
+        let selected = cursor || m.selection.contains(&r.thread);
+        let bg = if selected { Some(t.row_selected(focused_list)) } else { None };
+        div()
+            .id(("row", i))
+            .debug_selector(move || format!("row-{i}"))
+            .role(Role::ListItem)
+            .aria_label(aria)
+            .aria_selected(selected)
+            .h(px(row_h))
+            .px(px(t.metrics().list_row_padding_x))
+            .flex()
+            .gap(px(SPACING[2]))
+            .items_center()
+            .when_some(bg, |d, bg| d.bg(bg))
+            .when(r.critical_band, |d| d.border_l_2().border_color(h(t, "critical.bar")))
+            .hover(|d| d.bg(h(t, "bg.row.hover")))
+            .child(div().size(px(6.)).rounded_full().when(unread, |d| d.bg(t.accent_hsla(AccentRole::UnreadDot))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACING[1]))
+                            .items_center()
+                            .child(label(t, sender, "text.primary", "font.ui.emphasis"))
+                            .child(div().size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))))
+                            .child(
+                                div()
+                                    .id(("acct", i))
+                                    .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(email.clone())).into())
+                                    .child(label(t, short, "text.secondary", "font.footer")),
+                            )
+                            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer"))),
+                    )
+                    .child(label(t, subject, "text.primary", "font.list.subject"))
+                    .child(label(t, snippet, "text.secondary", "font.list.snippet")),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    if e.click_count >= 2 {
+                        this.model.click_row(i, false);
+                        this.run("riffle.open_in_window", None, window, cx);
+                    } else {
+                        this.model.click_row(i, e.modifiers.platform);
+                        this.after_change(window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| {
+                    let _menu = this.model.context_click_row(i);
+                    this.after_change(window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn reader(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Reader, cx) {
+            return e;
+        }
+        let m = &self.model;
+        let focused = m.focus == Pane::Reader;
+        let mut col = div()
+            .id("reader")
+            .debug_selector(|| "reader".into())
+            .role(Role::Document)
+            .aria_label("Reader")
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(px(t.metrics().reader_padding_x))
+            .when(focused, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
+        if let Some(tid) = m.focused_thread() {
+            let s = m.shared.borrow();
+            let subject = s.mailbox.thread(&tid).map(|t| t.subject.clone()).unwrap_or_default();
+            let body = s.mailbox.latest(&tid).map(|m| m.snippet.clone()).unwrap_or_default();
+            drop(s);
+            let size = m.zoom.reader_body(t);
+            col = col
+                .child(label(t, subject, "text.primary", "font.reader.subject"))
+                .child(div().id("reader-body").debug_selector(|| "reader-body".into()).max_w(px(READER_BODY_MAX)).text_size(px(size)).child(body));
+        }
+        if let Some(c) = &m.compose {
+            if c.placement == Placement::Inline {
+                col = col.child(self.compose_area(t, cx));
+            }
+        }
+        col.into_any_element()
+    }
+
+    fn compose_area(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Compose, cx) {
+            return e;
+        }
+        let Some(c) = &self.model.compose else { return div().into_any_element() };
+        let d = &c.draft;
+        let mut col = div()
+            .id("composer")
+            .debug_selector(|| "composer".into())
+            .role(Role::Form)
+            .aria_label("Compose message")
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[2]))
+            .p(px(SPACING[4]))
+            .child(div().id("compose-to").role(Role::TextInput).aria_label("To").child(label(t, format!("To: {}", d.recipients.text), "text.primary", "font.ui")))
+            .child(div().id("compose-body").role(Role::MultilineTextInput).aria_label("Message body").min_h(px(120.)).child(label(t, d.body.text.clone(), "text.primary", "font.reader.body")));
+        if d.autocomplete_open {
+            col = col.child(div().id("autocomplete").role(Role::ListBox).aria_label("Suggestions").bg(h(t, "bg.raised")).rounded(px(RADIUS_POPOVER)).child(label(t, "Suggestions", "text.secondary", "font.footer")));
+        }
+        if let Some(q) = &d.quote {
+            col = col.child(
+                div()
+                    .id("quote")
+                    .role(Role::Button)
+                    .aria_label(if q.expanded { "Quoted text, expanded" } else { "Quoted text, collapsed" })
+                    .child(label(t, if q.expanded { q.text.clone() } else { "•••".into() }, "text.secondary", "font.ui")),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn footer(&self, t: &Theme) -> AnyElement {
+        let m = &self.model;
+        let hints = m.chord_hint(std::time::Instant::now()).map(|h| vec![h]).unwrap_or_else(|| m.footer_hints());
+        let mut left = div().flex().gap(px(SPACING[4]));
+        for hnt in hints {
+            left = left.child(label(t, hnt, "text.secondary", "font.footer"));
+        }
+        let hint = m.hint.clone();
+        div()
+            .id("footer")
+            .debug_selector(|| "footer".into())
+            .role(Role::Status)
+            .aria_label("Shortcut hints and sync status")
+            .h(px(t.metrics().footer_height))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(SPACING[4]))
+            .border_t_1()
+            .border_color(h(t, "border.subtle"))
+            .child(left)
+            .when_some(hint, |d, s| d.child(label(t, s, "warning.text", "font.footer")))
+            .child(label(t, m.footer_status(), "text.secondary", "font.footer"))
+            .into_any_element()
+    }
+
+    fn overlay(&self, t: &Theme, _cx: &mut Context<Self>) -> Option<AnyElement> {
+        let o = self.model.overlay.as_ref()?;
+        let mut sheet = div()
+            .id("overlay")
+            .w(px(640.))
+            .max_h(px(480.))
+            .rounded(px(RADIUS_POPOVER))
+            .bg(h(t, "bg.raised"))
+            .border_1()
+            .border_color(h(t, "border.subtle"))
+            .p(px(SPACING[3]))
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[1]));
+        match o {
+            Overlay::Palette(p) => {
+                sheet = sheet.debug_selector(|| "palette".into()).role(Role::Dialog).aria_label("Command palette");
+                if let Some(hd) = p.header() {
+                    sheet = sheet.child(label(t, hd, "text.secondary", "font.footer"));
+                }
+                sheet = sheet.child(div().id("palette-query").role(Role::SearchInput).aria_label("Command").child(label(t, p.query.text.clone(), "text.primary", "font.ui")));
+                for (i, r) in p.results.iter().take(12).enumerate() {
+                    let e = &p.entries[r.index];
+                    let text = match &e.shortcut {
+                        Some(s) => format!("{}  {s}", e.title),
+                        None => e.title.clone(),
+                    };
+                    let token = if r.dimmed.is_some() { "text.tertiary" } else { "text.primary" };
+                    sheet = sheet.child(
+                        div()
+                            .id(("palette-row", i))
+                            .role(Role::ListBoxOption)
+                            .aria_label(text.clone())
+                            .aria_selected(i == p.cursor)
+                            .when(i == p.cursor, |d| d.bg(t.row_selected(true)))
+                            .child(label(t, text, token, "font.ui")),
+                    );
+                }
+            }
+            Overlay::Shortcuts(_) => {
+                sheet = sheet.debug_selector(|| "shortcut-overlay".into()).role(Role::Dialog).aria_label("Keyboard shortcuts");
+                for (si, sec) in self.model.overlay_sections().into_iter().enumerate() {
+                    sheet = sheet.child(div().id(("overlay-heading", si)).role(Role::Heading).aria_label(sec.title.clone()).child(label(t, sec.title, "text.primary", "font.ui.emphasis")));
+                    for r in sec.rows.into_iter().take(40) {
+                        sheet = sheet.child(label(t, format!("{}  {}", r.keys, r.title), "text.secondary", "font.ui"));
+                    }
+                }
+            }
+        }
+        Some(div().absolute().inset_0().flex().justify_center().pt(px(96.)).child(sheet).into_any_element())
+    }
+
+    fn dialog(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.model.dialog.as_ref()?;
+        let enabled = d.confirm_enabled();
+        let mut sheet = div()
+            .id("dialog")
+            .debug_selector(|| "dialog".into())
+            .role(Role::AlertDialog)
+            .aria_label(d.title())
+            .w(px(420.))
+            .p(px(SPACING[4]))
+            .rounded(px(RADIUS_CARD))
+            .bg(h(t, "bg.raised"))
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[3]))
+            .child(label(t, d.title(), "text.primary", "font.ui"));
+        if let Some(cb) = d.checkbox() {
+            sheet = sheet.child(div().id("dialog-checkbox").role(Role::CheckBox).aria_label(cb.clone()).child(label(t, cb, "text.primary", "font.ui")).on_click(cx.listener(|this, _, _, cx| {
+                this.model.dialog_toggle_checkbox();
+                cx.notify();
+            })));
+        }
+        if let Dialog::Revoke { typed, .. } = d {
+            sheet = sheet.child(div().id("dialog-input").role(Role::TextInput).aria_label("Account address").child(label(t, typed.clone(), "text.primary", "font.ui")));
+        }
+        let destructive = matches!(d, Dialog::Revoke { .. } | Dialog::EmptyTrash { .. } | Dialog::EmptySpam { .. });
+        sheet = sheet.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(SPACING[2]))
+                .child(div().id("dialog-cancel").role(Role::Button).aria_label("Cancel").child(label(t, "Cancel", "text.primary", "font.ui")).on_click(cx.listener(|this, _, window, cx| {
+                    this.model.dialog_cancel();
+                    this.after_change(window, cx);
+                })))
+                .child(
+                    div()
+                        .id("dialog-confirm")
+                        .role(Role::Button)
+                        .aria_label(if destructive { "Remove" } else { "OK" })
+                        .when(!enabled, |d| d.aria_description("disabled"))
+                        .px(px(SPACING[2]))
+                        .rounded(px(RADIUS_INPUT))
+                        .bg(if destructive { h(t, "danger.fill") } else { t.accent_hsla(AccentRole::DefaultButton) })
+                        .child(label(t, if destructive { "Remove" } else { "OK" }, if destructive { "danger.on" } else { "accent.on" }, "font.ui"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.dialog_confirm();
+                            this.after_change(window, cx);
+                        })),
+                ),
+        );
+        Some(div().absolute().inset_0().bg(t.hsla("bg.overlay.scrim")).flex().items_center().justify_center().child(sheet).into_any_element())
+    }
+}

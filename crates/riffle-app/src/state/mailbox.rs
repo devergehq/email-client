@@ -1,0 +1,522 @@
+//! The mail the window shows: accounts, threads and their labels, the undo
+//! stack and the offline queue. Built on riffle-core's types.
+//!
+//! Until riffle-triage's view models land this is fed by
+//! [`crate::state::fixture`]; the inbox views only read [`Mailbox::rows`], so
+//! swapping the source does not touch the views.
+
+use riffle_core::account::Account;
+use riffle_core::class::{class_of, thread_view_class, MailClass};
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::mail::{Message, Thread};
+use riffle_core::triage::{LabelDelta, TriageAction};
+use riffle_core::undo::{UndoEntry, UndoStack};
+use riffle_provider::accounts::AccountRegistry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// An account's sync health as the window shows it (10 "States").
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Health {
+    Ok,
+    FirstSync { done: u32, total: u32 },
+    AuthExpired,
+    ProviderError { status: u16, retry_in: u32 },
+    RateLimited { paused_for: u32 },
+    Paused,
+}
+
+#[derive(Clone, Debug)]
+pub struct AccountEntry {
+    pub account: Account,
+    /// 2–4 character label (`DEV`, `ME`, `ACME`).
+    pub short_label: String,
+    /// Index into the eight account colours (REQ-APP-08).
+    pub color: usize,
+    pub health: Health,
+    /// Last successful sync, as shown ("09:14").
+    pub last_sync: Option<String>,
+    /// User labels, for the sidebar disclosure.
+    pub labels: Vec<String>,
+    pub trash: u32,
+    pub spam: u32,
+}
+
+impl AccountEntry {
+    pub fn id(&self) -> &AccountId {
+        &self.account.id
+    }
+    pub fn needs_reauth(&self) -> bool {
+        self.health == Health::AuthExpired
+    }
+    pub fn unhealthy_line(&self) -> Option<String> {
+        match &self.health {
+            Health::AuthExpired => Some(format!("{}: sign-in expired", self.short_label)),
+            Health::ProviderError { status, .. } => Some(format!("{}: provider error ({status})", self.short_label)),
+            Health::RateLimited { .. } => Some(format!("{}: rate limited", self.short_label)),
+            Health::Paused => Some(format!("{}: paused", self.short_label)),
+            _ => None,
+        }
+    }
+}
+
+/// Every list the window can show. Names and order are 03's (D36).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum View {
+    Inbox,
+    Important,
+    Other,
+    Notifications,
+    Marketing,
+    Screener,
+    Starred,
+    Snoozed,
+    Muted,
+    ScreenedOut,
+    AgentDrafts,
+    PossiblyCritical,
+    Drafts,
+    Sent,
+    AllMail,
+    Outbox,
+    Attachments,
+    Search(String),
+    Folder { account: AccountId, folder: String },
+}
+
+impl View {
+    /// 03's sidebar views in order (Snoozed is hidden until snooze ships).
+    pub const SIDEBAR: [View; 9] = [
+        View::Inbox,
+        View::Important,
+        View::Other,
+        View::Notifications,
+        View::Marketing,
+        View::Screener,
+        View::Starred,
+        View::Muted,
+        View::ScreenedOut,
+    ];
+
+    pub fn title(&self) -> String {
+        match self {
+            View::Inbox => "Inbox".into(),
+            View::Important => "Important".into(),
+            View::Other => "Other".into(),
+            View::Notifications => "Notifications".into(),
+            View::Marketing => "Marketing".into(),
+            View::Screener => "Screener".into(),
+            View::Starred => "Starred".into(),
+            View::Snoozed => "Snoozed".into(),
+            View::Muted => "Muted".into(),
+            View::ScreenedOut => "Screened Out".into(),
+            View::AgentDrafts => "Agent Drafts".into(),
+            View::PossiblyCritical => "Possibly Critical".into(),
+            View::Drafts => "Drafts".into(),
+            View::Sent => "Sent".into(),
+            View::AllMail => "All Mail".into(),
+            View::Outbox => "Outbox".into(),
+            View::Attachments => "Attachments".into(),
+            View::Search(q) => q.clone(),
+            View::Folder { folder, .. } => folder.clone(),
+        }
+    }
+
+    /// The sidebar label: sub-views of Other are indented under it.
+    pub fn sidebar_label(&self) -> String {
+        self.title()
+    }
+
+    /// Inbox views carry the Critical band (03).
+    pub fn is_inbox_view(&self) -> bool {
+        matches!(self, View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::Screener)
+    }
+
+    /// The go-to command for a view, if 09 has one.
+    pub fn go_to_command(&self) -> Option<&'static str> {
+        Some(match self {
+            View::Inbox | View::Important => "riffle.go_to.inbox",
+            View::Other => "riffle.go_to.other",
+            View::Notifications => "riffle.go_to.notifications",
+            View::Marketing => "riffle.go_to.marketing",
+            View::Screener => "riffle.go_to.screener",
+            View::Starred => "riffle.go_to.starred",
+            View::Snoozed => "riffle.go_to.snoozed",
+            View::Muted => "riffle.go_to.muted",
+            View::ScreenedOut => "riffle.go_to.screened_out",
+            View::AgentDrafts => "riffle.go_to.agent_drafts",
+            View::PossiblyCritical => "riffle.go_to.possibly_critical",
+            View::Drafts => "riffle.go_to.drafts",
+            View::Sent => "riffle.go_to.sent",
+            View::AllMail => "riffle.go_to.all_mail",
+            View::Outbox => "riffle.go_to.outbox",
+            View::Attachments => "riffle.go_to.attachments",
+            _ => return None,
+        })
+    }
+
+    pub fn from_go_to(cmd: &str) -> Option<View> {
+        Some(match cmd {
+            "riffle.go_to.inbox" => View::Inbox,
+            "riffle.go_to.other" => View::Other,
+            "riffle.go_to.notifications" => View::Notifications,
+            "riffle.go_to.marketing" => View::Marketing,
+            "riffle.go_to.screener" => View::Screener,
+            "riffle.go_to.starred" => View::Starred,
+            "riffle.go_to.snoozed" => View::Snoozed,
+            "riffle.go_to.muted" => View::Muted,
+            "riffle.go_to.screened_out" => View::ScreenedOut,
+            "riffle.go_to.agent_drafts" => View::AgentDrafts,
+            "riffle.go_to.possibly_critical" => View::PossiblyCritical,
+            "riffle.go_to.drafts" => View::Drafts,
+            "riffle.go_to.sent" => View::Sent,
+            "riffle.go_to.all_mail" => View::AllMail,
+            "riffle.go_to.outbox" => View::Outbox,
+            "riffle.go_to.attachments" => View::Attachments,
+            _ => return None,
+        })
+    }
+
+    /// The 09 context the list takes in this view.
+    pub fn list_context(&self) -> &'static str {
+        match self {
+            View::Screener => "Screener",
+            View::AgentDrafts => "AgentDrafts",
+            View::Attachments => "AttachmentLibrary",
+            _ => "List",
+        }
+    }
+}
+
+struct Facts {
+    class: Option<MailClass>,
+    labels: BTreeSet<Label>,
+}
+
+/// One row of the list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Row {
+    pub thread: ThreadId,
+    pub account: AccountId,
+    /// In the Critical band at the top of an inbox view.
+    pub critical_band: bool,
+}
+
+/// Where a triage change goes: the provider when online, the queue offline.
+pub trait Provider {
+    fn apply(&mut self, account: &AccountId, delta: &LabelDelta);
+    fn reauthenticate(&mut self, account: &AccountId);
+    fn save_draft(&mut self, account: &AccountId, body: &str);
+}
+
+/// A provider that records what it was asked to do (the app's default until
+/// riffle-sync is wired in, and the tests' observer).
+#[derive(Default, Debug, Clone)]
+pub struct RecordingProvider {
+    pub applied: Vec<(AccountId, LabelDelta)>,
+    pub reauth: Vec<AccountId>,
+    pub drafts: Vec<(AccountId, String)>,
+}
+
+impl Provider for RecordingProvider {
+    fn apply(&mut self, account: &AccountId, delta: &LabelDelta) {
+        self.applied.push((account.clone(), delta.clone()));
+    }
+    fn reauthenticate(&mut self, account: &AccountId) {
+        self.reauth.push(account.clone());
+    }
+    fn save_draft(&mut self, account: &AccountId, body: &str) {
+        self.drafts.push((account.clone(), body.to_string()));
+    }
+}
+
+#[derive(Default)]
+pub struct Mailbox {
+    pub accounts: Vec<AccountEntry>,
+    pub threads: Vec<Thread>,
+    pub messages: BTreeMap<MessageId, Message>,
+    /// Messages with attachments: count per message.
+    pub attachments: BTreeMap<MessageId, u8>,
+    pub saved_searches: Vec<String>,
+    pub online: bool,
+    pub queue: Vec<(AccountId, LabelDelta)>,
+    pub undo: UndoStack,
+    pub redo: Vec<UndoEntry>,
+    pub mcp_enabled: bool,
+    pub agents_paused: bool,
+    /// The most recent MCP audit-log line ("Bob via MCP: labelled 3").
+    pub last_agent_action: Option<String>,
+    /// Possibly-critical items in Screener and Other (REQ-TRI-39).
+    pub possibly_critical: BTreeSet<ThreadId>,
+    pub provider: RecordingProvider,
+    /// Account order and colours (REQ-PRV-26/27); `accounts` follows its order.
+    pub registry: AccountRegistry,
+    index: HashMap<ThreadId, usize>,
+}
+
+impl Mailbox {
+    /// Rebuild the thread index and re-sort accounts into registry order,
+    /// taking each account's colour from the registry.
+    pub fn reindex(&mut self) {
+        self.index = self.threads.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
+        let order: Vec<AccountId> = self.registry.ordered().iter().map(|a| a.id.clone()).collect();
+        self.accounts.sort_by_key(|a| order.iter().position(|o| o == a.id()).unwrap_or(usize::MAX));
+        for a in &mut self.accounts {
+            if let Some(r) = self.registry.get(&a.account.id) {
+                a.color = (r.colour.number() - 1) as usize;
+            }
+        }
+    }
+
+    /// Move an account to a 1-based position (Settings drag, REQ-PRV-27).
+    pub fn move_account(&mut self, id: &AccountId, position: usize) -> bool {
+        let ok = self.registry.move_to(id, position).is_ok();
+        self.reindex();
+        ok
+    }
+
+    pub fn account(&self, id: &AccountId) -> Option<&AccountEntry> {
+        self.accounts.iter().find(|a| a.id() == id)
+    }
+
+    pub fn account_mut(&mut self, id: &AccountId) -> Option<&mut AccountEntry> {
+        self.accounts.iter_mut().find(|a| a.id() == id)
+    }
+
+    pub fn account_at(&self, position: usize) -> Option<&AccountEntry> {
+        self.accounts.get(position)
+    }
+
+    pub fn thread(&self, id: &ThreadId) -> Option<&Thread> {
+        match self.index.get(id) {
+            Some(&i) if self.threads.get(i).is_some_and(|t| &t.id == id) => self.threads.get(i),
+            _ => self.threads.iter().find(|t| &t.id == id),
+        }
+    }
+
+    pub fn thread_messages(&self, id: &ThreadId) -> Vec<&Message> {
+        self.thread(id).map(|t| t.messages.iter().filter_map(|m| self.messages.get(m)).collect()).unwrap_or_default()
+    }
+
+    pub fn latest(&self, id: &ThreadId) -> Option<&Message> {
+        self.thread_messages(id).into_iter().max_by_key(|m| m.date_ms)
+    }
+
+    fn has(&self, id: &ThreadId, l: &Label) -> bool {
+        self.thread_messages(id).iter().any(|m| m.labels.contains(l))
+    }
+
+    pub fn in_inbox(&self, id: &ThreadId) -> bool {
+        self.has(id, &Label::Inbox)
+    }
+    pub fn is_starred(&self, id: &ThreadId) -> bool {
+        self.has(id, &Label::Starred)
+    }
+    pub fn is_unread(&self, id: &ThreadId) -> bool {
+        self.has(id, &Label::Unread)
+    }
+    pub fn is_muted(&self, id: &ThreadId) -> bool {
+        self.has(id, &Label::Muted)
+    }
+
+    /// The class a thread is listed under (03 REQ-TRI-43), if in the inbox.
+    pub fn class(&self, id: &ThreadId) -> Option<MailClass> {
+        let t = self.thread(id)?;
+        thread_view_class(t.class_override, self.thread_messages(id))
+    }
+
+    /// The class for display even when done.
+    pub fn display_class(&self, id: &ThreadId) -> MailClass {
+        self.class(id)
+            .or_else(|| self.latest(id).and_then(|m| class_of(&m.labels)))
+            .unwrap_or(MailClass::Notification)
+    }
+
+    pub fn attachment_count(&self, id: &ThreadId) -> u8 {
+        self.latest(id).and_then(|m| self.attachments.get(&m.id)).copied().unwrap_or(0)
+    }
+
+    pub fn recipient_count(&self, id: &ThreadId) -> usize {
+        self.latest(id).map(|m| m.to.len() + m.cc.len()).unwrap_or(0)
+    }
+
+    /// Unhandled Critical threads across every view and account (REQ-WIN-03).
+    pub fn critical_count(&self) -> usize {
+        self.threads.iter().filter(|t| self.class(&t.id) == Some(MailClass::Critical)).count()
+    }
+
+    fn passes_filter(filter: &[AccountId], a: &AccountId) -> bool {
+        filter.is_empty() || filter.contains(a)
+    }
+
+    /// What one pass over a thread's messages tells the list.
+    fn facts(&self, t: &Thread) -> Facts {
+        let msgs: Vec<&Message> = t.messages.iter().filter_map(|m| self.messages.get(m)).collect();
+        let class = thread_view_class(t.class_override, msgs.iter().copied());
+        let mut labels = BTreeSet::new();
+        for m in &msgs {
+            labels.extend(m.labels.iter().cloned());
+        }
+        Facts { class, labels }
+    }
+
+    /// Does a thread belong in `view` (ignoring the Critical band)?
+    pub fn belongs(&self, view: &View, id: &ThreadId) -> bool {
+        let Some(t) = self.thread(id) else { return false };
+        let f = self.facts(t);
+        self.belongs_with(view, t, &f)
+    }
+
+    fn belongs_with(&self, view: &View, t: &Thread, f: &Facts) -> bool {
+        let id = &t.id;
+        let class = f.class;
+        let has = |l: &Label| f.labels.contains(l);
+        let screener = has(&Label::Screener);
+        match view {
+            View::Inbox | View::Important => class == Some(MailClass::Important) && !screener,
+            View::Other => matches!(class, Some(MailClass::Notification | MailClass::Marketing)) && !screener,
+            View::Notifications => class == Some(MailClass::Notification) && !screener,
+            View::Marketing => class == Some(MailClass::Marketing) && !screener,
+            View::Screener => screener && has(&Label::Inbox),
+            View::Starred => has(&Label::Starred),
+            View::Muted => has(&Label::Muted),
+            View::ScreenedOut => has(&Label::ScreenedOut),
+            View::Snoozed => has(&Label::Snoozed),
+            View::PossiblyCritical => self.possibly_critical.contains(id),
+            View::Sent => has(&Label::Sent),
+            View::Drafts => has(&Label::Draft),
+            View::AllMail => true,
+            View::Folder { account, folder } => {
+                &t.account_id == account
+                    && match folder.as_str() {
+                        "Sent" => has(&Label::Sent),
+                        "Drafts" => has(&Label::Draft),
+                        "All Mail" => true,
+                        "Spam" => has(&Label::Spam),
+                        "Trash" => has(&Label::Trash),
+                        other => has(&Label::User(other.to_string())),
+                    }
+            }
+            View::Search(q) => t.subject.to_lowercase().contains(&q.to_lowercase()),
+            View::AgentDrafts | View::Outbox | View::Attachments => false,
+        }
+    }
+
+    /// The rows of a view under an account filter, newest first, with the
+    /// Critical band on top of inbox views.
+    pub fn rows(&self, view: &View, filter: &[AccountId]) -> Vec<Row> {
+        let mut threads: Vec<&Thread> = self.threads.iter().filter(|t| Self::passes_filter(filter, &t.account_id)).collect();
+        threads.sort_by(|a, b| b.last_date_ms.cmp(&a.last_date_ms).then(a.id.cmp(&b.id)));
+        let facts: Vec<Facts> = threads.iter().map(|t| self.facts(t)).collect();
+        let mut out = Vec::new();
+        if view.is_inbox_view() {
+            for (t, f) in threads.iter().zip(&facts) {
+                if f.class == Some(MailClass::Critical) {
+                    out.push(Row { thread: t.id.clone(), account: t.account_id.clone(), critical_band: true });
+                }
+            }
+        }
+        for (t, f) in threads.iter().zip(&facts) {
+            if self.belongs_with(view, t, f) {
+                out.push(Row { thread: t.id.clone(), account: t.account_id.clone(), critical_band: false });
+            }
+        }
+        out
+    }
+
+    /// Threads counted for a view's sidebar badge (unread in the view).
+    pub fn count(&self, view: &View, filter: &[AccountId]) -> usize {
+        self.rows(view, filter).iter().filter(|r| !r.critical_band).count()
+    }
+
+    /// Apply a triage action to threads: locally at once, then to the
+    /// provider, or to the offline queue (REQ-WIN-16). Pushes one undo entry.
+    pub fn triage(&mut self, action: TriageAction, threads: &[ThreadId]) -> bool {
+        let mut deltas: Vec<(AccountId, LabelDelta)> = Vec::new();
+        for id in threads {
+            let Some(t) = self.thread(id) else { continue };
+            let account = t.account_id.clone();
+            let msgs: Vec<Message> = self.thread_messages(id).into_iter().cloned().collect();
+            for d in action.plan(&msgs) {
+                deltas.push((account.clone(), d));
+            }
+        }
+        if deltas.is_empty() {
+            return false;
+        }
+        self.apply_deltas(&deltas);
+        self.undo.push(UndoEntry::Triage { action, deltas });
+        self.redo.clear();
+        true
+    }
+
+    fn apply_deltas(&mut self, deltas: &[(AccountId, LabelDelta)]) {
+        for (account, d) in deltas {
+            if let Some(m) = self.messages.get_mut(&d.message) {
+                d.apply(&mut m.labels);
+            }
+            if self.online {
+                self.provider.apply(account, d);
+            } else {
+                self.queue.push((account.clone(), d.clone()));
+            }
+        }
+    }
+
+    /// Undo the most recent action on the one stack (REQ-TRI-25).
+    pub fn undo(&mut self) -> Option<String> {
+        let e = self.undo.pop()?;
+        let text = e.describe();
+        let inv = e.inverse_deltas();
+        self.apply_deltas(&inv);
+        self.redo.push(e);
+        Some(text)
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(e) = self.redo.pop() else { return false };
+        if let UndoEntry::Triage { deltas, .. } = &e {
+            let d = deltas.clone();
+            self.apply_deltas(&d);
+        }
+        self.undo.push(e);
+        true
+    }
+
+    /// The Edit menu's Undo title ("Undo Done"; REQ-MNU-06).
+    pub fn undo_title(&self) -> String {
+        match self.undo.peek() {
+            Some(UndoEntry::Triage { action, .. }) => format!("Undo {}", action_name(action)),
+            Some(UndoEntry::SendHold { .. }) => "Undo Send".into(),
+            Some(UndoEntry::DiscardedDraft { .. }) => "Undo Discard".into(),
+            None => "Undo".into(),
+        }
+    }
+
+    /// Reconnect: flush the offline queue to the provider in order.
+    pub fn set_online(&mut self, online: bool) {
+        self.online = online;
+        if online {
+            for (a, d) in std::mem::take(&mut self.queue) {
+                self.provider.apply(&a, &d);
+            }
+        }
+    }
+}
+
+/// The menu verb for a triage action ("Undo Done", "Undo Star").
+pub fn action_name(a: &TriageAction) -> String {
+    match a {
+        TriageAction::Done => "Done".into(),
+        TriageAction::MoveToInbox => "Move to Inbox".into(),
+        TriageAction::ToggleStar => "Star".into(),
+        TriageAction::MarkRead => "Mark as Read".into(),
+        TriageAction::MarkUnread => "Mark as Unread".into(),
+        TriageAction::Snooze { .. } => "Snooze".into(),
+        TriageAction::Unsnooze => "Unsnooze".into(),
+        TriageAction::Mute => "Mute".into(),
+        TriageAction::Reclassify(c) => format!("Classify as {}", c.short_name()),
+        TriageAction::ScreenIn => "Allow Sender".into(),
+        TriageAction::ScreenOut => "Screen Out".into(),
+    }
+}
