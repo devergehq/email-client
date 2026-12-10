@@ -35,7 +35,7 @@ The compile-fail cases, against 08 REQ-AGT-10's list:
 | (a) crate-private / test constructor | `human_caller_test_constructor.rs` | E0599 no associated function `for_tests` (riffle-mcp never enables `test-support`) |
 | (b) gated send with an agent or system caller | `core_send_with_agent_caller.rs` | E0308 expected `&HumanCaller`, found `&AgentCaller` / `&Caller` |
 | (c) naming `riffle_send` | `name_riffle_send.rs` | E0432 unresolved import `riffle_send` |
-| (d) send on `dyn Provider` | `dyn_provider_send.rs` | E0599 no method named `send`. **Added when `riffle_provider::Provider` (gmail-sync worker) merges; see Open items** |
+| (d) send on `dyn Provider` | `dyn_provider_send.rs` | E0599 no method named `send` found for reference `&dyn Provider` |
 
 ## Findings
 
@@ -46,4 +46,4 @@ The compile-fail cases, against 08 REQ-AGT-10's list:
 
 ## Open items
 
-- Case (d) needs `riffle_provider::Provider`. The gmail-sync worker's branch has it (`#[async_trait]`, so `dyn Provider` is object-safe). Add `tests/compile_fail/dyn_provider_send.rs` and regenerate its snapshot with `TRYBUILD=overwrite` after that merge.
+None for the graph. A related build note: `cargo check --target x86_64-pc-windows-msvc` (REQ-PLT-02) cannot build `ring` on a Mac without the MSVC SDK. Crates that use `reqwest` should select `rustls-tls` only for non-Windows targets and `native-tls` (schannel, no C build) on Windows, as `riffle-send` does.
