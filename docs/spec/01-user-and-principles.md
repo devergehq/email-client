@@ -1,6 +1,6 @@
 # 01 — User and principles (USR)
 
-Status: draft for review, 2026-12-10. Sources: `docs/GOAL-BRIEF.md`, `docs/VISION.md`.
+Status: revised after review 1, 2026-12-10. Sources: `docs/GOAL-BRIEF.md`, `docs/VISION.md`.
 
 This file defines who Riffle is for, what his mail actually is, and the principles every other spec file must obey. When another file conflicts with a principle here, this file wins, and the conflict is recorded in `docs/spec/decisions.md`.
 
@@ -16,7 +16,7 @@ He holds several mail identities at once:
 |---|---|---|
 | Personal | Gmail | Long history, many newsletters and receipts |
 | Deverge | Google Workspace he administers | Money, contracts, tax, client billing |
-| Client accounts | Client Google Workspaces (and some Microsoft 365) | Owned by the client; he does not administer them; written consent needed |
+| Client accounts | Client Google Workspaces (some clients use Microsoft 365) | Owned by the client; he does not administer them; written consent and the client admin's trust of his BYO OAuth client are needed. Microsoft 365 client mail is not in the unified inbox at MVP (see Limitations) |
 
 ### What his mail actually is
 
@@ -60,13 +60,14 @@ Each principle below is restated as a testable requirement in the Requirements s
 2. **Critical is unmissable; noise is ignorable; nothing is hidden for good.** Classification changes where mail appears, never whether it can be found.
 3. **The server is the source of truth.** Every triage state is a provider-side change (a Gmail label change for Google), so the phone and the web agree with Riffle. Riffle keeps no triage state that exists only on one machine, except where a provider cannot hold it, and then the spec says so.
 4. **Keyboard first, mouse possible.** Every action has a key; the footer always shows the keys for the current context.
-5. **Fast is a feature.** Triage actions feel instant; the UI never waits on the network to reflect what the user just did.
+5. **Fast is a feature.** Triage actions feel instant; the UI never waits on the network to reflect what the user just did. Launch, opening a thread, the command palette and search each have a numeric budget (REQ-USR-08, REQ-USR-26 to REQ-USR-28).
 6. **Calm, not empty.** One accent colour, dense where data is dense, no decoration, no gamification.
 7. **AI-forward, not AI-dependent.** A deterministic rules layer does the whole job without any model. Agents attach through MCP; no cloud AI service is required or bundled.
-8. **Agents draft, humans send.** There is no code path through which an agent sends, forwards or deletes mail.
+8. **Agents draft, humans send.** There is no code path through which an agent sends, forwards or deletes mail, or changes filters, forwarding addresses, delegates or settings. A send the human scheduled (send-later, or the undo-send delay) is a human action, because the human pressed Send.
 9. **Show the truth.** Headers, authentication results and raw source are one keystroke away. Classification always explains itself.
 10. **Fail visibly.** Sync state and auth state are always visible per account; a dead token is a one-key re-auth prompt, never a silent stall.
 11. **Native on macOS, portable to Windows.** Native menus, shortcuts and conventions; platform services sit behind traits so a Windows build stays possible.
+12. **A complete mail client, not a triage toy.** Every normal mail function works in Riffle: viewing, compose, reply, reply-all, forward, drafts, signatures (including the account's Gmail signature, which Apple Mail ignores), send and undo-send, light and dark mode, very good attachment handling, and connecting non-Google accounts without friction. Patrick must never need to open Gmail web to finish a mail task (REQ-USR-21 to REQ-USR-25).
 
 ## Design decisions
 
@@ -83,11 +84,14 @@ Each principle below is restated as a testable requirement in the Requirements s
 
 | Limitation | Effect | How Riffle overcomes it |
 |---|---|---|
-| Classification without a model will misfile some mail | A critical message could land in a noise class | Critical detectors run first and are tuned for recall; a reclassify key teaches the sender; a daily "possibly critical in Other" check surfaces borderline items; the reason for every class is visible |
+| Classification without a model will misfile some mail | A critical message could land in a noise class or the Screener | Authenticated critical detectors outrank broad user rules and are tuned for recall; a keyword scan marks "possibly critical" items in the Screener and every non-critical class, shown as a count line in the Critical band header that one key opens and counted in the Dock badge (`03-inbox-triage.md`, REQ-TRI-38 to REQ-TRI-41); the Reclassify command teaches the sender; the reason for every class is visible |
 | Server-side state cannot express every feature (Gmail has no public snooze or mute in its API) | Some features need Riffle's own labels plus local timers | Riffle-owned labels under `riffle/` carry the state to the server; anything local is listed explicitly in the owning spec file |
 | One person's taste is the spec | The product may suit few others | Every opinionated default is a setting with the default named in `12-settings.md` |
 | Agents can be manipulated by the mail they read | An agent could be told to bury a critical message | Agents cannot override a user rule or a critical detector, cannot send, and every agent write is audited and reversible (see `03-inbox-triage.md`, `08-agents-mcp.md`) |
 | macOS first | Windows users wait | Platform services behind traits from day one (`14-platform-architecture.md`) |
+| Gmail-only providers at MVP (VISION decision) | Client mail hosted on Microsoft 365 is not in the unified inbox at MVP, so one of Patrick's identities is outside Riffle at first | The provider tiers in `02-accounts-providers.md` put Microsoft 365 via Graph in the next tier; until then that client's mail is read in the client's own web mail (Outlook on the web), and REQ-USR-19 is tested with a Google Workspace client |
+| A client admin may refuse to trust the BYO OAuth client or to give written consent | That client's account cannot be connected at all, or only with consent missing | Riffle never works around a client's policy. The account stays in the client's web mail; if trust is granted without written consent, the account is added but excluded from agents and remote models (D4). REQ-USR-19 names a client account whose admin has granted both |
+| Riffle writes state into client-owned mailboxes | `riffle/*` labels are visible to a client's admin and fall under the client's retention | "Store Riffle state on this account" is Local only by default for client Workspaces (`03-inbox-triage.md`, REQ-TRI-47), a stated local-state exception to REQ-USR-05 |
 
 ## Requirements
 
@@ -106,31 +110,47 @@ Each principle below is restated as a testable requirement in the Requirements s
 - **REQ-USR-07** The window footer always shows the keys available in the current context.
   Acceptance: Moving focus between list, reader, composer and Screener changes the footer hints to that context's keys in every case, and the footer is never empty while the main window is shown.
 - **REQ-USR-08** Triage actions reflect in the UI before the network round trip completes.
-  Acceptance: With 500 ms of artificial network latency, pressing `E` removes the row and selects the next one within one frame (16.7 ms at 60 Hz), measured by the frame profiler.
+  Acceptance: With 500 ms of artificial network latency, running the Done command (key: see 09-keyboard-commands.md) removes the row and selects the next one within one frame (16.7 ms at 60 Hz), measured by the frame profiler.
 - **REQ-USR-09** Riffle performs complete triage and classification with no AI model or agent connected.
   Acceptance: With MCP disabled and no network access other than the mail provider, a new message is classified into one of the four classes and can be triaged with all triage keys.
-- **REQ-USR-10** Riffle requires no cloud AI service, ships no model, and sends no mail content to any service other than the user's own mail providers unless the user connects an agent.
-  Acceptance: A network capture over one hour of normal use with no agent registered shows connections only to the mail provider, OAuth, and update-check hosts.
-- **REQ-USR-11** No agent, MCP client or automation can send, forward or delete mail; only an explicit human action in the UI sends.
-  Acceptance: The MCP tool list contains no send, forward or delete tool, and a code audit finds the send path reachable only from the composer's Send command.
+- **REQ-USR-10** Riffle requires no cloud AI service, ships no model, and sends no mail content to any service other than the user's own mail providers unless the user connects an agent; it fetches no sender avatars, Gravatar images, BIMI logos or favicons, and shows sender initials in the account colour instead.
+  Acceptance: With remote images left blocked (the default), no link clicked, no agent registered and only Google accounts connected, a network capture over one hour of reading, triaging, searching and replying shows connections only to `gmail.googleapis.com`, `oauth2.googleapis.com`, `accounts.google.com`, `www.googleapis.com` and the update-feed host named in `14-platform-architecture.md`; no connection goes to `gravatar.com`, any BIMI logo URL or any sender domain.
+- **REQ-USR-11** No agent or MCP client can send, forward or delete mail, or create or modify filters, forwarding addresses, delegates or settings; only a human action in the UI sends, and a send the human scheduled (send-later or the undo-send delay) counts as a human action because the human pressed Send.
+  Acceptance: The MCP tool list contains no send, forward, delete, filter, forwarding, settings or delegate tool; a code audit finds the send path reachable only from the composer's Send command and the send-later and undo-send queues it fills; Google's `tokeninfo` for the token used by every MCP-originated provider call shows no `gmail.settings.basic` or `gmail.settings.sharing` scope, and the MCP-reachable core API has no method that writes any `users.settings.*` resource.
 - **REQ-USR-12** Every classification shows the reason it was made (the rule, sender memory, header heuristic or agent that decided it).
   Acceptance: Opening the metadata panel on any classified message shows a "Classified as" line naming the deciding source, for example "Rule: GitHub review requested" or "Agent: Bob".
 - **REQ-USR-13** Message metadata (headers, SPF/DKIM/DMARC results, the Received chain, Message-ID and provider labels) is one keystroke from any message.
-  Acceptance: Pressing `H` on a selected message opens the metadata panel showing at least these five items without further clicks.
+  Acceptance: Running the Show metadata command (key: see 09-keyboard-commands.md) on a selected message opens the metadata panel showing at least these five items without further clicks.
 - **REQ-USR-14** Each account always shows its sync state and auth state, and an expired or revoked token shows as a re-auth prompt that one key completes.
   Acceptance: Revoking an account's token from Google security settings causes that account to show an "auth needed" state within one sync interval, and pressing the shown key opens the OAuth flow.
-- **REQ-USR-15** The interface uses one accent colour, shows no decorative illustration in working views, and shows no streaks, scores or other gamification.
-  Acceptance: A design review of every frame in the design manifest finds one accent hue in use and no badges, streaks or celebration animations.
+- **REQ-USR-15** The interface uses one accent colour, shows no decorative illustration in working views, and shows no achievement badges, streaks, scores or celebration animations; count indicators (sidebar counts, the Dock badge) are allowed.
+  Acceptance: A design review of every frame in the design manifest finds one accent hue in use and no achievement badges, streaks, scores or celebration animations; sidebar counts and the Dock badge count (REQ-TRI-28, REQ-TRI-29) are present and do not fail the review.
 - **REQ-USR-16** Riffle follows macOS conventions for menus, standard shortcuts, window behaviour and system integration on macOS.
   Acceptance: Every standard Edit and Window menu item and shortcut from the Apple Human Interface Guidelines is present and works, as checked against `11-menus.md`.
 - **REQ-USR-17** Platform services (credential storage, notifications, menus, default mail handler, dock or taskbar badge) are reached only through platform-abstraction traits, so a Windows build remains possible.
-  Acceptance: A build of the core and store crates for `x86_64-pc-windows-msvc` compiles, and `cargo tree` shows no macOS-only crate outside the platform module.
+  Acceptance: `cargo check --workspace --target x86_64-pc-windows-msvc` passes with a stub Windows implementation of each platform trait (credential store, notifications, menus, mailto handler, badge), and `cargo tree` shows `objc`, `objc2`, `cocoa`, `core-foundation`, `security-framework` and any other macOS-only crate only under the macOS platform crate.
 - **REQ-USR-18** Every opinionated default (classes, Screener, split views, auto-done rules, image blocking) can be changed in Settings.
   Acceptance: Each default named in this file has a corresponding control listed in `12-settings.md` with its default value.
 - **REQ-USR-19** Riffle is usable as a daily client for Patrick's three account types (personal Gmail, an administered Workspace and a client Workspace) at MVP.
-  Acceptance: Patrick uses Riffle as his only desktop mail client for five consecutive working days with all three account types connected and records no blocking defect.
+  Acceptance: Patrick uses Riffle as his only desktop mail client for five consecutive working days with his personal Gmail, the Deverge Workspace and the client Google Workspace account labelled "Client A" in Settings › Accounts connected, where Client A is a Google Workspace client whose admin has marked the BYO OAuth client Trusted and given written consent (D4); the test record names that client, and he records no blocking defect.
 - **REQ-USR-20** Riffle states its non-goals in the product: it offers no chat, calendar, CRM or shared-inbox features, and the Help menu links to the Gmail mobile app as the mobile companion.
   Acceptance: The command palette has no chat, calendar or assignment commands, and the Help menu contains a "Use Riffle with your phone" item explaining the Gmail app pairing.
+- **REQ-USR-21** Riffle is a complete mail client: it can view any message and thread, including HTML mail, in every connected account.
+  Acceptance: `04-reading-rendering.md` contains at least one REQ-RDR requirement for viewing threads and HTML mail, and every function listed in the GOAL-BRIEF must-haves has at least one REQ in its owning file (checked across 02, 04, 05, 06 and 13).
+- **REQ-USR-22** Riffle composes new mail, replies, replies to all, forwards, keeps drafts synced with the provider, appends the account's own Gmail signature per send-as alias, and sends with an undo-send delay.
+  Acceptance: `05-compose.md` contains at least one REQ-CMP requirement each for compose, reply, reply-all, forward, drafts, signatures taken from Gmail's `users.settings.sendAs`, send, and undo-send.
+- **REQ-USR-23** Riffle offers light and dark mode, following the macOS appearance by default.
+  Acceptance: `13-appearance.md` contains REQ-APP requirements defining both themes as tokens with contrast checks, and the design manifest lists light and dark frames of the main window.
+- **REQ-USR-24** Riffle handles attachments very well: preview, inline images, drag in and out, save all, large files and attachment search.
+  Acceptance: `06-attachments.md` contains at least one REQ-ATT requirement for each of preview, inline images, drag in, drag out, save all, large files and attachment search.
+- **REQ-USR-25** Connecting an account, Google or otherwise, takes no more than the provider's own sign-in and consent screens plus one Riffle confirmation, and non-Google providers are tiered and stated honestly.
+  Acceptance: `02-accounts-providers.md` contains REQ-PRV requirements for the Google add-account flow, the Microsoft 365 and IMAP tiers with their MVP or later status, and an add-account flow with at most one Riffle screen after provider consent.
+- **REQ-USR-26** Cold launch to an interactive unified inbox takes at most 1.0 second.
+  Acceptance: On an Apple-silicon Mac with three accounts and 50,000 cached messages, the time from process start to the first frame in which the unified list accepts the Next thread command is at most 1.0 second at the 95th percentile over 20 launches; owned by `14-platform-architecture.md`.
+- **REQ-USR-27** Opening a selected thread shows its content within 100 ms when the thread is cached locally.
+  Acceptance: On the same 50,000-message mailbox, running Open thread on 100 random cached threads renders the first message body within 100 ms at the 95th percentile; owned by `04-reading-rendering.md`.
+- **REQ-USR-28** The command palette opens and accepts typing within 50 ms, and search shows first results within 200 ms from the local cache and within 1.5 seconds from the provider.
+  Acceptance: On the same 50,000-message mailbox, the palette's first frame with a focused input appears within 50 ms of the key event at the 95th percentile (owned by `09-keyboard-commands.md`); a search for a sender's name shows first local results within 200 ms and first server results within 1.5 seconds at 100 ms network round trip, at the 95th percentile (owned by `07-search.md`).
 
 ## References
 
