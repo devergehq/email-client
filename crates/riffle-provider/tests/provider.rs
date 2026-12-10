@@ -186,3 +186,27 @@ Subject: x\n\n";
     assert_eq!(v.results().expect("a provider verdict").dmarc, Some(AuthResult::Fail));
     assert_eq!(v.claimed.len(), 1, "the forged header is claimed by sender");
 }
+
+/// REQ-PRV-38's second clause: the parser's verdict follows the trust-boundary data, not a
+/// copy of it. Pointing the Google boundary host at a test value makes fixture G1 show no
+/// provider verdict, and restoring the table's value makes G1 show DMARC fail again.
+#[test]
+fn prv_38_g1_verdict_follows_the_boundary_host_in_the_data() {
+    use riffle_core::security::auth::*;
+    use riffle_provider::trust_boundary::{trust_boundary, BoundaryHost};
+    let raw = "Received: from mail.sender.example (mail.sender.example [198.51.100.7]) by mx.google.com with ESMTPS id z; Tue, 08 Dec 2026 09:14:03 -0800\n\
+Authentication-Results: mx.google.com; dkim=fail header.i=@example.com; spf=fail smtp.mailfrom=example.com; dmarc=fail (p=REJECT) header.from=example.com\n\
+Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass header.from=example.com\n\
+From: a@example.com\n\
+Subject: x\n\n";
+    let headers = parse_headers(raw);
+    let original = trust_boundary(ProviderKind::Gmail);
+
+    let mut changed = original.clone();
+    changed.inbound_boundary = BoundaryHost::Exact("mx.boundary-test.invalid".into());
+    let v = provider_verdict(&headers, &changed.trust_rule(None).unwrap());
+    assert!(v.results().is_none(), "with the boundary host changed, G1 shows no provider verdict");
+
+    let v = provider_verdict(&headers, &original.trust_rule(None).unwrap());
+    assert_eq!(v.results().expect("restored: a provider verdict").dmarc, Some(AuthResult::Fail));
+}
