@@ -62,3 +62,13 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D66 | Attachment library key (`G A` is Agent Drafts) | `G F` | not posted | ATT, KEY |
 | D67 | Tracker-pixel size rule | Declared width or height of 2 px or less, CSS-hidden images, and tracker-list hosts; undeclared sizes are fetched for allowed senders | not posted | RDR, SEC |
 | D68 | Saved-search unread counts in MVP | One threads.list page per account, exact to 99 then "99+", at most every 5 min, first 10 searches | not posted | SRC |
+| D100 | M1 scope: one Google account (personal Gmail) vs VISION's multi-account MVP | One account in M1; multi-account in M2 | not posted | MAP |
+| D101 | When a cross-provider requirement counts as shipped | In the first milestone whose exit test runs its whole acceptance line (Google half built in M1, counted in M3) | not posted | MAP |
+| D102 | "Per provider" acceptance in REQ-PRV-20 and REQ-PRV-34 | The providers shipped by that milestone; JMAP (Tier 3b, REQ-PRV-18) is Later and its case is re-run then | not posted | MAP, PRV |
+| D103 | Milestone for the local tantivy index and offline search | M2, after spike S3; M1 uses provider search plus the five-minute local merge | not posted | MAP, SRC |
+| D104 | Milestone for the attachment library | M2, with the local index | not posted | MAP, ATT |
+| D105 | Calendar invite cards and iTIP replies (REQ-ATT-22, REQ-ATT-23) | Later, per VISION; an iTIP reply is a send path needing its own review | not posted | MAP, ATT |
+| D106 | Windows CI build and stub platform traits before M4 | Required from M1 (REQ-PLT-02, REQ-USR-17) | not posted | MAP, PLT |
+| D107 | M0 time box | Five working days plus the OAuth day-8 refresh wait; M0 closes by working day 9 | not posted | MAP |
+| D108 | A spike hits its kill criterion | Take the pivot in the risk register at once and record a decisions row the same day | not posted | MAP |
+| D109 | Four-class classifier, Screener, mute and snooze | Ship in M1, following D13 | not posted | MAP, TRI |
