@@ -623,7 +623,7 @@ Output on this revision:
 
 <!-- crossref-summary:begin -->
 ```
-CROSSREF ids=175 unknown_ids=2 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=FAIL
+CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS
 ```
 <!-- crossref-summary:end -->
 
@@ -662,11 +662,11 @@ Applied; verified by `--crossref` (`menu_mismatch=0`). The non-key items, Pause 
 
 1. **Keyboard › Shortcut preset:** "Riffle (Superhuman-style) / Gmail / Apple Mail" → "Riffle / Superhuman" (`keyboard.preset` = `riffle` | `superhuman`; KEY defines two presets).
 2. **Keyboard › Sequence timeout:** default 1000 ms → 1500 ms (range 500–2000 ms unchanged).
-3. **Show shortcut bar row:** command `riffle.view.footer` → `riffle.view.shortcut_bar`. That is the name in the binding table above (`Cmd-Alt-/`), in 10 and in 11's View menu. The setting key `view.footer` can stay.
+3. **Show shortcut bar row:** applied. 12 names the command `riffle.view.shortcut_bar` (`Cmd-Alt-/`), as 10 and 11 do; the setting key `view.footer` stays.
 
 ### 13-appearance.md
 
-1. **The per-message toggle:** command `riffle.view.dark_html_toggle` → `riffle.view.original_colours`, the name in the binding table and in 11's View menu. Replace "it has no key in 09" with "`Cmd-Alt-Shift-D` in 09; no Windows key".
+1. **The per-message toggle:** applied. 13 names the command `riffle.view.original_colours` on `Cmd-Alt-Shift-D`, with no Windows key, matching the binding table and 11's View menu.
 
 No change is needed in 04, 07, 08, 14 or 15: their keys already match this table. The two renames above are the only command ids in another file that this file does not define (`--crossref` reports them as `unknown_ids`).
 

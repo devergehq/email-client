@@ -260,7 +260,7 @@ Most HTML mail is designed for a white page. The setting Settings › Appearance
 2. **Original on a paper card.** The message renders unchanged on a `#FFFFFF` card with a 12 pt inset and 10 pt radius, inside the dark reader. The dark chrome stays dark, and the mail looks as its sender intended.
 3. **Always original.** The same as 2 but full-bleed, with no card inset.
 
-**The per-message toggle** (command `riffle.view.original_colours` on `⌥⇧⌘D` in 09, View › Show Original Colours / Adapt Colours) has two states, which is 04's Original/Adapted toggle (REQ-RDR-14): **Adapted** is mode 1 (whichever branch applies), and **Original** is mode 2, or mode 3 when the setting is "Always original". It applies only in dark mode and only to HTML messages, and it never changes other messages.
+**The per-message toggle** (command `riffle.view.original_colours` on `⌥⇧⌘D` in 09, no Windows key, View › Show Original Colours / Adapt Colours) has two states, which is 04's Original/Adapted toggle (REQ-RDR-14): **Adapted** is mode 1 (whichever branch applies), and **Original** is mode 2, or mode 3 when the setting is "Always original". It applies only in dark mode and only to HTML messages, and it never changes other messages.
 
 The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works with either rendering engine the RDR spike chooses.
 
