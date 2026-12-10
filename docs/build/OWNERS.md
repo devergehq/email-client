@@ -20,3 +20,6 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - From mime-render: RDR-06, RDR-07 (GPUI reader view), reader UI wiring (OpenedBody paint, banner, dark toggle, MetadataPanel, thread layout, ReadTracker, BrowserExport cleanup). Owner: app wave.
 - From mime-render: production DNS TxtSource + call riffle_mime::localauth::verify_at_sync at sync; RawSourceCache key derived from the SEC cache root key. Owner: core-store / sync.
 - S1 Blitz is provisional; fidelity bar unmeasured (needs Patrick corpus); RDR-05 is M0.
+- From triage-rules: TRI-02, 04, 14, 28, 31, 42, 44 need view, platform, gmail or keymap tests (logic tested in riffle-triage); view parts of TRI-03, 15, 26, AGT-25, TRI-29 Dock tile. Owner: app wave (TRI-14 label creation: gmail; TRI-42 banner: platform+app).
+- Integration seam (owner: app integration worker): riffle_triage OpQueue drains into LabelSink -> implement over riffle_sync outbox, with sync reporting 4xx back for revert; build riffle_rules::MailItem at ingest from sync+mime (verified DKIM/DMARC from riffle_mime::localauth).
+- core requests (core-store): serde derives on ids; extra state on UndoEntry.
