@@ -640,7 +640,7 @@ fn win_22_sidebar_order_and_account_folders() {
     );
     assert!(!labels.iter().any(|l| l == "Critical" || l == "Notifications" || l == "Feed"));
     let dev = labels.iter().position(|l| l == "DEV").unwrap();
-    m.click_sidebar(dev);
+    m.click_disclosure(dev);
     let labels: Vec<String> = m.sidebar().into_iter().map(|(l, _)| l).collect();
     let i = labels.iter().position(|l| l == "DEV").unwrap();
     assert_eq!(&labels[i + 1..i + 6], ["DEV › Drafts", "DEV › Sent", "DEV › All Mail", "DEV › Spam", "DEV › Trash"]);

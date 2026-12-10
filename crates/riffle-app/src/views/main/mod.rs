@@ -5,6 +5,7 @@ pub mod a11y;
 pub mod model;
 
 use crate::app::{self, RunCommand};
+use crate::state::mailbox::View;
 use crate::state::layout::{Column, Mode, ReaderPosition, WindowKind, DIVIDER_HIT, READER_BODY_MAX};
 use crate::theme::{AccentRole, Theme, RADIUS_CARD, RADIUS_CHIP, RADIUS_INPUT, RADIUS_POPOVER, SPACING, TOOLBAR_HEIGHT};
 use accesskit::Role;
@@ -412,22 +413,61 @@ impl MainView {
             .flex()
             .flex_col()
             .when(self.model.focus == Pane::Sidebar, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
+        let counts = self.model.sidebar_counts();
+        let critical = self.model.sidebar_critical();
         for (i, (text, view)) in self.model.sidebar().into_iter().enumerate() {
             let selected = view.as_ref() == Some(&self.model.view);
+            let account = view.is_none() && self.model.sidebar_account(i).is_some();
             let shown = if rail { text.chars().next().map(|c| c.to_string()).unwrap_or_default() } else { text.clone() };
+            let count = counts.get(i).copied().flatten().filter(|n| *n > 0);
+            // The Critical count rides on the Inbox row in `critical.text` (REQ-TRI-28).
+            let crit = (view == Some(View::Inbox) && critical > 0).then_some(critical);
+            let aria = match (count, crit) {
+                (Some(n), Some(c)) => format!("{text}, {n} unread, {c} critical"),
+                (Some(n), None) => format!("{text}, {n} unread"),
+                _ => text.clone(),
+            };
+            let mut counts_el = div().flex().gap(px(SPACING[2])).items_center();
+            if let Some(c) = crit {
+                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(label(t, c.to_string(), "critical.text", "font.ui")));
+            }
+            if let Some(n) = count {
+                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(label(t, n.to_string(), "text.secondary", "font.ui")));
+            }
+            let mut name = div().flex().items_center().gap(px(SPACING[1]));
+            if account && !rail {
+                let open = self.model.sidebar_account(i).is_some_and(|a| self.model.expanded_accounts.contains(&a));
+                name = name.child(
+                    div()
+                        .id(("sidebar-disclosure", i))
+                        .debug_selector(move || format!("sidebar-disclosure-{i}"))
+                        .role(Role::DisclosureTriangle)
+                        .aria_label(format!("Show folders of {text}"))
+                        .aria_expanded(open)
+                        .child(label(t, if open { "▾" } else { "▸" }, "text.secondary", "font.ui"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.model.click_disclosure(i);
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            name = name.child(label(t, shown, if view.is_some() || account { "text.primary" } else { "text.secondary" }, "font.ui"));
             col = col.child(
                 div()
                     .id(("sidebar-row", i))
                     .debug_selector(move || format!("sidebar-row-{i}"))
-                    .role(if view.is_some() { Role::Link } else { Role::Heading })
-                    .aria_label(text)
+                    .role(if view.is_some() || account { Role::Link } else { Role::Heading })
+                    .aria_label(aria)
                     .aria_selected(selected)
                     .h(px(met.sidebar_row_height))
                     .px(px(SPACING[3]))
                     .flex()
                     .items_center()
+                    .justify_between()
                     .when(selected, |d| d.bg(t.row_selected(self.model.focus == Pane::Sidebar)))
-                    .child(label(t, shown, if view.is_some() { "text.primary" } else { "text.secondary" }, "font.ui"))
+                    .child(name)
+                    .when(!rail, |d| d.child(counts_el))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.model.click_sidebar(i);
                         this.after_change(window, cx);

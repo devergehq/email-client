@@ -324,6 +324,7 @@ impl WindowModel {
             draft_body: draft.map(|d| d.body.text.clone()),
             draft_cursor: draft.map(|d| d.body.cursor).unwrap_or(0),
             draft_account: draft.map(|d| d.account.to_string()),
+            filter: self.filter.iter().map(|a| a.to_string()).collect(),
         }
     }
 
@@ -345,6 +346,9 @@ impl WindowModel {
         };
         m.layout = w.layout.clone();
         m.frame = Some(w.frame);
+        // The account filter persists across launches (REQ-TRI-03). Kept as
+        // saved: at launch the accounts may not be mirrored in yet.
+        m.filter = w.filter.iter().map(|a| AccountId::new(a.as_str())).collect();
         if let Some(sel) = &w.selection {
             if let Some(i) = m.rows().iter().position(|r| r.thread.as_str() == sel) {
                 m.cursor = i;
@@ -1321,12 +1325,13 @@ impl WindowModel {
         if self.mode() != Mode::Stacked && !self.layout.sidebar_hidden {
             p.push(Pane::Sidebar);
         }
-        if self.banners().iter().any(|b| b.account.is_some()) {
-            p.push(Pane::Banner);
-        }
         p.push(Pane::List);
         if self.layout.reader != ReaderPosition::Off && self.mode() != Mode::Stacked {
             p.push(Pane::Reader);
+        }
+        // 10 "Focus": sidebar → list → reader → account banner when one shows.
+        if self.banners().iter().any(|b| b.account.is_some()) {
+            p.push(Pane::Banner);
         }
         p
     }
@@ -1387,20 +1392,101 @@ impl WindowModel {
         self.focus = Pane::Banner;
     }
 
+    /// The account a sidebar heading row names, if it is an account row.
+    pub fn sidebar_account(&self, i: usize) -> Option<AccountId> {
+        let (label, view) = self.sidebar().get(i).cloned()?;
+        if view.is_some() {
+            return None;
+        }
+        let label = label.trim_end_matches(" ⚠ auth");
+        self.shared.borrow().mailbox.accounts.iter().find(|a| a.short_label == label).map(|a| a.id().clone())
+    }
+
+    /// Clicking a view row opens it; clicking an account row's name applies
+    /// the account filter (10 "Sidebar", REQ-TRI-03).
     pub fn click_sidebar(&mut self, i: usize) {
-        let rows = self.sidebar();
-        let Some((label, view)) = rows.get(i).cloned() else { return };
+        let Some((_, view)) = self.sidebar().get(i).cloned() else { return };
         match view {
             Some(v) => self.go(v),
             None => {
-                let id = self.shared.borrow().mailbox.accounts.iter().find(|a| label.starts_with(&a.short_label)).map(|a| a.id().clone());
-                if let Some(id) = id {
-                    if !self.expanded_accounts.remove(&id) {
-                        self.expanded_accounts.insert(id);
-                    }
+                if let Some(id) = self.sidebar_account(i) {
+                    self.filter = vec![id];
+                    self.cursor = 0;
+                    self.scroll_top = 0;
+                    self.selection.clear();
                 }
             }
         }
+    }
+
+    /// The disclosure triangle on an account row: show or hide its folders.
+    pub fn click_disclosure(&mut self, i: usize) {
+        if let Some(id) = self.sidebar_account(i) {
+            if !self.expanded_accounts.remove(&id) {
+                self.expanded_accounts.insert(id);
+            }
+        }
+    }
+
+    /// The unread-thread count shown against each [`Self::sidebar`] row
+    /// (REQ-TRI-28), aligned with it; `None` where no count is drawn. With
+    /// the integration running the counts come from
+    /// `Triage::inbox.sidebar_counts`, else from the shell's mailbox.
+    pub fn sidebar_counts(&self) -> Vec<Option<usize>> {
+        let rows = self.sidebar();
+        if let Some(hub) = crate::inbox::live_hub() {
+            use riffle_triage::{AccountFilter, View as TView};
+            let filter = if self.filter.is_empty() { AccountFilter::All } else { AccountFilter::Only(self.filter.iter().cloned().collect()) };
+            let c = hub.triage.lock().unwrap().inbox.sidebar_counts(&filter);
+            return rows
+                .iter()
+                .enumerate()
+                .map(|(i, (_, v))| match v {
+                    Some(View::Inbox) => Some(c.critical + c.view(&TView::Important)),
+                    Some(View::Important) => Some(c.view(&TView::Important)),
+                    Some(View::Other) => Some(c.view(&TView::Other)),
+                    Some(View::Notifications) => Some(c.view(&TView::OtherNotifications)),
+                    Some(View::Marketing) => Some(c.view(&TView::OtherMarketing)),
+                    Some(View::Screener) => Some(c.view(&TView::Screener)),
+                    Some(View::Starred) => Some(c.view(&TView::Starred)),
+                    Some(View::Snoozed) => Some(c.view(&TView::Snoozed)),
+                    Some(View::Muted) => Some(c.view(&TView::Muted)),
+                    Some(_) => None,
+                    None => self.sidebar_account(i).map(|a| c.accounts.get(&a).copied().unwrap_or(0)),
+                })
+                .collect();
+        }
+        let s = self.shared.borrow();
+        let mb = &s.mailbox;
+        // Band rows count only against Inbox; every other inbox view counts
+        // its own class (REQ-TRI-28: 2 critical, 7 important, 41 other).
+        let unread = |v: &View| mb.rows(v, &self.filter).iter().filter(|r| (*v == View::Inbox || !r.critical_band) && mb.is_unread(&r.thread)).count();
+        rows.iter()
+            .enumerate()
+            .map(|(i, (_, v))| match v {
+                Some(v @ (View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::Screener | View::Starred | View::Snoozed | View::Muted)) => Some(unread(v)),
+                Some(_) => None,
+                None => {
+                    let a = self.sidebar_account(i)?;
+                    let only = std::slice::from_ref(&a);
+                    let other = mb.rows(&View::Other, only);
+                    Some(mb.rows(&View::Inbox, only).iter().chain(other.iter().filter(|r| !r.critical_band)).filter(|r| mb.is_unread(&r.thread)).count())
+                }
+            })
+            .collect()
+    }
+
+    /// The Critical row of the sidebar: unread critical threads in the filter,
+    /// drawn in `critical.text` when greater than zero (REQ-TRI-28).
+    pub fn sidebar_critical(&self) -> usize {
+        if let Some(hub) = crate::inbox::live_hub() {
+            use riffle_triage::AccountFilter;
+            let filter = if self.filter.is_empty() { AccountFilter::All } else { AccountFilter::Only(self.filter.iter().cloned().collect()) };
+            return hub.triage.lock().unwrap().inbox.sidebar_counts(&filter).critical;
+        }
+        let s = self.shared.borrow();
+        let mb = &s.mailbox;
+        mb.rows(&View::Inbox, &self.filter).iter().filter(|r| r.critical_band && mb.is_unread(&r.thread)).count()
     }
 
     // ---- dialogs -------------------------------------------------------
