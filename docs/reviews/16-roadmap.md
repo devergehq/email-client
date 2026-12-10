@@ -1,4 +1,6 @@
-Reviewer-session: a1a6af7d-91db-48f3-8ce7-3a1c1c27290b
+Reviewer-session: 5e4cdafd-c2a4-481c-9241-31ddbcd2f491
+Third re-review (session 5e4cdafd): `docs/spec/16-roadmap.md` at `5a28f82`, against decisions.md (D49, D92, D106, D110 to D118 binding), closing the REQ-KEY-02 half of the one finding still open from session a1a6af7d. The coverage script was extracted with the file's own `sed` pipeline and run in plain, `--macos-half`, `--google-half`, `--propose` and `--ids M4` modes. Plain mode prints `MAP-COVERAGE spec_reqs=492 assigned=492 unassigned=0 duplicated=0 unknown=0 rule_mismatch=0 windows_outside_m4=0 provider_outside_m3=0 override_bad=0 google_half=13 macos_half=3 RESULT=PASS` and exits 0. `--macos-half` prints REQ-KEY-02, REQ-MNU-15 and REQ-WIN-21. `--google-half` prints the same 13 ids as before. `--propose` gives `REQ-KEY-02 M4 4-windows`, and `--ids M4` lists it with ATT-11, KEY-17, MNU-14, MNU-15, SEC-03 and WIN-21.
+
 Second re-review (session a1a6af7d): `docs/spec/16-roadmap.md` at `72ea95c`, against decisions.md (D49, D92, D106, D110 to D118 binding), closing the two findings still open from session cd972fdf. The coverage script was extracted as the file describes and run in plain, `--google-half`, `--macos-half` and `--propose` modes. Plain mode prints `MAP-COVERAGE spec_reqs=492 assigned=492 unassigned=0 duplicated=0 unknown=0 rule_mismatch=0 windows_outside_m4=0 provider_outside_m3=0 override_bad=0 google_half=13 macos_half=2 RESULT=PASS` and exits 0. `--google-half` prints the same 13 ids as before. `--macos-half` prints REQ-MNU-15 and REQ-WIN-21. `--propose` prints 492 lines: REQ-APP-07 and REQ-KEY-02 are `M1 1-override`. Six ids are `4-windows`: ATT-11, KEY-17, MNU-14 and SEC-03 begin "On Windows", and MNU-15 and WIN-21 do not.
 
 Earlier review (session cd972fdf) — Reviewed: `docs/spec/16-roadmap.md` at `1e1cdab` (merged from `pasted-content-5c8a-always-5053aab3`), against GOAL-BRIEF.md, VISION.md and decisions.md (D39, D49, D60 and D110 to D117 binding). This is a re-review of the six findings from session 9c71863c. The embedded coverage script was extracted as the file describes and run in check mode, with `--google-half` and with `--propose`. It was also run on a scratch copy with one id removed from the tables and a bad override row added, to confirm the PROPOSED and override_bad paths.
@@ -51,7 +53,15 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
 - Status: closed — **Two exit criteria depend on things the plan does not control or define.** Resolved:
   - Client consent is R10, with a kill criterion and pivots for both M1 and M2 (D115), and REQ-MAP-16 checks the row.
   - "No data loss" is defined as the `riffle-diag reconcile` record. REQ-MAP-17 checks it with `jq` for zero message-count, label-set, draft-count and lost-outbox mismatches over five or more dates (D116).
-- Status: open — **Two of the five regenerated moves are wrong.** Re-review (a1a6af7d):
+- Status: closed — **Two of the five regenerated moves are wrong.** Resolved (5e4cdafd), by fix (a):
+  - The override table no longer has a REQ-KEY-02 row. `--propose` gives `REQ-KEY-02 M4 4-windows`, and the generated M4 table's KEY row is `REQ-KEY-02, REQ-KEY-17`.
+  - `--macos-half` prints REQ-KEY-02, so its macOS case must have a `macos-half` line in `M1.md` before the dogfood (D118, REQ-MAP-15). The keymap is therefore tested in M1 and counted in M4.
+  - REQ-MAP-04's exception list now reads "REQ-USR-17 and REQ-PLT-01 today". KEY-02 is gone from it.
+  - The "macOS-half evidence" prose says KEY-02's fixture test "lives in `riffle-app` and so does not run in the REQ-PLT-02 Windows job". This matches PLT-02's `--exclude riffle-app` and the 14 crate layout.
+  - REQ-APP-07 is still `M1 1-override` (D92).
+  - Plain mode prints `RESULT=PASS` with `override_bad=0`.
+
+  Re-review (a1a6af7d):
   - **Resolved, REQ-APP-07.**
     - An override row `REQ-APP-07 | M1` cites D92, and D92 exists. `--propose` gives `M1 1-override`.
     - Rule 5 and the provider heuristic both use `(^|[^A-Za-z])Graph([^A-Za-z]|$)`. Tested with awk, it matches "Microsoft Graph", "Graph." and "(Graph)", and does not match "Graphite", "GraphQL" or "graph".
@@ -83,6 +93,8 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
 
 Final scan (a1a6af7d): beyond REQ-KEY-02 above, I found no other real defect. D118 exists in decisions.md, every override cites an existing D row (`override_bad=0`), and the google-half set is unchanged at 13 ids.
 
+Final scan (5e4cdafd): I found no real defect. There is one cosmetic note, not raised as a finding. D118's text in decisions.md gives "(REQ-WIN-21, REQ-MNU-15 today)" as examples, but the set it binds is whatever `--macos-half` prints, and that now includes KEY-02. The roadmap prose names all three.
+
 ## Verdict
 
-Verdict: CHANGES
+Verdict: PASS
