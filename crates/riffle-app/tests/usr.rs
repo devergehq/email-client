@@ -520,3 +520,103 @@ mod calm {
         }
     }
 }
+
+// ───────────────────── REQ-USR-17 (first-party part) ─────────────────────
+
+/// The first-party half of REQ-USR-17: every macOS-only crate is declared by
+/// riffle-platform alone, only under `cfg(target_os = "macos")`; the
+/// platform services sit behind one trait with macOS, Windows and stub
+/// implementations; and no other first-party crate names an AppKit or
+/// Security API. (The Windows `cargo check` and the transitive `cargo tree`
+/// clause are not covered here: the msvc target is not installed, and GPUI
+/// and mail-auth bring macOS crates through their own target-gated deps.)
+#[test]
+fn usr_17_macos_crates_declared_only_by_riffle_platform_behind_traits() {
+    const MAC: [&str; 12] = [
+        "objc", "objc2", "block2", "cocoa", "core-foundation", "core-graphics", "security-framework", "security-framework-sys", "objc2-foundation", "objc2-app-kit", "objc2-user-notifications", "objc2-service-management",
+    ];
+    let crates = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut seen = 0;
+    for e in std::fs::read_dir(&crates).unwrap().flatten() {
+        let toml = e.path().join("Cargo.toml");
+        let Ok(src) = std::fs::read_to_string(&toml) else { continue };
+        seen += 1;
+        let name = e.file_name().to_string_lossy().to_string();
+        let mut section = String::new();
+        for line in src.lines() {
+            let l = line.trim();
+            if l.starts_with('[') {
+                section = l.to_string();
+                continue;
+            }
+            let dep = l.split(['=', ' ']).next().unwrap_or("");
+            if MAC.contains(&dep) {
+                assert_eq!(name, "riffle-platform", "{name} declares macOS crate {dep}");
+                assert!(section.contains("target_os = \"macos\""), "riffle-platform declares {dep} outside the macOS target: {section}");
+            }
+        }
+        if name != "riffle-platform" {
+            let mut files = vec![];
+            fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+                for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        walk(&p, out)
+                    } else if p.extension().is_some_and(|x| x == "rs") {
+                        out.push(p)
+                    }
+                }
+            }
+            walk(&e.path().join("src"), &mut files);
+            for f in files {
+                let s = std::fs::read_to_string(&f).unwrap();
+                for api in ["objc2::", "objc2_app_kit", "objc2_foundation", "security_framework", "core_foundation::", "NSApplication", "SecItem"] {
+                    assert!(!s.contains(api), "{} uses {api}", f.display());
+                }
+            }
+        }
+    }
+    assert!(seen >= 10, "crates found: {seen}");
+    let lib = std::fs::read_to_string(crates.join("riffle-platform/src/lib.rs")).unwrap();
+    for gate in ["#[cfg(target_os = \"macos\")]\npub mod macos;", "#[cfg(windows)]\npub mod windows;", "pub mod stub;", "pub trait PlatformServices"] {
+        assert!(lib.contains(gate), "riffle-platform/src/lib.rs lacks {gate:?}");
+    }
+    // Each service the requirement names is a trait method every backend implements.
+    for f in ["macos.rs", "windows.rs", "stub.rs"] {
+        let s = std::fs::read_to_string(crates.join("riffle-platform/src").join(f)).unwrap();
+        assert!(s.contains("impl PlatformServices for"), "{f}");
+        for m in ["fn secret_store", "fn post_notification", "fn set_badge_label", "fn make_default_mail_handler", "fn default_mail_handler"] {
+            assert!(s.contains(m), "{f} lacks {m}");
+        }
+    }
+}
+
+// ───────────────────── REQ-USR-20 (palette part) ─────────────────────
+
+/// The palette half of REQ-USR-20: no command in the palette (titles,
+/// aliases or ids, with accounts and contexts present) offers chat,
+/// calendar, CRM, shared-inbox or assignment features, and searching for
+/// them finds nothing. (The Help menu's "Use Riffle with your phone" item is
+/// not in 11's Help table; reported as a spec gap.)
+#[test]
+fn usr_20_palette_offers_no_chat_calendar_crm_or_assignment_commands() {
+    use riffle_app::palette::EntryKind;
+    let m = viewer();
+    let entries = m.palette_entries();
+    let commands: Vec<_> = entries.iter().filter_map(|e| match &e.kind { EntryKind::Command(id) => Some((id, e)), _ => None }).collect();
+    assert!(commands.len() > 100, "palette has {} commands", commands.len());
+    const WORDS: [&str; 10] = ["chat", "calendar", "meeting", "event", "invite", "assign", "assignee", "assignment", "crm", "deal"];
+    const PHRASES: [&str; 3] = ["shared inbox", "team inbox", "schedule meeting"];
+    for (id, e) in &commands {
+        let mut texts = vec![e.title.to_lowercase(), id.replace(['.', '_'], " ").to_lowercase()];
+        texts.extend(e.aliases.iter().map(|a| a.to_lowercase()));
+        for t in &texts {
+            for w in t.split(|c: char| !c.is_alphanumeric()) {
+                assert!(!WORDS.contains(&w), "palette command {id} ({t:?}) offers {w}");
+            }
+            for p in PHRASES {
+                assert!(!t.contains(p), "palette command {id} ({t:?}) offers {p}");
+            }
+        }
+    }
+}
