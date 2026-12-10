@@ -8,7 +8,7 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D2 | Screener on by default, seeded from 24 months of Sent, screened mail keeps INBOX | Yes; confirmed by Patrick 2026-12-11 (scope per D35, seeding per D15) | 706b6429ed76 | TRI |
 | D3 | Microsoft Entra app registration owner | Riffle-owned multi-tenant app in the Deverge tenant, unverified, BYO override; confirmed by Patrick 2026-12-11 (verification before Tier 2 per D40) | 9747ffc4bef7 | PRV |
 | D4 | Client accounts without written consent | Add them, excluded from agents and remote models until consent is recorded; confirmed by Patrick 2026-12-11 | 90fb3af8b344 | SEC, AGT |
-| D5 | Working name | Riffle | baa05ffdfe11 | all |
+| D5 | Working name | Riffle as a placeholder only; Patrick will supply the final name (2026-12-11) | baa05ffdfe11 | all |
 | D6 | Gmail's IMPORTANT marker alone puts mail in Important | Only as the last-resort default | not posted (cap of 5) | TRI |
 | D7 | Request `gmail.settings.basic` to mirror rules and mutes as Gmail filters | No for MVP; opt-in later | not posted | TRI, PRV |
 | D8 | Snooze and Screener state kept in a hidden `riffle/state` message per account | Yes | not posted | TRI |
