@@ -260,6 +260,16 @@ Each account has a colour and a position. The colour marks its rows in the unifi
 - **REQ-PRV-37** Tier 2 onboarding states before sign-in that a client organisation's Microsoft 365 tenant may require its admin to approve Riffle while the registration's publisher is unverified, and shows the verified-publisher status of the client ID in use.
   Acceptance: in a build whose Riffle client ID has no verified publisher, the Add Microsoft Account screen shows the admin-approval notice and "Publisher: unverified". With a BYO client ID it shows the notice naming the user's own app.
 
+## Cross-file dependencies
+
+- **`03-inbox-triage.md` (filter mirroring):** mirroring rules as Gmail filters needs `gmail.settings.basic`. PRV allows that scope only as an optional, default-off scope requested through incremental authorization when the user turns mirroring on (REQ-PRV-31, decisions.md D7). TRI must describe mirroring as a post-MVP opt-in that triggers that consent, and must not assume the scope is present.
+- **`03-inbox-triage.md` (importance signals):** Gmail `IMPORTANT` and Graph `inferenceClassification`/`importance` reach TRI only as stage-8 input (D5). TRI's stage-8 rule is the single consumer.
+- **`03-inbox-triage.md` (state record):** TRI's `riffle/state` record has a home on every provider (D6, REQ-PRV-34, decisions.md D43). TRI's Limitations row should cite that, and should cite the device-only label exception for keyword-less IMAP servers (D7, decisions.md D44).
+- **`09-keyboard-commands.md` (re-auth key):** under decisions.md D29, 09 owns every binding. PRV asks 09 for a command `riffle.reauth_account`, bound to `R` only in the account-banner focus context, with `R` → `riffle.reply` unchanged in the List and Reader contexts, and listed in the command palette (REQ-PRV-10).
+- **`14-platform-architecture.md` (account states):** REQ-PLT-18's state names should map onto REQ-PRV-11 (`needs_reauth` = "auth expired"). PLT needs to add `blocked_by_admin` and `client_invalid`. Its "Re-authenticate (R)" prompt follows the focus rule in REQ-PRV-10.
+- **`15-security-privacy.md`:** the OAuth loopback listener is governed by REQ-SEC-35. Token-at-rest scans search for exact issued token values, never prefixes, because personal Microsoft tokens are opaque (REQ-SEC-02).
+- **`decisions.md`:** D3 (owner) and D40 (publisher verification), D41 (Google project layout), D42 (Tier 3a app passwords at launch), D43 (state record per provider), D44 (device-only labels).
+
 ## References
 
 - Google, OAuth app publishing status, 100 test users and 7-day expiry in Testing: https://support.google.com/cloud/answer/15549945
@@ -285,3 +295,14 @@ Each account has a colour and a position. The colour marks its rows in the unifi
 - IETF draft, OAuth profile for open public clients: https://datatracker.ietf.org/doc/draft-ietf-mailmaint-oauth-public/
 - RFC 7162 (CONDSTORE/QRESYNC), RFC 2177 (IDLE), RFC 6851 (MOVE), RFC 6154 (special-use), RFC 7628 (OAUTHBEARER), RFC 8620/8621 (JMAP), RFC 7636 (PKCE), RFC 8252 (OAuth for native apps): https://www.rfc-editor.org/
 - JWZ threading algorithm: https://www.jwz.org/doc/threading.html
+- Google, OAuth 2.0 refresh token expiration (6 months unused, 100 tokens per account per client, password change): https://developers.google.com/identity/protocols/oauth2#expiration
+- Google, OAuth 2.0 policies (deletion of OAuth clients unused for 6 months, 30-day restore): https://developers.google.com/identity/protocols/oauth2/policies and https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/
+- Google, incremental authorization (`include_granted_scopes`): https://developers.google.com/identity/protocols/oauth2/native-app#incrementalAuth
+- Microsoft, access tokens (clients treat them as opaque; Graph tokens are not for client validation): https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens
+- Microsoft, scopes and `offline_access`: https://learn.microsoft.com/en-us/entra/identity-platform/scopes-oidc
+- Microsoft, risk-based step-up consent: https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/configure-risk-based-step-up-consent
+- Microsoft, publisher verification: https://learn.microsoft.com/en-us/entra/identity-platform/publisher-verification-overview
+- Microsoft, AADSTS error codes: https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes
+- Microsoft, continuous access evaluation (token lifetime after revoke): https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-continuous-access-evaluation
+- Microsoft Graph, hidden mail folders (`isHidden`): https://learn.microsoft.com/en-us/graph/api/user-post-mailfolders
+- Dovecot, OAuth2 authentication: https://doc.dovecot.org/main/core/config/auth/databases/oauth2.html
