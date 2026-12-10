@@ -4,7 +4,7 @@
 
 use crate::oauth::{self, GoogleEndpoints, GoogleOAuthClient, TokenError};
 use crate::wire::TokenResponse;
-use riffle_provider::secrets::SecretStore;
+use riffle_core::{SecretKey, SecretStore, SecretValue};
 use riffle_provider::AuthFailure;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,18 +27,19 @@ pub struct GrantInfo {
 pub struct GoogleCredentials {
     client: std::sync::Mutex<GoogleOAuthClient>,
     secrets: Arc<dyn SecretStore>,
-    refresh_key: String,
+    refresh_key: SecretKey,
     cached: Mutex<Option<AccessToken>>,
     grant: std::sync::Mutex<GrantInfo>,
 }
 
 impl GoogleCredentials {
-    /// `refresh_key` is the account's `SecretStore` item for its refresh token.
-    pub fn new(client: GoogleOAuthClient, secrets: Arc<dyn SecretStore>, refresh_key: impl Into<String>) -> Self {
+    /// `refresh_key` is the account's `SecretStore` item for its refresh token
+    /// (`SecretKind::GoogleRefreshToken`, scoped to the account).
+    pub fn new(client: GoogleOAuthClient, secrets: Arc<dyn SecretStore>, refresh_key: SecretKey) -> Self {
         Self {
             client: std::sync::Mutex::new(client),
             secrets,
-            refresh_key: refresh_key.into(),
+            refresh_key,
             cached: Mutex::new(None),
             grant: std::sync::Mutex::new(GrantInfo::default()),
         }
@@ -69,7 +70,7 @@ impl GoogleCredentials {
         *self.grant.lock().unwrap() = g;
     }
 
-    pub fn refresh_key(&self) -> &str {
+    pub fn refresh_key(&self) -> &SecretKey {
         &self.refresh_key
     }
 
@@ -77,7 +78,7 @@ impl GoogleCredentials {
     /// one stored for this account (never a second one).
     pub async fn install(&self, tokens: &TokenResponse, now_unix: u64) {
         if let Some(rt) = &tokens.refresh_token {
-            self.secrets.set(&self.refresh_key, rt.as_bytes());
+            let _ = self.secrets.put(&self.refresh_key, &SecretValue::from(rt.as_str()));
             self.set_grant_info(GrantInfo {
                 refresh_issued_at: now_unix,
                 refresh_token_expires_in: tokens.refresh_token_expires_in,
@@ -109,12 +110,14 @@ impl GoogleCredentials {
         let rt = self
             .secrets
             .get(&self.refresh_key)
-            .and_then(|b| String::from_utf8(b).ok())
+            .ok()
+            .flatten()
+            .and_then(|v| String::from_utf8(v.expose().to_vec()).ok())
             .ok_or(TokenError::Auth(AuthFailure::InvalidGrant { code: "no_refresh_token".into() }))?;
         let client = self.client();
         let resp = oauth::refresh(http, endpoints, &client, &rt).await?;
         if let Some(new_rt) = &resp.refresh_token {
-            self.secrets.set(&self.refresh_key, new_rt.as_bytes());
+            let _ = self.secrets.put(&self.refresh_key, &SecretValue::from(new_rt.as_str()));
         }
         let token = resp.access_token.clone();
         *cached = Some(AccessToken {

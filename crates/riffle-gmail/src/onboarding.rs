@@ -3,8 +3,7 @@
 //! D41, REQ-PRV-32), and the rule that Riffle ships no client ID (REQ-PRV-03).
 
 use crate::oauth::{ClientError, GoogleOAuthClient};
-use riffle_provider::secrets::SecretStore;
-use riffle_provider::AccountId;
+use riffle_core::{AccountId, SecretKey, SecretKind, SecretStore, SecretValue};
 use serde::{Deserialize, Serialize};
 
 /// Cloud Console Audience page, where the publishing status is set.
@@ -14,15 +13,19 @@ pub const CREDENTIALS_PAGE_URL: &str = "https://console.cloud.google.com/apis/cr
 
 pub const IN_PRODUCTION_ITEM: &str = "Publishing status: In production";
 
-/// The SecretStore item holding the shared Google client.
-pub const SHARED_CLIENT_KEY: &str = "google-oauth-client/shared";
-
-pub fn override_client_key(account: &AccountId) -> String {
-    format!("google-oauth-client/account/{account}")
+/// The SecretStore item holding the shared Google client (ID and secret).
+pub fn shared_client_key() -> SecretKey {
+    SecretKey::new(SecretKind::GoogleClientSecret).named("shared")
 }
 
-pub fn refresh_token_key(account: &AccountId) -> String {
-    format!("google-refresh-token/{account}")
+/// An account's own client, for the optional Internal-project override.
+pub fn override_client_key(account: &AccountId) -> SecretKey {
+    SecretKey::for_account(SecretKind::GoogleClientSecret, account.clone()).named("override")
+}
+
+/// The account's refresh token item. One per account: a re-auth replaces it.
+pub fn refresh_token_key(account: &AccountId) -> SecretKey {
+    SecretKey::for_account(SecretKind::GoogleRefreshToken, account.clone())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -70,8 +73,8 @@ struct StoredClient {
 }
 
 /// Which SecretStore item an account's OAuth client lives in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ClientRef(pub String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientRef(pub SecretKey);
 
 /// The shared Google client and per-account overrides.
 pub struct GoogleClientRegistry<'a> {
@@ -85,18 +88,18 @@ impl<'a> GoogleClientRegistry<'a> {
 
     /// Whether Add Google Account must show the client ID step. Only the first time.
     pub fn needs_client_entry(&self) -> bool {
-        self.secrets.get(SHARED_CLIENT_KEY).is_none()
+        !matches!(self.secrets.get(&shared_client_key()), Ok(Some(_)))
     }
 
-    fn put(&self, key: &str, c: &GoogleOAuthClient) {
+    fn put(&self, key: &SecretKey, c: &GoogleOAuthClient) {
         let s = StoredClient { client_id: c.client_id.clone(), client_secret: c.client_secret.clone() };
-        self.secrets.set(key, serde_json::to_vec(&s).expect("serialise").as_slice());
+        let _ = self.secrets.put(key, &SecretValue::new(serde_json::to_vec(&s).expect("serialise")));
     }
 
     /// Stores the shared client entered at the first Google account.
     pub fn set_shared(&self, client: &GoogleOAuthClient) -> ClientRef {
-        self.put(SHARED_CLIENT_KEY, client);
-        ClientRef(SHARED_CLIENT_KEY.into())
+        self.put(&shared_client_key(), client);
+        ClientRef(shared_client_key())
     }
 
     /// The client reference a newly added account stores: the shared client, or an
@@ -108,13 +111,13 @@ impl<'a> GoogleClientRegistry<'a> {
                 self.put(&key, c);
                 Some(ClientRef(key))
             }
-            None => (!self.needs_client_entry()).then(|| ClientRef(SHARED_CLIENT_KEY.into())),
+            None => (!self.needs_client_entry()).then(|| ClientRef(shared_client_key())),
         }
     }
 
     pub fn load(&self, r: &ClientRef) -> Option<GoogleOAuthClient> {
-        let bytes = self.secrets.get(&r.0)?;
-        let s: StoredClient = serde_json::from_slice(&bytes).ok()?;
+        let v = self.secrets.get(&r.0).ok()??;
+        let s: StoredClient = serde_json::from_slice(v.expose()).ok()?;
         GoogleOAuthClient::new(&s.client_id, &s.client_secret).ok()
     }
 }

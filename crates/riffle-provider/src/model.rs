@@ -3,29 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// Riffle's account id (a UUID string, assigned when the account is added).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct AccountId(pub String);
-
-impl AccountId {
-    pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-}
-
-impl std::fmt::Display for AccountId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ProviderKind {
-    Gmail,
-    Graph,
-    Imap,
-    Jmap,
-}
+pub use riffle_core::{AccountId, ProviderKind};
 
 /// Whether an account's mailboxes behave like labels (a message has many) or folders
 /// (a message has exactly one). REQ-PRV-19.
@@ -35,12 +13,11 @@ pub enum MailboxShape {
     Folder,
 }
 
-impl ProviderKind {
-    pub fn mailbox_shape(self) -> MailboxShape {
-        match self {
-            ProviderKind::Gmail | ProviderKind::Jmap => MailboxShape::Label,
-            ProviderKind::Graph | ProviderKind::Imap => MailboxShape::Folder,
-        }
+/// Label-shaped (Gmail, JMAP) or folder-shaped (Graph, IMAP) (02 D5).
+pub fn mailbox_shape(kind: ProviderKind) -> MailboxShape {
+    match kind {
+        ProviderKind::Gmail | ProviderKind::Jmap => MailboxShape::Label,
+        ProviderKind::Microsoft | ProviderKind::Imap => MailboxShape::Folder,
     }
 }
 
@@ -247,4 +224,34 @@ pub struct SendAsAlias {
     pub is_primary: bool,
     pub is_default: bool,
     pub verified: bool,
+}
+
+/// Maps provider metadata onto `riffle-core`'s `Message` (14: "`riffle-provider` maps
+/// providers onto it"). `label_name` resolves a provider label id to its name (Gmail user
+/// labels have ids like `Label_12`); system ids resolve to themselves.
+pub fn to_core_message(
+    meta: &MessageMeta,
+    account: &AccountId,
+    label_name: impl Fn(&str) -> Option<String>,
+) -> riffle_core::Message {
+    let addr = |a: &Address| riffle_core::Address { name: a.name.clone(), email: a.email.clone() };
+    riffle_core::Message {
+        id: meta.provider_message_id.as_str().into(),
+        thread_id: meta.provider_thread_id.as_str().into(),
+        account_id: account.clone(),
+        rfc822_id: meta.rfc822_message_id.clone(),
+        from: meta.from.as_ref().map(addr).unwrap_or_default(),
+        reply_to: vec![],
+        to: meta.to.iter().map(addr).collect(),
+        cc: meta.cc.iter().map(addr).collect(),
+        subject: meta.subject.clone().unwrap_or_default(),
+        snippet: meta.snippet.clone(),
+        date_ms: meta.internal_date_ms,
+        labels: meta
+            .mailboxes
+            .iter()
+            .map(|id| riffle_core::Label::parse(&label_name(id).unwrap_or_else(|| id.clone())))
+            .collect(),
+        history_id: None,
+    }
 }

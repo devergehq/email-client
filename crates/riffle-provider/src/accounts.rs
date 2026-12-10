@@ -27,7 +27,7 @@ impl PaletteColour {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountEntry {
     pub id: AccountId,
     pub kind: ProviderKind,
@@ -37,7 +37,7 @@ pub struct AccountEntry {
 }
 
 /// Ordered accounts: index 0 is position 1.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccountRegistry {
     accounts: Vec<AccountEntry>,
 }
@@ -132,12 +132,35 @@ impl AccountRegistry {
         self.default_compose_account().map(|a| a.primary_address.as_str())
     }
 
+    /// Persisted form (settings `accounts[]`, in position order).
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("registry serialises")
+        let rows: Vec<StoredAccount> = self
+            .accounts
+            .iter()
+            .map(|a| StoredAccount {
+                id: a.id.0.clone(),
+                kind: kind_str(a.kind).into(),
+                primary_address: a.primary_address.clone(),
+                display_name: a.display_name.clone(),
+                colour: a.colour.0,
+            })
+            .collect();
+        serde_json::to_string(&rows).expect("registry serialises")
     }
 
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(s)
+        let rows: Vec<StoredAccount> = serde_json::from_str(s)?;
+        let accounts = rows
+            .into_iter()
+            .map(|r| AccountEntry {
+                id: AccountId::new(r.id),
+                kind: parse_kind(&r.kind),
+                primary_address: r.primary_address,
+                display_name: r.display_name,
+                colour: PaletteColour::new(r.colour).unwrap_or(PaletteColour(1)),
+            })
+            .collect();
+        Ok(Self { accounts })
     }
 
     fn index_of(&self, id: &AccountId) -> Result<usize, RegistryError> {
@@ -145,6 +168,33 @@ impl AccountRegistry {
             .iter()
             .position(|a| &a.id == id)
             .ok_or_else(|| RegistryError::Unknown(id.clone()))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredAccount {
+    id: String,
+    kind: String,
+    primary_address: String,
+    display_name: String,
+    colour: u8,
+}
+
+fn kind_str(k: ProviderKind) -> &'static str {
+    match k {
+        ProviderKind::Gmail => "gmail",
+        ProviderKind::Microsoft => "microsoft",
+        ProviderKind::Imap => "imap",
+        ProviderKind::Jmap => "jmap",
+    }
+}
+
+fn parse_kind(s: &str) -> ProviderKind {
+    match s {
+        "microsoft" => ProviderKind::Microsoft,
+        "imap" => ProviderKind::Imap,
+        "jmap" => ProviderKind::Jmap,
+        _ => ProviderKind::Gmail,
     }
 }
 

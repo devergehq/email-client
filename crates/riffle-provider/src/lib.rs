@@ -15,7 +15,6 @@ pub mod imap_policy;
 pub mod model;
 pub mod provider;
 pub mod reply_from;
-pub mod secrets;
 pub mod trust_boundary;
 
 pub use auth_errors::{classify_google_oauth_error, classify_microsoft_oauth_error, AuthFailure};

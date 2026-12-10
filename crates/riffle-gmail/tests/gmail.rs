@@ -7,7 +7,8 @@ use riffle_gmail::wire::*;
 use riffle_gmail::{http_client, GmailProvider, GoogleCredentials, GoogleOAuthClient, BASE_SCOPES};
 use riffle_provider::model::*;
 use riffle_provider::reply_from::default_reply_from;
-use riffle_provider::secrets::{MemorySecretStore, SecretStore};
+use riffle_core::{SecretStore, SecretValue};
+use riffle_core::secret::MemorySecretStore;
 use riffle_provider::{AuthFailure, Provider, ProviderError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,16 +16,16 @@ use std::time::Duration;
 const CLIENT_ID: &str = "000000000000-test.example";
 const SECRET: &str = "test-secret";
 
+fn rt_key() -> riffle_core::SecretKey {
+    onboarding::refresh_token_key(&AccountId::new("acct-1"))
+}
+
 async fn provider(mock: &Arc<MockGmail>) -> (GmailProvider, Arc<MemorySecretStore>) {
     mock.register_client(CLIENT_ID, SECRET);
     let secrets = Arc::new(MemorySecretStore::new());
     let rt = mock.issue_refresh_token(CLIENT_ID);
-    secrets.set("rt/acct-1", rt.as_bytes());
-    let creds = Arc::new(GoogleCredentials::new(
-        GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(),
-        secrets.clone(),
-        "rt/acct-1",
-    ));
+    secrets.put(&rt_key(), &SecretValue::from(rt.as_str())).unwrap();
+    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets.clone(), rt_key()));
     (GmailProvider::new(http_client(), mock.endpoints(), creds, "pat@example.com"), secrets)
 }
 
@@ -181,7 +182,7 @@ fn prv_32_one_client_serves_every_google_account() {
     assert_eq!(personal, workspace);
     assert_eq!(workspace, second);
     assert_eq!(reg.load(&second).unwrap(), client);
-    assert_eq!(store.keys().iter().filter(|k| k.starts_with("google-oauth-client")).count(), 1);
+    assert_eq!(store.keys().unwrap().len(), 1, "one SecretStore item for all three accounts");
     // Optional per-account override for an Internal project.
     let internal = GoogleOAuthClient::new("111-internal.example", "s2").unwrap();
     let r = reg.client_ref_for(&AccountId::new("deverge"), Some(&internal)).unwrap();
@@ -206,7 +207,7 @@ async fn prv_07_override_client_refreshes_with_entered_id_and_old_id_is_rejected
     p.credentials().install(&res.tokens, 1_765_400_000).await;
     assert_eq!(p.credentials().client_id(), new_id);
     // A refresh presenting only the entered client_id and the stored refresh token succeeds.
-    let rt = String::from_utf8(secrets.get("rt/acct-1").unwrap()).unwrap();
+    let rt = String::from_utf8(secrets.get(&rt_key()).unwrap().unwrap().expose().to_vec()).unwrap();
     let ok = oauth::refresh(&http_client(), &mock.endpoints(), &override_client, &rt).await;
     assert!(ok.is_ok());
     let last = mock.requests().into_iter().rev().find(|r| r.path == "/token").unwrap();
@@ -232,7 +233,7 @@ async fn prv_19_gmail_message_with_inbox_and_two_labels_has_three_memberships() 
     assert!(mb.contains("INBOX") && mb.contains("Label_1") && mb.contains("Label_2"));
     // The schema rule for folder-shaped accounts: at most one membership.
     assert_eq!(p.mailbox_shape(), MailboxShape::Label);
-    let mut folder = Memberships::new(ProviderKind::Graph.mailbox_shape());
+    let mut folder = Memberships::new(mailbox_shape(ProviderKind::Microsoft));
     folder.insert("inbox").unwrap();
     assert!(folder.insert("archive").is_err());
     assert_eq!(folder.len(), 1);
@@ -383,7 +384,7 @@ async fn prv_34_state_record_restores_snooze_after_local_wipe() {
     p.write_state_record(&record2).await.unwrap();
     // "Wipe the local store": a brand-new provider with only the credentials.
     drop(p);
-    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, "rt/acct-1"));
+    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, rt_key()));
     let fresh = GmailProvider::new(http_client(), mock.endpoints(), creds, "pat@example.com");
     let got = fresh.read_state_record().await.unwrap().unwrap();
     assert_eq!(got["snoozes"]["18c1a0000000a001"], due);

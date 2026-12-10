@@ -38,7 +38,7 @@ pub fn add_account_tiles(build: BuildProviders) -> Vec<ProviderTile> {
     };
     vec![
         tile(ProviderKind::Gmail, "Google", build.gmail),
-        tile(ProviderKind::Graph, "Microsoft", build.graph),
+        tile(ProviderKind::Microsoft, "Microsoft", build.graph),
         tile(ProviderKind::Jmap, "Fastmail (JMAP)", build.jmap),
         tile(ProviderKind::Imap, "Other (IMAP)", build.imap),
     ]

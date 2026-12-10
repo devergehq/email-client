@@ -59,7 +59,7 @@ pub fn trust_boundary(kind: ProviderKind) -> TrustBoundary {
             auth_results_position: AuthResultsPosition::BelowBoundary,
             arc: Some(ArcIdentity { authserv_id: "mx.google.com".into(), seal_domain: "google.com".into() }),
         },
-        ProviderKind::Graph => TrustBoundary {
+        ProviderKind::Microsoft => TrustBoundary {
             inbound_boundary: BoundaryHost::Suffix(".mail.protection.outlook.com".into()),
             internal_hops: vec!["*.prod.outlook.com".into(), "*.outlook.office365.com".into()],
             authserv_id: None,

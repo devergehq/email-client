@@ -33,7 +33,7 @@ pub trait Provider: Send + Sync {
     fn kind(&self) -> ProviderKind;
 
     fn mailbox_shape(&self) -> MailboxShape {
-        self.kind().mailbox_shape()
+        mailbox_shape(self.kind())
     }
 
     // ---- read ----
