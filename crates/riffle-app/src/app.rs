@@ -127,7 +127,8 @@ pub fn handle_requests(view: &mut MainView, window: &mut Window, cx: &mut gpui::
             Request::Quit => cx.quit(),
             // OAuth runs through riffle-sync's AccountSync::reauthenticate once
             // sync is wired in; the request is recorded on the provider meanwhile.
-            Request::OAuth(_) | Request::Settings | Request::AgentActivity => {}
+            Request::Settings => cx.defer(|cx| crate::views::settings::open(cx)),
+            Request::OAuth(_) | Request::AgentActivity => {}
         }
     }
 }

@@ -1,0 +1,257 @@
+//! Settings › Accounts (12 pane 2, REQ-SET-07; REQ-PRV-26, REQ-PRV-27).
+//!
+//! `accounts[]` is kept in account position order. Position and colour go
+//! through `riffle_provider::accounts::AccountRegistry`, the model the
+//! sidebar, the account switcher, `⌘1`…`⌘9` and the default From read, so
+//! Settings and those surfaces can never disagree.
+
+use super::model::{AccountSettings, Alias, SignatureRow};
+use super::Settings;
+use riffle_core::account::Ownership;
+use riffle_provider::accounts::{AccountRegistry, PaletteColour};
+use riffle_provider::model::SendAsAlias;
+use riffle_provider::{AccountId, ProviderKind};
+
+pub fn kind_str(k: ProviderKind) -> &'static str {
+    match k {
+        ProviderKind::Gmail => "gmail",
+        ProviderKind::Microsoft => "microsoft",
+        ProviderKind::Imap => "imap",
+        ProviderKind::Jmap => "jmap",
+    }
+}
+
+pub fn kind_parse(s: &str) -> ProviderKind {
+    match s {
+        "microsoft" => ProviderKind::Microsoft,
+        "imap" => ProviderKind::Imap,
+        "jmap" => ProviderKind::Jmap,
+        _ => ProviderKind::Gmail,
+    }
+}
+
+/// 12's default short label: `ME` for gmail.com, otherwise the first three
+/// letters of the domain, upper-case (`DEV`).
+pub fn default_label(address: &str) -> String {
+    let domain = riffle_core::account::domain_of(address).to_ascii_lowercase();
+    if domain == "gmail.com" || domain == "googlemail.com" {
+        return "ME".into();
+    }
+    domain.chars().filter(|c| c.is_ascii_alphanumeric()).take(3).collect::<String>().to_ascii_uppercase()
+}
+
+/// The 2–4 character rule for the short label.
+pub fn valid_label(l: &str) -> bool {
+    (2..=4).contains(&l.chars().count())
+}
+
+impl AccountSettings {
+    pub fn ownership(&self) -> Ownership {
+        Ownership::parse(&self.ownership).unwrap_or(Ownership::Mine)
+    }
+
+    pub fn kind(&self) -> ProviderKind {
+        kind_parse(&self.kind)
+    }
+
+    pub fn account_id(&self) -> AccountId {
+        AccountId::new(self.id.clone())
+    }
+
+    /// Gmail and JMAP read send-as identities from the provider; Graph and
+    /// IMAP have only the primary address plus hand-added aliases.
+    pub fn aliases_editable(&self) -> bool {
+        matches!(self.kind(), ProviderKind::Microsoft | ProviderKind::Imap)
+    }
+
+    /// Every address the From popup offers, primary first.
+    pub fn from_addresses(&self) -> Vec<String> {
+        let mut v = vec![self.address.clone()];
+        let extra = if self.aliases_editable() { &self.aliases } else { &self.send_as };
+        for a in extra {
+            if !v.iter().any(|x| x.eq_ignore_ascii_case(&a.address)) {
+                v.push(a.address.clone());
+            }
+        }
+        v
+    }
+
+    /// The account's default From: the chosen one, else the primary address.
+    pub fn default_from(&self) -> String {
+        self.default_from.clone().filter(|f| self.from_addresses().contains(f)).unwrap_or_else(|| self.address.clone())
+    }
+}
+
+impl Settings {
+    pub fn account(&self, id: &str) -> Option<&AccountSettings> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
+    pub fn account_mut(&mut self, id: &str) -> Option<&mut AccountSettings> {
+        self.accounts.iter_mut().find(|a| a.id == id)
+    }
+
+    /// The registry, in position order with each account's colour.
+    pub fn registry(&self) -> AccountRegistry {
+        let mut r = AccountRegistry::new();
+        for a in &self.accounts {
+            let id = a.account_id();
+            r.add(id.clone(), a.kind(), a.address.clone(), a.name.clone());
+            if let Some(c) = PaletteColour::new(a.color) {
+                r.set_colour(&id, c).expect("just added");
+            }
+        }
+        r
+    }
+
+    /// Take order and colours back from the registry.
+    fn adopt(&mut self, r: &AccountRegistry) {
+        let mut rows = std::mem::take(&mut self.accounts);
+        for e in r.ordered() {
+            if let Some(i) = rows.iter().position(|a| a.id == e.id.0) {
+                let mut a = rows.remove(i);
+                a.color = e.colour.number();
+                self.accounts.push(a);
+            }
+        }
+        self.accounts.extend(rows);
+    }
+
+    /// A newly connected account goes last, with the first unused colour
+    /// (REQ-PRV-26) and 12's default label and description.
+    pub fn add_account(&mut self, id: &str, kind: ProviderKind, address: &str, name: &str, ownership: Ownership) -> &AccountSettings {
+        let mut r = self.registry();
+        let colour = r.add(AccountId::new(id), kind, address, name).colour.number();
+        self.accounts.push(AccountSettings {
+            id: id.into(),
+            kind: kind_str(kind).into(),
+            address: address.into(),
+            name: name.into(),
+            label: default_label(address),
+            color: colour,
+            ownership: ownership.as_str().into(),
+            ..AccountSettings::default()
+        });
+        self.accounts.last().expect("just pushed")
+    }
+
+    /// The drag in the accounts table: move `id` to 1-based `position`.
+    pub fn move_account(&mut self, id: &str, position: usize) -> Result<(), String> {
+        let mut r = self.registry();
+        r.move_to(&AccountId::new(id), position).map_err(|e| e.to_string())?;
+        self.adopt(&r);
+        Ok(())
+    }
+
+    /// Choose a colour from the eight swatches (1..=8).
+    pub fn set_account_colour(&mut self, id: &str, colour: u8) -> Result<(), String> {
+        let c = PaletteColour::new(colour).ok_or_else(|| format!("colour {colour} is not in the palette"))?;
+        let mut r = self.registry();
+        r.set_colour(&AccountId::new(id), c).map_err(|e| e.to_string())?;
+        self.adopt(&r);
+        Ok(())
+    }
+
+    /// Ownership radio. Choosing Client's Workspace also turns on the
+    /// external-domain send warning (REQ-SET-08), and the Screener follows
+    /// the new ownership's default unless it was set by hand (D35).
+    pub fn set_ownership(&mut self, id: &str, o: Ownership) -> Result<(), String> {
+        let a = self.account_mut(id).ok_or_else(|| format!("unknown account {id}"))?;
+        a.ownership = o.as_str().into();
+        if o == Ownership::Client {
+            self.compose.warn_external_client = true;
+        }
+        Ok(())
+    }
+
+    /// The Screener for an account: its own setting, else the ownership
+    /// default — on for Mine, off for administered and client accounts (D35).
+    pub fn screener_on(&self, id: &str) -> bool {
+        if let Some(v) = self.inbox.screener_scope.get(id) {
+            return *v;
+        }
+        self.account(id).map(|a| a.ownership().screener_default_on()).unwrap_or(false)
+    }
+
+    pub fn set_screener(&mut self, id: &str, on: bool) {
+        self.inbox.screener_scope.insert(id.into(), on);
+    }
+
+    /// Add a hand alias. Only Graph and IMAP accounts take one.
+    pub fn add_alias(&mut self, id: &str, address: &str, name: &str) -> Result<(), String> {
+        let a = self.account_mut(id).ok_or_else(|| format!("unknown account {id}"))?;
+        if !a.aliases_editable() {
+            return Err("send-as addresses for this account come from the provider".into());
+        }
+        if !address.contains('@') {
+            return Err(format!("{address} is not an address"));
+        }
+        if !a.aliases.iter().any(|x| x.address.eq_ignore_ascii_case(address)) {
+            a.aliases.push(Alias { address: address.into(), name: name.into() });
+        }
+        Ok(())
+    }
+
+    pub fn remove_alias(&mut self, id: &str, address: &str) {
+        if let Some(a) = self.account_mut(id) {
+            a.aliases.retain(|x| !x.address.eq_ignore_ascii_case(address));
+        }
+    }
+
+    /// Store the send-as list a sync read from Gmail (`users.settings.sendAs`)
+    /// or JMAP (`Identity/get`), and refresh each alias's Gmail signature in
+    /// Signatures & Compose (REQ-SET-07, REQ-SET-13). Returns true when anything changed.
+    pub fn apply_send_as(&mut self, id: &str, list: &[SendAsAlias]) -> bool {
+        let before = (self.account(id).map(|a| a.send_as.clone()), self.compose.signatures.clone());
+        let Some(a) = self.account_mut(id) else { return false };
+        a.send_as = list
+            .iter()
+            .filter(|s| s.verified || s.is_primary)
+            .map(|s| Alias { address: s.email.clone(), name: s.display_name.clone().unwrap_or_default() })
+            .collect();
+        for s in list.iter().filter(|s| s.verified || s.is_primary) {
+            let sig = s.signature_html.clone().unwrap_or_default();
+            match self.compose.signatures.iter_mut().find(|r| r.address.eq_ignore_ascii_case(&s.email)) {
+                Some(r) => r.gmail = sig,
+                None => self.compose.signatures.push(SignatureRow { address: s.email.clone(), source: "gmail".into(), riffle: String::new(), gmail: sig }),
+            }
+        }
+        before != (self.account(id).map(|a| a.send_as.clone()), self.compose.signatures.clone())
+    }
+
+    /// The signature a new compose from `address` inserts, by the row's source.
+    pub fn signature_for(&self, address: &str) -> Option<String> {
+        let r = self.compose.signatures.iter().find(|r| r.address.eq_ignore_ascii_case(address))?;
+        match r.source.as_str() {
+            "gmail" => (!r.gmail.is_empty()).then(|| r.gmail.clone()),
+            "riffle" => (!r.riffle.is_empty()).then(|| r.riffle.clone()),
+            _ => None,
+        }
+    }
+
+    /// The From a new message defaults to: position 1's default From (REQ-PRV-27).
+    pub fn new_message_from(&self) -> Option<String> {
+        let first = self.registry().default_compose_account()?.id.0.clone();
+        self.account(&first).map(|a| a.default_from())
+    }
+
+    /// The account `⌘n` filters to (REQ-PRV-27, D23).
+    pub fn shortcut_account(&self, n: u8) -> Option<String> {
+        self.registry().shortcut_account(n).map(|e| e.id.0.clone())
+    }
+
+    /// The colour token the sidebar dot and row marker draw for an account.
+    pub fn account_colour_token(&self, id: &str) -> Option<&'static str> {
+        self.account(id).and_then(|a| PaletteColour::new(a.color)).map(|c| c.token())
+    }
+
+    /// A `riffle_core::Account` carrying this account's settings (the triage
+    /// engine reads `screener_on` from it).
+    pub fn core_account(&self, id: &str) -> Option<riffle_core::Account> {
+        let a = self.account(id)?;
+        let mut acc = riffle_core::Account::new(a.account_id(), a.address.clone(), a.kind(), a.ownership());
+        acc.display_name = a.name.clone();
+        acc.screener_on = self.screener_on(id);
+        Some(acc)
+    }
+}
