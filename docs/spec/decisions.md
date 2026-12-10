@@ -15,3 +15,7 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D9 | Local search index: tantivy (overrides VISION's "SQLite+FTS"; FTS5 rejected) | tantivy | not posted | SRC |
 | D10 | Renderer tie-break if both spike harnesses pass | Blitz | not posted | RDR |
 | D11 | Cloud attachments (Drive/OneDrive): shown as link chips only, no extra OAuth scopes in v1 | Yes | not posted | ATT |
+| D20 | Default keymap: VISION keys (U undo, Z snooze, H metadata) with a "superhuman" preset available | VISION keys default | not posted | KEY |
+| D21 | Undo-send default window | 10 s (Off/5/10/20/30) | not posted | CMP |
+| D22 | Gmail send-later: local login-item daemon only (token never leaves Keychain) vs self-hosted worker | Local daemon | not posted | CMP, PLT |
+| D23 | ⌘0 unified, ⌘1–9 accounts; zoom Actual Size moves to ⌥⌘0 | Yes | not posted | KEY, MNU |
