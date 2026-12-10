@@ -14,15 +14,11 @@ use riffle_app::keymap::{Keymap, Platform, Preset, Stroke};
 use riffle_app::state::fixture::Builder;
 use riffle_app::state::layout::WindowKind;
 use riffle_app::views::main::model::{Overlay, Pane, Request, Shared, SharedRef, WindowModel};
-#[path = "support/gmail.rs"]
-mod gmail;
-use gmail::GmailSource;
+use riffle_app::search::source::ProviderSource;
 use riffle_core::class::MailClass;
 use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use riffle_core::secret::MemorySecretStore;
-use riffle_core::{SecretStore, SecretValue};
-use riffle_gmail::mock::MockGmail;
-use riffle_gmail::{http_client, onboarding, GmailProvider, GoogleCredentials, GoogleOAuthClient};
+use riffle_sync::test_support::{google_account_on_mock, MockGmail};
 use riffle_store::attachments::{AttachmentRecord, AttachmentState, Disposition, Risk};
 use riffle_store::decrypt::read_quarantine;
 use riffle_store::{DecryptDir, Store, StorePaths};
@@ -35,8 +31,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const CLIENT_ID: &str = "000000000000-test.example";
-const SECRET: &str = "test-secret";
 const DAY: i64 = 86_400_000;
 const NOW: i64 = 1_800_000_000_000;
 const MB: usize = 1024 * 1024;
@@ -89,16 +83,10 @@ fn sha(b: &[u8]) -> String {
     Sha256::digest(b).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn gmail(id: &str) -> (Arc<MockGmail>, GmailSource) {
+async fn gmail(id: &str) -> (Arc<MockGmail>, ProviderSource) {
     let mock = MockGmail::start_empty().await;
-    mock.register_client(CLIENT_ID, SECRET);
-    let secrets = Arc::new(MemorySecretStore::new());
-    let key = onboarding::refresh_token_key(&AccountId::new(id));
-    let rt = mock.issue_refresh_token(CLIENT_ID);
-    secrets.put(&key, &SecretValue::from(rt.as_str())).unwrap();
-    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, key));
-    let provider = Arc::new(GmailProvider::new(http_client(), mock.endpoints(), creds, &format!("pat@{id}.example")));
-    (mock, GmailSource::new(AccountId::new(id), provider))
+    let (provider, _auth, _secrets) = google_account_on_mock(&mock, id, &format!("pat@{id}.example"));
+    (mock, ProviderSource::new(AccountId::new(id), provider))
 }
 
 fn b64(b: &[u8]) -> String {
@@ -406,8 +394,8 @@ fn att_04_quick_look_steps_and_close_returns_focus_and_deletes_copies() {
 
 // ---- REQ-ATT-05 ---------------------------------------------------------
 
-#[test]
-fn att_05_referenced_inline_images_drawn_in_body_unreferenced_in_strip() {
+#[tokio::test]
+async fn att_05_referenced_inline_images_drawn_in_body_unreferenced_in_strip() {
     let html = "<p><img src=\"cid:img-a\"> and <img src='cid:IMG-B'></p>";
     let m = message(
         "m1",
@@ -419,8 +407,11 @@ fn att_05_referenced_inline_images_drawn_in_body_unreferenced_in_strip() {
             part("3", "c.png", "image/png", 40_000, "C", "inline", Some("img-c")),
         ],
     );
-    let records = meta::from_gmail(&AccountId::new("a"), &m);
-    let body = meta::html_body(&m);
+    let (mock, src) = gmail("a").await;
+    serve_message(&mock, &m);
+    let parts = src.message_parts("m1").await.unwrap();
+    let records = meta::from_parts(&AccountId::new("a"), &parts);
+    let body = parts.html.clone().unwrap_or_default();
     let in_body: Vec<&str> = meta::body_images(&records, &body).iter().map(|r| r.filename.as_str()).collect();
     let strip: Vec<&str> = meta::strip(&records, &body).iter().map(|r| r.filename.as_str()).collect();
     assert_eq!(in_body, vec!["a.png", "b.png"], "two in the body");

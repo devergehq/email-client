@@ -65,3 +65,78 @@ pub trait SearchSource: Send + Sync {
     /// Metadata for specific messages (the `agent:` path), batched by 50.
     async fn messages(&self, ids: &[String]) -> Result<Vec<Hit>, SearchError>;
 }
+
+/// A search and attachment source over the account's provider (D120: the app
+/// reaches Gmail only through `riffle_provider::Provider`).
+pub struct ProviderSource {
+    pub account: AccountId,
+    pub provider: std::sync::Arc<dyn riffle_provider::Provider>,
+}
+
+impl ProviderSource {
+    pub fn new(account: AccountId, provider: std::sync::Arc<dyn riffle_provider::Provider>) -> Self {
+        Self { account, provider }
+    }
+
+    fn hit(&self, m: &riffle_provider::model::MessageMeta) -> Hit {
+        let from = m
+            .from
+            .as_ref()
+            .map(|a| match &a.name {
+                Some(n) if !n.is_empty() => format!("{n} <{}>", a.email),
+                _ => a.email.clone(),
+            })
+            .unwrap_or_default();
+        Hit {
+            account: self.account.clone(),
+            thread: ThreadId::new(m.provider_thread_id.clone()),
+            message: MessageId::new(m.provider_message_id.clone()),
+            date_ms: m.internal_date_ms,
+            subject: m.subject.clone().unwrap_or_default(),
+            from,
+            snippet: m.snippet.clone(),
+        }
+    }
+}
+
+/// A provider error as a search error (the chip's text and kind).
+pub fn search_error(e: riffle_provider::ProviderError) -> SearchError {
+    use riffle_provider::ProviderError as P;
+    match e {
+        P::Auth(f) => SearchError { kind: ErrorKind::Auth, reason: auth_reason(&f) },
+        P::Offline(s) => SearchError { kind: ErrorKind::Offline, reason: s },
+        P::Http { status, .. } => SearchError { kind: ErrorKind::Other, reason: format!("HTTP {status}") },
+        other => SearchError { kind: ErrorKind::Other, reason: other.to_string() },
+    }
+}
+
+fn auth_reason(_f: &riffle_provider::AuthFailure) -> String {
+    "the account's access was revoked".into()
+}
+
+#[async_trait]
+impl SearchSource for ProviderSource {
+    async fn threads(&self, q: &str, page_token: Option<&str>, max: u32) -> Result<Page, SearchError> {
+        let list = self.provider.search_threads(q, page_token, max).await.map_err(search_error)?;
+        let gets = list.items.iter().map(|t| async move {
+            let metas = self.provider.thread_meta(t).await.map_err(search_error)?;
+            Ok::<_, SearchError>(metas.iter().max_by_key(|m| m.internal_date_ms).map(|m| self.hit(m)))
+        });
+        let mut hits = vec![];
+        for r in futures::future::join_all(gets).await {
+            if let Some(h) = r? {
+                hits.push(h);
+            }
+        }
+        Ok(Page { hits, next: list.next_page_token })
+    }
+
+    async fn messages(&self, ids: &[String]) -> Result<Vec<Hit>, SearchError> {
+        let mut out = vec![];
+        for chunk in ids.chunks(50) {
+            let metas = self.provider.get_messages(chunk).await.map_err(search_error)?;
+            out.extend(metas.iter().map(|m| self.hit(m)));
+        }
+        Ok(out)
+    }
+}

@@ -51,7 +51,5 @@ riffle-send = { path = "../riffle-send", features = ["test-support"] }
 riffle-sync = { path = "../riffle-sync", features = ["test-support"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
-riffle-gmail = { path = "../riffle-gmail", features = ["test-support"] }
 tempfile = "3"
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
 mail-auth = { version = "0.17", default-features = false, features = ["dns-hickory", "rust-crypto"] }

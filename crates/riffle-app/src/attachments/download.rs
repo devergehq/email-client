@@ -7,7 +7,6 @@
 
 use crate::search::source::SearchError;
 use async_trait::async_trait;
-use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -15,24 +14,31 @@ use std::time::Duration;
 pub const PROGRESS_OVER: u64 = 5 * 1024 * 1024;
 pub const MAX_RESTARTS: u32 = 3;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FetchError {
-    /// The connection dropped or the server failed; worth retrying.
-    Interrupted(String),
-    Cancelled,
-    Failed(String),
-}
+pub use riffle_provider::model::AttachmentFetchError as FetchError;
 
 /// A provider's attachment bytes.
 #[async_trait]
 pub trait AttachmentSource: Send + Sync {
     /// Whether a dropped download can resume at an offset (Gmail: no).
     fn ranged(&self) -> bool;
-    /// The full message structure (Gmail `format=full`), for metadata at sync.
-    async fn message_full(&self, id: &str) -> Result<Value, SearchError>;
+    /// The message's structure, for metadata at sync (no attachment bytes).
+    async fn message_parts(&self, id: &str) -> Result<riffle_provider::model::MessageParts, SearchError>;
     /// Bytes from `offset` (always 0 when not ranged). `progress` receives the
     /// bytes received so far of this attempt.
     async fn fetch(&self, message: &str, part: &str, offset: u64, progress: &(dyn Fn(u64) + Send + Sync), cancel: &AtomicBool) -> Result<Vec<u8>, FetchError>;
+}
+
+#[async_trait]
+impl AttachmentSource for crate::search::source::ProviderSource {
+    fn ranged(&self) -> bool {
+        self.provider.ranged_attachments()
+    }
+    async fn message_parts(&self, id: &str) -> Result<riffle_provider::model::MessageParts, SearchError> {
+        self.provider.message_parts(id).await.map_err(crate::search::source::search_error)
+    }
+    async fn fetch(&self, message: &str, part: &str, offset: u64, progress: &(dyn Fn(u64) + Send + Sync), cancel: &AtomicBool) -> Result<Vec<u8>, FetchError> {
+        self.provider.fetch_attachment(message, part, offset, progress, cancel).await
+    }
 }
 
 /// What the chip shows while a download runs.

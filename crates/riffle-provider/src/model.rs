@@ -255,3 +255,42 @@ pub fn to_core_message(
         history_id: None,
     }
 }
+
+/// One attachment or inline part of a message, without its bytes (06 "Model", REQ-ATT-01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartMeta {
+    /// The MIME part id (`1`, `1.2`, …).
+    pub part_id: String,
+    /// The provider's handle for fetching the bytes (Gmail `attachmentId`).
+    pub attachment_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size: u64,
+    /// `Content-Disposition: inline`, or no disposition with a `Content-ID`.
+    pub inline: bool,
+    /// Without angle brackets.
+    pub content_id: Option<String>,
+}
+
+/// A message's structure: headers, the HTML body and every attachment part,
+/// with no attachment bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MessageParts {
+    pub provider_message_id: String,
+    pub provider_thread_id: String,
+    /// The raw `From` header.
+    pub from: String,
+    pub subject: String,
+    pub internal_date_ms: i64,
+    pub html: Option<String>,
+    pub parts: Vec<PartMeta>,
+}
+
+/// Why an attachment download stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachmentFetchError {
+    /// The connection dropped or the server failed; worth retrying.
+    Interrupted(String),
+    Cancelled,
+    Failed(String),
+}

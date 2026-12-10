@@ -12,9 +12,7 @@ use riffle_app::search::plan::SearchAccount;
 use riffle_app::search::query;
 use riffle_app::search::saved::{Count, SavedSearches, Trigger};
 use riffle_app::search::source::{Hit, Page, SearchError, SearchSource};
-#[path = "support/gmail.rs"]
-mod gmail;
-use gmail::GmailSource;
+use riffle_app::search::source::ProviderSource;
 use riffle_app::areas::Area;
 use riffle_app::search::{self as search, SearchArea};
 use riffle_app::keymap::{Keymap, Platform, Preset, Stroke};
@@ -26,10 +24,7 @@ use riffle_core::account::StateStorage;
 use riffle_core::class::MailClass;
 use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use riffle_core::label::Label;
-use riffle_core::secret::MemorySecretStore;
-use riffle_core::{SecretStore, SecretValue};
-use riffle_gmail::mock::MockGmail;
-use riffle_gmail::{http_client, onboarding, GmailProvider, GoogleCredentials, GoogleOAuthClient};
+use riffle_sync::test_support::{google_account_on_mock, MockGmail};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -37,8 +32,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const CLIENT_ID: &str = "000000000000-test.example";
-const SECRET: &str = "test-secret";
 const DAY: i64 = 86_400_000;
 
 struct Acct {
@@ -49,13 +42,7 @@ struct Acct {
 
 async fn acct(id: &str, name: &str, address: &str, storage: StateStorage, aliases: &[&str]) -> Acct {
     let mock = MockGmail::start_empty().await;
-    mock.register_client(CLIENT_ID, SECRET);
-    let secrets = Arc::new(MemorySecretStore::new());
-    let key = onboarding::refresh_token_key(&AccountId::new(id));
-    let rt = mock.issue_refresh_token(CLIENT_ID);
-    secrets.put(&key, &SecretValue::from(rt.as_str())).unwrap();
-    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, key));
-    let provider = Arc::new(GmailProvider::new(http_client(), mock.endpoints(), creds, address));
+    let (provider, _auth, _secrets) = google_account_on_mock(&mock, id, address);
     let account = SearchAccount {
         id: AccountId::new(id),
         name: name.into(),
@@ -63,7 +50,7 @@ async fn acct(id: &str, name: &str, address: &str, storage: StateStorage, aliase
         storage,
         aliases: aliases.iter().map(|s| s.to_string()).collect(),
     };
-    Acct { source: Arc::new(GmailSource::new(AccountId::new(id), provider)), mock, account }
+    Acct { source: Arc::new(ProviderSource::new(AccountId::new(id), provider)), mock, account }
 }
 
 async fn on_account(id: &str) -> Acct {
