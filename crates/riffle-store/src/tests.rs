@@ -584,3 +584,89 @@ fn raw_source_key_derived_from_root() {
     assert!(k1 != keys.db && k1 != keys.blob && k1 != keys.names);
     assert_ne!(&k1[..], root.expose());
 }
+
+// ------------------------------------------------------- attachment metadata
+
+fn att(id: &str, msg: &str, part: &str, date: i64) -> attachments::AttachmentRecord {
+    use attachments::*;
+    AttachmentRecord {
+        id: id.into(),
+        account: "acct-p".into(),
+        message: msg.into(),
+        thread: format!("t-{msg}").into(),
+        part_id: part.into(),
+        filename: format!("{id}.pdf"),
+        declared_type: "application/pdf".into(),
+        sniffed_type: None,
+        size: 12_345,
+        sha256: None,
+        disposition: Disposition::Attachment,
+        content_id: None,
+        sender: "billing@example.com".into(),
+        date_ms: date,
+        subject: "Invoice".into(),
+        state: AttachmentState::MetadataOnly,
+        risk: Risk::None,
+        pinned: false,
+        last_used_ms: None,
+    }
+}
+
+/// 06 "Model": attachment metadata recorded at sync survives reopening the
+/// store; upsert updates in place; list by message and list all.
+#[test]
+fn att_model_attachment_metadata_survives_reopen() {
+    use attachments::*;
+    let e = env();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        s.upsert_attachment(&att("a1", "m1", "1", 10)).unwrap();
+        s.upsert_attachment(&att("a2", "m1", "2", 10)).unwrap();
+        s.upsert_attachment(&att("a3", "m2", "1", 20)).unwrap();
+        // Downloaded later: sniffed type, actual size, hash, cached and pinned.
+        let mut a1 = att("a1", "m1", "1", 10);
+        a1.sniffed_type = Some("application/pdf".into());
+        a1.size = 12_000;
+        a1.sha256 = Some("ab".repeat(32));
+        a1.state = AttachmentState::Pinned;
+        a1.pinned = true;
+        a1.risk = Risk::Caution;
+        a1.disposition = Disposition::Inline;
+        a1.content_id = Some("img1@x".into());
+        a1.last_used_ms = Some(99);
+        s.upsert_attachment(&a1).unwrap();
+    }
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    let m1 = s.attachments_for_message(&"acct-p".into(), &"m1".into()).unwrap();
+    assert_eq!(m1.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["a1", "a2"]);
+    assert_eq!(m1[0].size, 12_000);
+    assert_eq!(m1[0].state, AttachmentState::Pinned);
+    assert!(m1[0].pinned);
+    assert_eq!(m1[0].risk, Risk::Caution);
+    assert_eq!(m1[0].disposition, Disposition::Inline);
+    assert_eq!(m1[0].content_id.as_deref(), Some("img1@x"));
+    assert_eq!(m1[0].last_used_ms, Some(99));
+    assert_eq!(m1[1], att("a2", "m1", "2", 10));
+    let all = s.attachments().unwrap();
+    assert_eq!(all.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["a3", "a1", "a2"], "newest first");
+}
+
+/// Sync's message write keeps a body already indexed, creates a placeholder
+/// account when needed, and delete removes the row, labels and FTS entry.
+#[test]
+fn plt_16_synced_message_upsert_keeps_body_index_and_delete_cleans_up() {
+    let (_e, s) = seeded();
+    let mut m = msg("acct-p", "m1", SUBJECT);
+    m.snippet = "short".into();
+    s.upsert_synced_message(&m).unwrap();
+    assert_eq!(s.search("zanzibarite", &[], 10).unwrap().len(), 1, "body index kept");
+    // An account sync has not registered yet.
+    s.upsert_synced_message(&msg("acct-new", "n1", "Hello quokka")).unwrap();
+    assert!(s.message(&"acct-new".into(), &"n1".into()).unwrap().is_some());
+    assert_eq!(s.search("quokka", &[], 10).unwrap().len(), 1);
+    s.set_auth_verdict(&"acct-new".into(), &"n1".into(), "{}").unwrap();
+    assert_eq!(s.auth_verdict(&"acct-new".into(), &"n1".into()).unwrap().as_deref(), Some("{}"));
+    assert!(s.delete_message(&"acct-new".into(), &"n1".into()).unwrap());
+    assert!(s.message(&"acct-new".into(), &"n1".into()).unwrap().is_none());
+    assert!(s.search("quokka", &[], 10).unwrap().is_empty());
+}
