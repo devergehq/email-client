@@ -38,41 +38,41 @@ Metadata for every attachment is recorded at sync time from the message structur
 
 | Operation | Where the plaintext goes | When it is removed |
 |---|---|---|
-| Quick Look | REQ-SEC-07 per-session temporary directory (`0700`) | When the panel closes, and at the next launch |
-| Open, Open with, Add to Calendar | Per-session temporary directory, file mode `0400` (read-only) | When Riffle quits, and at the next launch |
-| Drag out, Copy | Per-session temporary directory | When Riffle quits, and at the next launch |
+| Quick Look | REQ-SEC-07 per-session decrypt directory (`0700`) | When the Quick Look panel closes |
+| Open, Open with (including Add to Calendar, which opens the file in Calendar), drag out, Copy | The same `0700` per-session decrypt directory, as `0400` (read-only) files | They live until Riffle quits; they are wiped on quit and again at the next launch |
 | Save, Save all, drag to a folder via file promise | The destination the user chose | Never (it is the user's file) |
 
-Every plaintext file in the temporary directory carries the quarantine attribute, exactly like a saved file. No plaintext attachment byte is ever written under the cache directory. A file opened in another app is read-only and deleted on quit, so edits made there are not silently lost: the app reports the file as locked and offers Duplicate; to keep a file, Patrick saves it. MIME structure comes from [mail-parser](https://docs.rs/crate/mail-parser/latest), which exposes attachments as a flat list per RFC 8621.
+This is the lifetime decisions.md D47 fixes, and REQ-SEC-07 states the same. Every plaintext file in the temporary directory carries the quarantine attribute, exactly like a saved file. No plaintext attachment byte is ever written under the cache directory. A file opened in another app is read-only and deleted on quit, so edits made there are not silently lost: the app reports the file as locked and offers Duplicate; to keep a file, Patrick saves it. MIME structure comes from [mail-parser](https://docs.rs/crate/mail-parser/latest), which exposes attachments as a flat list per RFC 8621.
 
 ## In the thread
 
-Each message card has an attachment strip: one chip per attachment with a type icon or thumbnail, the file name, size and a risk marker. Keyboard, in the `AttachmentStrip` focus context (the full list is in REQ-ATT-27 to REQ-ATT-31; `09-keyboard-commands.md` must carry the same bindings, see Cross-file dependencies):
+Each message card has an attachment strip: one chip per attachment with a type icon or thumbnail, the file name, size and a risk marker. The strip is a keyboard focus context of its own (`AttachmentStrip`). Its commands are listed here by name; the keys that run them are owned by `09-keyboard-commands.md` (decisions.md D29), so this file assigns none (keys: see `09-keyboard-commands.md`). REQ-ATT-27 to REQ-ATT-31 specify each command.
 
-| Key | Action |
-|---|---|
-| `Tab` (in the reader) | Move focus from the message body into the strip, onto the first chip; `Shift-Tab` returns to the body. `Tab` in the List context still switches splits (09). |
-| `←` / `→` | Previous / next chip |
-| `Space` or `⌘Y` | Quick Look the focused chip (toggle) |
-| `Enter` | Open with the default app |
-| `⌘S` | Save the focused chip to the last-used folder, with no panel |
-| (menu only) | Save As… (panel), from the File menu and the chip's context menu; `⌥⌘S` is Star in `11-menus.md` |
-| `⌥⇧⌘S` | Save all (`⇧⌘S` is the message's Save As… in `11-menus.md`) |
-| `⌘C` | Copy the file to the pasteboard |
-| `⌥⌘R` | Reveal the last saved copy in Finder |
-| `Esc` | Leave the strip, focus back on the body |
+| Command | Command ID | What it does |
+|---|---|---|
+| Focus attachment strip | `riffle.attachment.focus_strip` | Move focus from the message body into the strip, onto the first chip |
+| Next attachment / Previous attachment | `riffle.attachment.next`, `riffle.attachment.previous` | Move to the next or previous chip |
+| Quick Look attachment | `riffle.attachment.quick_look` | Quick Look the focused chip (toggle) |
+| Quick Look attachments | `riffle.attachment.quick_look_all` | Quick Look the message's attachments (File menu's Quick Look Attachments) |
+| Open attachment | `riffle.attachment.open` | Open the focused chip with the default app |
+| Save attachment | `riffle.attachment.save` | Save the focused chip to the last-used folder, with no panel |
+| Save attachment as… | (menu only) | Save panel for one attachment, from the File menu and the chip's context menu |
+| Save all attachments | `riffle.attachment.save_all` | Save every attachment of the message (File menu's Save Attachments…) |
+| Copy attachment | `riffle.attachment.copy` | Copy the file to the pasteboard |
+| Reveal attachment in Finder | `riffle.attachment.reveal` | Reveal the last saved copy in Finder |
+| Leave attachment strip | `riffle.attachment.leave` | Return focus to the message body |
 
 **Inline images** (`Content-Disposition: inline` with a `Content-ID` referenced by the HTML) are drawn in the body, not in the strip. Inline parts that the HTML does not reference (common in Apple Mail and iOS messages) are shown in the strip, so nothing is hidden. Signature logos smaller than 10 KB that are referenced inline are never shown in the strip or the library.
 
 ## Quick Look
 
-`Space` on a focused chip opens the system Quick Look panel ([QLPreviewPanel](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel.md)), the same panel Finder uses. The panel is a single shared instance per app, driven through a data source and delegate; items conform to [QLPreviewItem](https://developer.apple.com/documentation/quicklookui/qlpreviewitem.md). Riffle bridges it with `objc2`: the data source is the list of attachments in the current message (or the current library selection), so the arrow keys in the panel step through them, and `Space` or `Esc` closes it and returns focus to the chip. `⌘Y` also toggles it, matching the long-standing Quick Look menu shortcut ([QuickLookDownloader sample](https://developer.apple.com/library/archive/samplecode/QuickLookDownloader/Listings/README_md.html)).
+Quick Look attachment (`riffle.attachment.quick_look`; keys: see `09-keyboard-commands.md`) on a focused chip opens the system Quick Look panel ([QLPreviewPanel](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel.md)), the same panel Finder uses. The panel is a single shared instance per app, driven through a data source and delegate; items conform to [QLPreviewItem](https://developer.apple.com/documentation/quicklookui/qlpreviewitem.md). Riffle bridges it with `objc2`: the data source is the list of attachments in the current message (or the current library selection), so the panel's own next and previous navigation steps through them, and closing the panel (the same command again, or the panel's own close) returns focus to the chip. The File menu's Quick Look Attachments runs Quick Look attachments (`riffle.attachment.quick_look_all`), as the long-standing Quick Look menu item does in other Mac apps ([QuickLookDownloader sample](https://developer.apple.com/library/archive/samplecode/QuickLookDownloader/Listings/README_md.html)).
 
 Quick Look needs a plaintext file on disk, so preview downloads the bytes if needed (progress in the chip), decrypts them into the per-session temporary directory, and hands the panel that path; the file is deleted when the panel closes. Quick Look generators run out of process in Apple's sandbox, which is why previewing is treated as safer than opening.
 
 **HTML and SVG attachments do not go to Quick Look.** Quick Look's HTML and SVG previews are WebKit-based and Riffle cannot prove they make no network request, which would bypass REQ-RDR-10. `.html`, `.htm`, `.xhtml`, `.svg` and `.svgz` attachments (by extension or sniffed type) are previewed instead in a Riffle sheet that uses the RDR pipeline: the ammonia sanitiser, the chosen renderer, and remote content blocked with no "load" option. Their library thumbnails are a type icon, never a Quick Look thumbnail.
 
-**GPUI integration.** `QLPreviewPanel` finds its controller by walking the responder chain for an object that implements `acceptsPreviewPanelControl:`, `beginPreviewPanelControl:` and `endPreviewPanelControl:`. GPUI owns the `NSWindow`, `NSView` and app-delegate classes, so Riffle adds these three methods to GPUI's `NSWindow` subclass at launch with the objc2 runtime (`class_addMethod`), forwarding to a Rust controller that sets the data source and delegate. The delegate's `previewPanel:handleEvent:` forwards arrow keys to step items and `Space`/`Esc` to close and refocus the chip. If runtime method addition proves fragile across GPUI versions, Riffle carries a small patch in its GPUI fork instead. This is proved by a week-one spike (REQ-ATT-32) before the feature is built.
+**GPUI integration.** `QLPreviewPanel` finds its controller by walking the responder chain for an object that implements `acceptsPreviewPanelControl:`, `beginPreviewPanelControl:` and `endPreviewPanelControl:`. GPUI owns the `NSWindow`, `NSView` and app-delegate classes, so Riffle adds these three methods to GPUI's `NSWindow` subclass at launch with the objc2 runtime (`class_addMethod`), forwarding to a Rust controller that sets the data source and delegate. The delegate's `previewPanel:handleEvent:` forwards the panel's own next, previous and close events to step items and to close the panel and refocus the chip; the keys that open the panel are 09's (D29). If runtime method addition proves fragile across GPUI versions, Riffle carries a small patch in its GPUI fork instead. This is proved by a week-one spike (REQ-ATT-32) before the feature is built.
 
 On Windows the equivalent is hosting an `IPreviewHandler` (the shell preview handler interface) in a child window. This is later work, after the macOS MVP. Where no handler exists for a type, Riffle falls back to its own preview for images, PDF (via the platform PDF renderer) and text, and "Open" for the rest.
 
@@ -86,14 +86,14 @@ On Windows the equivalent is hosting an `IPreviewHandler` (the shell preview han
 
 ## Save, Save all, Open with
 
-- **Save** (`⌘S` on a chip) writes the file to the last-used save folder (initially the Downloads folder set in Settings) without a panel, with the same ` (2)` collision rule as Save all, and shows a toast naming the path. **Save As…** (File menu and the chip's context menu, no default key because `⌥⌘S` is Star) opens a save panel defaulting to that folder.
-- **Save all** (`⌥⇧⌘S`, also the File menu's Save Attachments…) writes every attachment of the message to a chosen folder (default: Downloads), without a panel per file. Name collisions get ` (2)`, ` (3)` suffixes, never overwrite.
-- **Open** (`Enter`) opens with the default app.
+- **Save attachment** (`riffle.attachment.save` on a chip) writes the file to the last-used save folder (initially the Downloads folder set in Settings) without a panel, with the same ` (2)` collision rule as Save all, and shows a toast naming the path. **Save attachment as…** (File menu and the chip's context menu; it has no key, see `09-keyboard-commands.md`) opens a save panel defaulting to that folder.
+- **Save all attachments** (`riffle.attachment.save_all`, also the File menu's Save Attachments…) writes every attachment of the message to a chosen folder (default: Downloads), without a panel per file. Name collisions get ` (2)`, ` (3)` suffixes, never overwrite.
+- **Open attachment** (`riffle.attachment.open`) opens with the default app.
 - **Open with** lists the apps that can open the file, from [NSWorkspace `URLsForApplications(toOpen:)`](https://developer.apple.com/documentation/appkit/nsworkspace.md), opened with `open(_:withApplicationAt:configuration:completionHandler:)`. Riffle remembers the last choice per file type.
-- **Copy** (`⌘C` on a chip) decrypts the file into the per-session temporary directory and puts its file URL on the pasteboard, so pasting in Finder copies the file and pasting into another app attaches it.
-- **Reveal** (`⌥⌘R`) shows the most recent copy Riffle saved for this attachment (from Save, Save all or Save As) in Finder. It is enabled only while that saved file still exists at the recorded path. The cache is never revealed, because it holds ciphertext.
+- **Copy attachment** (`riffle.attachment.copy` on a chip) decrypts the file into the per-session temporary directory and puts its file URL on the pasteboard, so pasting in Finder copies the file and pasting into another app attaches it.
+- **Reveal attachment in Finder** (`riffle.attachment.reveal`) shows the most recent copy Riffle saved for this attachment (from Save, Save all or Save As) in Finder. It is enabled only while that saved file still exists at the recorded path. The cache is never revealed, because it holds ciphertext.
 
-Every file Riffle writes outside its own cache carries the quarantine flag (below).
+Keys for all of these: see `09-keyboard-commands.md`. Every file Riffle writes outside its own cache carries the quarantine flag (below).
 
 ## Large files and cloud links
 
@@ -130,13 +130,13 @@ The `Provider` trait exposes this as a capability (see Cross-file dependencies),
 
 ## Attachment library
 
-A view (`G F`, for "files"; `G A` is already the Agent Drafts queue in `09-keyboard-commands.md`) lists every attachment across every account in one place.
+A view, opened by the command Go to attachment library (`riffle.go_to.attachments`; keys: see `09-keyboard-commands.md`, which carries decisions.md D66), lists every attachment across every account in one place.
 
-- **Layouts.** A list (name, type, size, sender, account, date, subject) and a thumbnail grid. `V` switches between them.
+- **Layouts.** A list (name, type, size, sender, account, date, subject) and a thumbnail grid. The command Switch attachment layout (`riffle.attachment.toggle_layout`) switches between them. The library is its own keyboard focus context (`AttachmentLibrary`); keys: see `09-keyboard-commands.md`.
 - **Filters.** Type group (images, PDFs, documents, spreadsheets, presentations, archives, calendar, audio/video, other), account, sender or sender domain, date range, size range, cached only, risk level.
 - **Search.** Free text matches file name, sender, subject and, from the Later local-index milestone, text extracted from PDFs and documents (see [Text extraction](#text-extraction) below; this file owns extraction, `07-search.md` indexes its output). The operators `filename:`, `has:attachment` and `larger:` work here as they do in mail search.
-- **De-duplication.** Files with the same SHA-256 appear once, marked "in 4 messages". `I` on the row opens the list of those messages; `Enter` on one opens it. This collapses a contract that went back and forth five times.
-- **Actions.** Every action from the thread (preview, open, open with, save, drag, copy) works on a library selection, including multiple selection. `⌥Enter` jumps to the source message (the newest one, for a de-duplicated row) in the reader.
+- **De-duplication.** Files with the same SHA-256 appear once, marked "in 4 messages". Show duplicate messages (`riffle.attachment.show_duplicates`) on the row opens the list of those messages; Open on one opens it. This collapses a contract that went back and forth five times.
+- **Actions.** Every action from the thread (preview, open, open with, save, drag, copy) works on a library selection, including multiple selection. Show source message (`riffle.attachment.show_source`) jumps to the source message (the newest one, for a de-duplicated row) in the reader.
 - **Speed.** The library is queried from the local store, so it works offline for every attachment whose metadata has synced.
 
 ## Text extraction
@@ -206,7 +206,7 @@ Command-line tools and archive extractors often fail to set this flag ([Eclectic
 | HTML/SVG preview | Riffle's sanitised renderer, remote blocked | Quick Look: may fetch remote resources, bypassing REQ-RDR-10. |
 | Text extraction (D64) | Owned here; sandboxed `riffle-extract` helper; PDFKit plus pure-Rust OOXML; Later milestone | In-process extraction: a PDF parser bug becomes a Riffle compromise. A Rust PDF crate on untrusted input with no isolation: same risk, less mature than PDFKit. |
 | Calendar invites (D65) | Later, as VISION says; ordinary `.ics` chip in MVP | Invite cards in MVP: contradicts VISION and needs an RSVP path that disagrees with Google Calendar. |
-| Library key (D66) | `G F` | `G A`: already Agent Drafts in 09. |
+| Library command (D66) | Go to attachment library (`riffle.go_to.attachments`); its key is set in 09 per D29 and D66 | A key assigned here: 09 owns every binding (D29). |
 | Gmail resume | Restart from zero with progress and cancel | Promising ranged resume: Gmail's attachment API returns the whole file in one JSON body. |
 
 ## Limitations and how they are overcome
@@ -242,8 +242,8 @@ This file depends on statements in files being revised elsewhere. They must say 
 
 **Other files (not under revision now)**
 
-- `09-keyboard-commands.md`: add an `AttachmentStrip` context with `Tab`/`Shift-Tab`, `←`/`→`, `Space`, `⌘Y`, `Enter`, `⌘S`, `⌥⇧⌘S`, `⌘C`, `⌥⌘R`, `Esc`; add `G F` for the attachment library (`G A` stays Agent Drafts); add `I` and `⌥Enter` in the library context.
-- `11-menus.md`: Save Attachments… shows `⌥⇧⌘S`; Quick Look Attachments keeps `⌘Y`; the attachment context menu's Save As… is the only route to a Save As panel for one attachment.
+- `09-keyboard-commands.md`: owns every key for the commands named in this file (D29): an `AttachmentStrip` context for `riffle.attachment.focus_strip`, `next`, `previous`, `quick_look`, `open`, `save`, `copy`, `reveal` and `leave`; `riffle.attachment.quick_look_all` and `riffle.attachment.save_all` in the Reader; `riffle.go_to.attachments` (D66); an `AttachmentLibrary` context for `riffle.attachment.toggle_layout`, `show_duplicates`, `show_source`, `quick_look`, `open`, `save` and `copy`. This file states no keys, so 09's conflict check is the only place they are checked.
+- `11-menus.md`: Save Attachments… runs `riffle.attachment.save_all` and Quick Look Attachments runs `riffle.attachment.quick_look_all`, each showing the key 09 assigns; the attachment context menu's Save As… is the only route to a Save As panel for one attachment.
 - `16-roadmap.md`: week-one spike "Quick Look and outbound drag from GPUI" with the REQ-ATT-32 pass bar; calendar invite cards and RSVP (REQ-ATT-22, REQ-ATT-23) and text extraction (REQ-ATT-37, the text part of REQ-ATT-26) in the Later local-index / calendar milestones; Windows `IPreviewHandler` and `DoDragDrop` as later work.
 - `08-agents-mcp.md`: the attachment text tool appears only from the Later local-index milestone and needs `read:body`.
 - `07-search.md`: indexes the extractor's output (already stated there).
@@ -274,8 +274,8 @@ This file depends on statements in files being revised elsewhere. They must say 
   Acceptance: After sync, a recent 2 MB PDF is cached, a recent 20 MB file and a 60-day-old 2 MB file are not, and a recent `.dmg` is not.
 - **REQ-ATT-03** The attachment cache respects a configurable size cap (default 5 GB) with least-recently-used eviction, and never evicts pinned files.
   Acceptance: With the cap set to 100 MB, downloading 150 MB of files evicts the least recently used unpinned files until the cache is at or under 100 MB, and a pinned file remains.
-- **REQ-ATT-04** `Space` or `⌘Y` on a focused attachment opens the system Quick Look panel on a decrypted copy in the per-session temporary directory; arrow keys step through the message's attachments; `Space`, `⌘Y` or `Esc` closes it, deletes the copy and returns focus to the chip.
-  Acceptance: In a message with three attachments, Space previews the first, Right previews the second, Esc closes the panel, the second chip has keyboard focus, and the per-session directory holds no file for those attachments afterwards.
+- **REQ-ATT-04** Quick Look attachment (`riffle.attachment.quick_look`; keys: see `09-keyboard-commands.md`) on a focused attachment opens the system Quick Look panel on a decrypted copy in the per-session decrypt directory; the panel steps through the message's attachments; closing the panel deletes the copy and returns focus to the chip.
+  Acceptance: In a message with three attachments, running Quick Look attachment previews the first, the panel's next item previews the second, closing the panel leaves the second chip with keyboard focus, and the per-session directory holds no file for those attachments afterwards.
 - **REQ-ATT-05** Inline images referenced by `cid:` are drawn in the body and not shown in the attachment strip; inline parts not referenced by the HTML are shown in the strip.
   Acceptance: A message with two referenced and one unreferenced inline image shows two in the body and one chip in the strip.
 - **REQ-ATT-06** Dragging one or more attachments to Finder writes the plaintext files at the drop location, downloading and decrypting them at drop time if they are not cached, and never offers a path inside the cache.
@@ -299,7 +299,7 @@ This file depends on statements in files being revised elsewhere. They must say 
 - **REQ-ATT-15** Attachment file names are sanitised before writing: path separators, `..`, control characters and bidirectional overrides are removed, and the result is at most 255 bytes.
   Acceptance: A declared name of `../../etc/passwd` saves as `etc_passwd` (or equivalent with no separators) inside the chosen folder, verified by a unit test over a list of hostile names.
 - **REQ-ATT-16** The attachment library lists attachments from every connected account in one view, in list and grid layouts.
-  Acceptance: With three accounts connected, the library shows attachments from all three, each with its account marker, and `V` switches layout.
+  Acceptance: With three accounts connected, the library shows attachments from all three, each with its account marker, and Switch attachment layout switches between list and grid.
 - **REQ-ATT-17** The library filters by type group, account, sender or domain, date range, size range, cached state and risk level, and filters combine.
   Acceptance: Filtering PDFs from one sender domain over the last 90 days returns exactly the matching set from a seeded test store.
 - **REQ-ATT-18** Library search matches file name, sender and subject and supports the `filename:`, `has:attachment` and `larger:` operators.
@@ -320,18 +320,18 @@ This file depends on statements in files being revised elsewhere. They must say 
   Acceptance: The fuzz target runs for 10 minutes in CI with no crash, and a truncated `winmail.dat` shows "could not decode" with the original still saveable.
 - **REQ-ATT-26** Agents over MCP can list attachment metadata from the MVP and, from the Later local-index milestone and with `read:body` scope, fetch text produced by the REQ-ATT-37 extractor; they cannot open, save, execute or forward attachments.
   Acceptance: In the MVP build the MCP tool list contains attachment listing only; in the Later build it contains attachment listing and text fetch only, and the extracted text is returned inside an untrusted-content fence.
-- **REQ-ATT-27** In the reader, `Tab` moves keyboard focus from the message body to the first attachment chip, `←`/`→` move between chips, `Shift-Tab` or `Esc` return to the body, and `Enter` opens the focused attachment with the default app.
-  Acceptance: In a message with three attachments, `Tab` focuses the first chip, `→ →` focuses the third, `Enter` opens it in its default app, and `Esc` returns focus to the body with no chip focused.
-- **REQ-ATT-28** `⌘S` on a focused chip saves that attachment to the last-used save folder without a panel, using the numbered-suffix collision rule, and Save As… in the chip's context menu opens a save panel.
-  Acceptance: With the last-used folder set to a test folder already containing `a.pdf`, `⌘S` on a chip named `a.pdf` writes `a (2).pdf` there with no panel shown and a toast naming the path; choosing Save As… from the chip's context menu shows a save panel.
-- **REQ-ATT-29** `⌘C` on a focused chip puts a decrypted copy of the file on the pasteboard as a file URL in the per-session temporary directory.
-  Acceptance: After `⌘C` on a PDF chip, pasting in a Finder window creates the PDF there with SHA-256 matching the provider's bytes, and the pasteboard URL is not under the cache directory.
-- **REQ-ATT-30** Reveal (`⌥⌘R`) shows the most recent saved copy of the attachment in Finder, and is disabled when no saved copy exists at its recorded path.
-  Acceptance: Reveal is disabled on a never-saved chip; after `⌘S`, Reveal selects the saved file in a Finder window; after that file is deleted, Reveal is disabled again.
-- **REQ-ATT-31** In the attachment library, `⌥Enter` opens the source message of the selected row in the reader, and `I` on a de-duplicated row lists every message that contains the file.
-  Acceptance: On a row marked "in 4 messages", `I` lists four messages and `Enter` on the third opens it; `⌥Enter` on any row opens its newest source message with the attachment chip focused.
+- **REQ-ATT-27** In the reader, Focus attachment strip (`riffle.attachment.focus_strip`) moves keyboard focus from the message body to the first attachment chip, Next attachment and Previous attachment (`riffle.attachment.next`, `riffle.attachment.previous`) move between chips, Leave attachment strip (`riffle.attachment.leave`) returns to the body, and Open attachment (`riffle.attachment.open`) opens the focused attachment with the default app. Keys: see `09-keyboard-commands.md`.
+  Acceptance: In a message with three attachments, Focus attachment strip focuses the first chip, Next attachment twice focuses the third, Open attachment opens it in its default app, and Leave attachment strip returns focus to the body with no chip focused; each command is run once by its 09 key and once from the command palette, with the same result.
+- **REQ-ATT-28** Save attachment (`riffle.attachment.save`) on a focused chip saves that attachment to the last-used save folder without a panel, using the numbered-suffix collision rule, and Save attachment as… in the chip's context menu opens a save panel. Keys: see `09-keyboard-commands.md`.
+  Acceptance: With the last-used folder set to a test folder already containing `a.pdf`, Save attachment on a chip named `a.pdf` writes `a (2).pdf` there with no panel shown and a toast naming the path; choosing Save attachment as… from the chip's context menu shows a save panel.
+- **REQ-ATT-29** Copy attachment (`riffle.attachment.copy`) on a focused chip puts a decrypted copy of the file on the pasteboard as a file URL in the per-session decrypt directory. Keys: see `09-keyboard-commands.md`.
+  Acceptance: After Copy attachment on a PDF chip, pasting in a Finder window creates the PDF there with SHA-256 matching the provider's bytes, and the pasteboard URL is not under the cache directory.
+- **REQ-ATT-30** Reveal attachment in Finder (`riffle.attachment.reveal`) shows the most recent saved copy of the attachment in Finder, and is disabled when no saved copy exists at its recorded path. Keys: see `09-keyboard-commands.md`.
+  Acceptance: Reveal attachment in Finder is disabled on a never-saved chip; after Save attachment, it selects the saved file in a Finder window; after that file is deleted, it is disabled again.
+- **REQ-ATT-31** In the attachment library, Show source message (`riffle.attachment.show_source`) opens the source message of the selected row in the reader, and Show duplicate messages (`riffle.attachment.show_duplicates`) on a de-duplicated row lists every message that contains the file. Keys: see `09-keyboard-commands.md`.
+  Acceptance: On a row marked "in 4 messages", Show duplicate messages lists four messages and Open on the third opens it; Show source message on any row opens its newest source message with the attachment chip focused.
 - **REQ-ATT-32** A week-one spike proves, from a GPUI window, that Quick Look is driven through responder-chain methods added to GPUI's window class and that an outbound file-promise drag starts from GPUI's `NSView`, and records the result in `docs/spikes/attachments-platform.md`.
-  Acceptance: The spike document shows, in a GPUI window: `Space` on a chip shows the Quick Look panel and arrow keys step items; dragging a chip to Finder delivers the file through `NSFilePromiseProvider`; and it names the approach used (runtime methods or GPUI patch) for each.
+  Acceptance: The spike document shows, in a GPUI window: Quick Look attachment on a chip shows the Quick Look panel and the panel steps items; dragging a chip to Finder delivers the file through `NSFilePromiseProvider`; and it names the approach used (runtime methods or GPUI patch) for each.
 - **REQ-ATT-33** No plaintext attachment bytes are ever written under the attachment cache directory; every hand-off (Quick Look, open, open with, drag out, copy, Add to Calendar) uses a decrypted copy in the `0700` per-session temporary directory or the user's chosen destination.
   Acceptance: After performing each of the six operations on a PDF with a unique text string, `grep -r` for that string over the cache directory finds nothing, and each decrypted copy's parent directory has mode `0700`.
 - **REQ-ATT-34** The dangerous-type list ships as a data file covering at least the macOS and Windows extensions listed in this file, and every listed extension is marked dangerous.
