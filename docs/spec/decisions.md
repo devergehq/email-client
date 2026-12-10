@@ -24,3 +24,8 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D26 | Distribution: Developer ID, not sandboxed, outside Mac App Store (paid Apple Developer membership) | Yes | not posted | PLT |
 | D27 | Cloud key for built-in agent applies only to accounts ticked one by one; client Workspaces excluded by default | Yes | not posted | AGT, SEC |
 | D28 | Minimum macOS 13 | 13 | not posted | PLT |
+| D50 | Default layout: three-pane, reader collapsible to Superhuman stacked mode | Three-pane | not posted | WIN |
+| D51 | Accent colour | Riffle Blue #1F5FD6 (+7 alternatives) | not posted | APP |
+| D52 | Dark-mode HTML mail default | Adapt, else white paper card | not posted | APP, RDR |
+| D53 | Screener default scope | Personal accounts only (conflicts with D2: reconcile in review) | not posted | SET, TRI |
+| D54 | Notification defaults | Critical: banner + sound; Important: banner; others off | not posted | SET |
