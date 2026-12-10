@@ -1,0 +1,19 @@
+service = "Netlify"
+version = 1
+
+[[detector]]
+name = "Netlify billing problem"
+sender_domains = ["netlify.com"]
+claims = ["Netlify"]
+subject = "(?i)(payment (has )?(failed|declined)|overdue|past due|(site|team|account) (will be |has been )?(suspended|paused))"
+
+[[notification]]
+name = "Netlify deploy failed"
+from_domains = ["netlify.com"]
+subject = "(?i)(deploy(ment)? (failed|error)|build failed|failed to deploy)"
+class = "important"
+
+[[notification]]
+name = "Netlify deploy or notice"
+from_domains = ["netlify.com"]
+class = "notification"

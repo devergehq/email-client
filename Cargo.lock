@@ -3907,7 +3907,11 @@ dependencies = [
 name = "riffle-rules"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "riffle-core",
+ "serde",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -3947,6 +3951,10 @@ name = "riffle-triage"
 version = "0.1.0"
 dependencies = [
  "riffle-core",
+ "riffle-rules",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

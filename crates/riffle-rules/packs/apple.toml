@@ -1,0 +1,25 @@
+service = "Apple"
+version = 1
+
+[[detector]]
+name = "Apple Account security alert"
+sender_domains = ["apple.com", "id.apple.com"]
+claims = ["Apple", "Apple ID", "Apple Account", "iCloud"]
+subject = "(?i)(sign[- ]?in|signed in|password|verification code|new device|(account|apple id) (has been |was |is )?(locked|disabled)|security (alert|notice|code)|account recovery)"
+
+[[detector]]
+name = "Apple developer membership or billing problem"
+sender_domains = ["apple.com"]
+claims = ["Apple", "Apple Developer", "App Store Connect"]
+subject = "(?i)(membership (has )?expired|membership expires|payment (was )?(declined|failed)|billing problem|agreement (has been )?updated.*(action required)|action required)"
+
+[[notification]]
+name = "App Store Connect review status"
+from_domains = ["apple.com"]
+subject = "(?i)(app (review|status)|submission|ready for (sale|distribution)|rejected|testflight)"
+class = "important"
+
+[[notification]]
+name = "Apple receipt or notice"
+from_domains = ["apple.com", "email.apple.com", "insideapple.apple.com"]
+class = "notification"

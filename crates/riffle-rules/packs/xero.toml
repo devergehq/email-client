@@ -1,0 +1,19 @@
+service = "Xero"
+version = 1
+
+[[detector]]
+name = "Xero payment or account problem"
+sender_domains = ["xero.com"]
+claims = ["Xero"]
+subject = "(?i)(payment (has )?(failed|declined|unsuccessful)|overdue|past due|final notice|subscription (will be |has been )?(suspended|cancel)|new (sign|log)[- ]?in|unusual|password (changed|reset)|multi-factor|two-step)"
+
+[[notification]]
+name = "Invoice or statement sent through Xero"
+from_domains = ["xero.com"]
+subject = "(?i)(invoice|bill|statement|quote|remittance)"
+class = "important"
+
+[[notification]]
+name = "Xero notice"
+from_domains = ["xero.com"]
+class = "notification"

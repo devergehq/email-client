@@ -1,0 +1,13 @@
+service = "DocuSign"
+version = 1
+
+[[detector]]
+name = "DocuSign envelope to sign"
+sender_domains = ["docusign.net", "docusign.com"]
+claims = ["DocuSign"]
+subject = "(?i)(please (docu)?sign|review and sign|signature (is )?(requested|required)|complete with docusign|sent you a document|document(s)? (ready|waiting) for (your )?signature|voided|declined to sign)"
+
+[[notification]]
+name = "DocuSign envelope completed"
+from_domains = ["docusign.net", "docusign.com"]
+class = "important"

@@ -1,0 +1,19 @@
+service = "Vercel"
+version = 1
+
+[[detector]]
+name = "Vercel billing problem"
+sender_domains = ["vercel.com"]
+claims = ["Vercel"]
+subject = "(?i)(payment (has )?(failed|declined)|overdue|past due|(account|team|project) (will be |has been )?(suspended|paused|blocked)|usage limit (reached|exceeded))"
+
+[[notification]]
+name = "Vercel deployment failed"
+from_domains = ["vercel.com"]
+subject = "(?i)(fail|error|canceled|cancelled)"
+class = "important"
+
+[[notification]]
+name = "Vercel deployment or notice"
+from_domains = ["vercel.com"]
+class = "notification"
