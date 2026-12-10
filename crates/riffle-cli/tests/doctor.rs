@@ -60,3 +60,25 @@ fn plt_23_doctor_exits_0_when_riffle_is_not_running() {
     assert!(out.contains("not answering"), "{out}");
     assert!(out.contains("(absent)"), "{out}");
 }
+
+/// A socket that accepts but never answers must not hang `riffle doctor` (REQ-PLT-23's
+/// "exits 0"): doctor gives up after its read timeout and reports "not answering".
+#[cfg(target_os = "macos")]
+#[test]
+fn plt_23_doctor_exits_0_when_the_app_never_answers() {
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("mcp.sock");
+    let platform = riffle_platform::host();
+    let listener = riffle_mcp::listen(platform.as_ref(), &socket).unwrap();
+    let silent = std::thread::spawn(move || {
+        let s = listener.accept().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        drop(s);
+    });
+    let started = std::time::Instant::now();
+    let (ok, out) = doctor(dir.path(), &socket);
+    assert!(ok, "{out}");
+    assert!(out.contains("not answering"), "{out}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "doctor took {:?}", started.elapsed());
+    silent.join().unwrap();
+}

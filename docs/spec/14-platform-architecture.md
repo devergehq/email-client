@@ -59,7 +59,7 @@ gpui_platform = "0.3"
 ```
 riffle/
   crates/
-    riffle-app        bin "Riffle": GPUI views, keymap, menus. The only crate that depends on gpui and gpui_platform
+    riffle-app        bin "riffle-app" (named `Riffle` inside Riffle.app by packaging; D123): GPUI views, keymap, menus. The only crate that depends on gpui and gpui_platform
     riffle-cli        bin "riffle": `riffle mcp` stdio relay (15 D6), `riffle doctor`, `riffle open <mailto>`
     riffle-sendd      bin "riffle-sendd", shipped inside the helper app RiffleSendHelper.app: Gmail send-later (D33,
                       REQ-PLT-25, REQ-PLT-27). Links riffle-send and riffle-store, never riffle-mcp

@@ -9,7 +9,7 @@ name = "riffle_app"
 path = "src/lib.rs"
 
 [[bin]]
-name = "Riffle"
+name = "riffle-app"
 path = "src/main.rs"
 
 [dependencies]

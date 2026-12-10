@@ -72,6 +72,9 @@ pub mod unix {
         fn peer_uid(&self) -> u32 {
             self.uid
         }
+        fn set_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+            self.stream.set_read_timeout(timeout)
+        }
     }
 
     pub struct UnixIpcListener {
