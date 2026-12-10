@@ -5979,8 +5979,11 @@ name = "riffle-app"
 version = "0.1.0"
 dependencies = [
  "accesskit 0.24.1",
+ "async-trait",
+ "base64 0.23.1",
  "gpui",
  "gpui_platform",
+ "mail-auth",
  "riffle-core",
  "riffle-mime",
  "riffle-platform",
@@ -5993,6 +5996,7 @@ dependencies = [
  "riffle-triage",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
