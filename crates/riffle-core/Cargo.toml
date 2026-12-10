@@ -3,5 +3,14 @@ name = "riffle-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Riffle domain model: accounts, mail, labels, classes, triage, undo, Caller capability, SecretStore and SendProvider traits. No IO, no gpui, no tokio."
+
+[features]
+default = []
+# `HumanCaller::for_tests()`: lets test code in other crates hold a
+# HumanCaller without racing `claim()`. Enable it only under
+# [dev-dependencies]; riffle-mcp and riffle-agent must never enable it.
+test-support = []
 
 [dependencies]
+zeroize = { version = "1.8", features = ["derive"] }
