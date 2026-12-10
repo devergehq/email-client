@@ -367,11 +367,19 @@ impl WindowModel {
         self.shared.borrow().mailbox.rows(&self.view, &self.filter)
     }
 
+    /// The focused row's thread without copying the list.
+    fn row_at(&self, i: usize) -> Option<ThreadId> {
+        if let Some(t) = &self.thread {
+            return (i == 0).then(|| t.clone());
+        }
+        self.shared.borrow().mailbox.rows_shared(&self.view, &self.filter).get(i).map(|r| r.thread.clone())
+    }
+
     pub fn focused_thread(&self) -> Option<ThreadId> {
         if let Some(t) = &self.thread {
             return Some(t.clone());
         }
-        self.rows().get(self.cursor).map(|r| r.thread.clone())
+        self.row_at(self.cursor)
     }
 
     /// The threads an action applies to: the selection, else the focused row.
@@ -1208,6 +1216,7 @@ impl WindowModel {
             if let Some(m) = ids.last().and_then(|id| s.mailbox.messages.get_mut(id)) {
                 m.labels.insert(Label::Draft);
             }
+            s.mailbox.touch();
         }
     }
 
@@ -1252,6 +1261,7 @@ impl WindowModel {
                     m.labels.insert(label.clone());
                 }
             }
+            s.mailbox.touch();
         }
         drop(s);
         self.selection.clear();
@@ -1464,17 +1474,16 @@ impl WindowModel {
         let mb = &s.mailbox;
         // Band rows count only against Inbox; every other inbox view counts
         // its own class (REQ-TRI-28: 2 critical, 7 important, 41 other).
-        let unread = |v: &View| mb.rows(v, &self.filter).iter().filter(|r| (*v == View::Inbox || !r.critical_band) && mb.is_unread(&r.thread)).count();
+        const COUNTED: [View; 9] = [View::Inbox, View::Important, View::Other, View::Notifications, View::Marketing, View::Screener, View::Starred, View::Snoozed, View::Muted];
+        let c = mb.unread_counts(&COUNTED, &self.filter);
         rows.iter()
             .enumerate()
             .map(|(i, (_, v))| match v {
-                Some(v @ (View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::Screener | View::Starred | View::Snoozed | View::Muted)) => Some(unread(v)),
+                Some(v) if COUNTED.contains(v) => c.views.get(v).copied(),
                 Some(_) => None,
                 None => {
                     let a = self.sidebar_account(i)?;
-                    let only = std::slice::from_ref(&a);
-                    let other = mb.rows(&View::Other, only);
-                    Some(mb.rows(&View::Inbox, only).iter().chain(other.iter().filter(|r| !r.critical_band)).filter(|r| mb.is_unread(&r.thread)).count())
+                    Some(c.accounts.get(&a).copied().unwrap_or(0))
                 }
             })
             .collect()

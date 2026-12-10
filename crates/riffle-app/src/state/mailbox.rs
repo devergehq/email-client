@@ -252,12 +252,42 @@ pub struct Mailbox {
     /// Account order and colours (REQ-PRV-26/27); `accounts` follows its order.
     pub registry: AccountRegistry,
     index: HashMap<ThreadId, usize>,
+    /// Bumped by every change through `&mut self` and by [`Mailbox::touch`];
+    /// with the thread and message counts it keys the rows cache.
+    rev: std::cell::Cell<u64>,
+    /// `rows()` per (view, filter): one sort and one pass over 50,000
+    /// threads is 100 ms in a debug build, and the sidebar, menus, palette
+    /// and list each ask for rows every frame (REQ-USR-26 to REQ-USR-28).
+    rows_cache: std::cell::RefCell<HashMap<(View, Vec<AccountId>), (Stamp, std::rc::Rc<Vec<Row>>)>>,
+    counts_cache: std::cell::RefCell<Option<(Stamp, Vec<View>, Vec<AccountId>, std::rc::Rc<UnreadCounts>)>>,
+}
+
+type Stamp = (u64, usize, usize);
+
+/// Unread counts for the sidebar (REQ-TRI-28), from [`Mailbox::unread_counts`].
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct UnreadCounts {
+    /// Inbox counts its Critical band; every other view only its own rows.
+    pub views: HashMap<View, usize>,
+    /// Per account, ignoring the filter: its Inbox (band included) plus Other.
+    pub accounts: HashMap<AccountId, usize>,
 }
 
 impl Mailbox {
+    /// Mark the mailbox changed after writing its fields directly (labels on
+    /// a message, the possibly-critical set), so cached rows are rebuilt.
+    pub fn touch(&self) {
+        self.rev.set(self.rev.get() + 1);
+    }
+
+    fn stamp(&self) -> Stamp {
+        (self.rev.get(), self.threads.len(), self.messages.len())
+    }
+
     /// Rebuild the thread index and re-sort accounts into registry order,
     /// taking each account's colour from the registry.
     pub fn reindex(&mut self) {
+        self.touch();
         self.index = self.threads.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
         let order: Vec<AccountId> = self.registry.ordered().iter().map(|a| a.id.clone()).collect();
         self.accounts.sort_by_key(|a| order.iter().position(|o| o == a.id()).unwrap_or(usize::MAX));
@@ -270,6 +300,7 @@ impl Mailbox {
 
     /// Move an account to a 1-based position (Settings drag, REQ-PRV-27).
     pub fn move_account(&mut self, id: &AccountId, position: usize) -> bool {
+        self.touch();
         let ok = self.registry.move_to(id, position).is_ok();
         self.reindex();
         ok
@@ -280,6 +311,7 @@ impl Mailbox {
     }
 
     pub fn account_mut(&mut self, id: &AccountId) -> Option<&mut AccountEntry> {
+        self.touch();
         self.accounts.iter_mut().find(|a| a.id() == id)
     }
 
@@ -397,7 +429,15 @@ impl Mailbox {
                         other => has(&Label::User(other.to_string())),
                     }
             }
-            View::Search(q) => t.subject.to_lowercase().contains(&q.to_lowercase()),
+            // Local search: subject, or a message's sender name or address
+            // (REQ-USR-28 searches "for a sender's name").
+            View::Search(q) => {
+                let q = q.to_lowercase();
+                t.subject.to_lowercase().contains(&q)
+                    || t.messages.iter().filter_map(|m| self.messages.get(m)).any(|m| {
+                        m.from.email.to_lowercase().contains(&q) || m.from.name.as_deref().is_some_and(|n| n.to_lowercase().contains(&q))
+                    })
+            }
             View::AgentDrafts | View::Outbox | View::Attachments => false,
         }
     }
@@ -405,7 +445,33 @@ impl Mailbox {
     /// The rows of a view under an account filter, newest first, with the
     /// Critical band on top of inbox views.
     pub fn rows(&self, view: &View, filter: &[AccountId]) -> Vec<Row> {
+        (*self.rows_shared(view, filter)).clone()
+    }
+
+    /// [`Mailbox::rows`] without the copy, cached until the mailbox changes.
+    pub fn rows_shared(&self, view: &View, filter: &[AccountId]) -> std::rc::Rc<Vec<Row>> {
+        let key = (view.clone(), filter.to_vec());
+        let stamp = self.stamp();
+        if let Some((st, rows)) = self.rows_cache.borrow().get(&key) {
+            if *st == stamp {
+                return rows.clone();
+            }
+        }
+        let rows = std::rc::Rc::new(self.compute_rows(view, filter));
+        let mut c = self.rows_cache.borrow_mut();
+        c.retain(|_, (st, _)| *st == stamp);
+        c.insert(key, (stamp, rows.clone()));
+        rows
+    }
+
+    fn compute_rows(&self, view: &View, filter: &[AccountId]) -> Vec<Row> {
         let mut threads: Vec<&Thread> = self.threads.iter().filter(|t| Self::passes_filter(filter, &t.account_id)).collect();
+        if matches!(view, View::Search(_)) {
+            // Matching a query needs no class facts: narrow first, then sort
+            // and work out facts only for the hits (REQ-USR-28).
+            let none = Facts { class: None, labels: BTreeSet::new() };
+            threads.retain(|t| self.belongs_with(view, t, &none));
+        }
         threads.sort_by(|a, b| b.last_date_ms.cmp(&a.last_date_ms).then(a.id.cmp(&b.id)));
         let facts: Vec<Facts> = threads.iter().map(|t| self.facts(t)).collect();
         let mut out = Vec::new();
@@ -424,14 +490,52 @@ impl Mailbox {
         out
     }
 
+    /// Every sidebar count in one pass over the threads, each thread's facts
+    /// worked out once; the same numbers as counting each view's rows, but
+    /// one pass instead of one sort per view. Cached until the mailbox changes.
+    pub fn unread_counts(&self, views: &[View], filter: &[AccountId]) -> std::rc::Rc<UnreadCounts> {
+        let stamp = self.stamp();
+        if let Some((st, v, f, c)) = &*self.counts_cache.borrow() {
+            if *st == stamp && v == views && f == filter {
+                return c.clone();
+            }
+        }
+        let mut out = UnreadCounts::default();
+        for v in views {
+            out.views.insert(v.clone(), 0);
+        }
+        for t in &self.threads {
+            if !self.is_unread(&t.id) {
+                continue;
+            }
+            let f = self.facts(t);
+            let critical = f.class == Some(MailClass::Critical);
+            if Self::passes_filter(filter, &t.account_id) {
+                for v in views {
+                    let band = *v == View::Inbox && critical;
+                    if band || self.belongs_with(v, t, &f) {
+                        *out.views.get_mut(v).unwrap() += 1;
+                    }
+                }
+            }
+            if critical || self.belongs_with(&View::Inbox, t, &f) || self.belongs_with(&View::Other, t, &f) {
+                *out.accounts.entry(t.account_id.clone()).or_default() += 1;
+            }
+        }
+        let c = std::rc::Rc::new(out);
+        *self.counts_cache.borrow_mut() = Some((stamp, views.to_vec(), filter.to_vec(), c.clone()));
+        c
+    }
+
     /// Threads counted for a view's sidebar badge (unread in the view).
     pub fn count(&self, view: &View, filter: &[AccountId]) -> usize {
-        self.rows(view, filter).iter().filter(|r| !r.critical_band).count()
+        self.rows_shared(view, filter).iter().filter(|r| !r.critical_band).count()
     }
 
     /// Apply a triage action to threads: locally at once, then to the
     /// provider, or to the offline queue (REQ-WIN-16). Pushes one undo entry.
     pub fn triage(&mut self, action: TriageAction, threads: &[ThreadId]) -> bool {
+        self.touch();
         let mut deltas: Vec<(AccountId, LabelDelta)> = Vec::new();
         for id in threads {
             let Some(t) = self.thread(id) else { continue };
@@ -451,6 +555,7 @@ impl Mailbox {
     }
 
     fn apply_deltas(&mut self, deltas: &[(AccountId, LabelDelta)]) {
+        self.touch();
         for (account, d) in deltas {
             if let Some(m) = self.messages.get_mut(&d.message) {
                 d.apply(&mut m.labels);
@@ -465,6 +570,7 @@ impl Mailbox {
 
     /// Undo the most recent action on the one stack (REQ-TRI-25).
     pub fn undo(&mut self) -> Option<String> {
+        self.touch();
         let e = self.undo.pop()?;
         let text = e.describe();
         let inv = e.inverse_deltas();
@@ -474,6 +580,7 @@ impl Mailbox {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.touch();
         let Some(e) = self.redo.pop() else { return false };
         if let UndoEntry::Triage { deltas, .. } = &e {
             let d = deltas.clone();
@@ -495,6 +602,7 @@ impl Mailbox {
 
     /// Reconnect: flush the offline queue to the provider in order.
     pub fn set_online(&mut self, online: bool) {
+        self.touch();
         self.online = online;
         if online {
             for (a, d) in std::mem::take(&mut self.queue) {

@@ -287,6 +287,7 @@ impl ComposeArea {
                 m.labels.remove(&Label::Draft);
             }
         }
+        s.mailbox.touch();
     }
 
     fn reply(&self, w: &mut WindowModel, eng: &EngineRef, kind: Kind, arg: Option<&str>) -> bool {
