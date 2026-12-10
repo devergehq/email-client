@@ -17,3 +17,6 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - From gmail-sync: PRV-10 key half (Ctrl-Tab, R, Shift-R; call AccountSync::reauthenticate()), PRV-26/27 UI (Settings drag, Cmd-1 filter, live dot; model in riffle_provider::accounts::AccountRegistry). Owner: app wave.
 - riffle-store should implement riffle_sync::SyncStore for a durable outbox and cursors (core-store worker).
 - The SEC-13/RDR-21 parser reads riffle_provider::trust_boundary::trust_boundary(kind) (PRV-38 G1 half; owner of the parser).
+- From mime-render: RDR-06, RDR-07 (GPUI reader view), reader UI wiring (OpenedBody paint, banner, dark toggle, MetadataPanel, thread layout, ReadTracker, BrowserExport cleanup). Owner: app wave.
+- From mime-render: production DNS TxtSource + call riffle_mime::localauth::verify_at_sync at sync; RawSourceCache key derived from the SEC cache root key. Owner: core-store / sync.
+- S1 Blitz is provisional; fidelity bar unmeasured (needs Patrick corpus); RDR-05 is M0.
