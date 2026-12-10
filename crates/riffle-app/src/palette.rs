@@ -1,6 +1,7 @@
 //! Command palette ranking (09 "Command palette", REQ-KEY-10/11/13).
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// Milliseconds since the Unix epoch.
 pub type Millis = i64;
@@ -29,6 +30,90 @@ pub struct Entry {
     pub unavailable: Option<String>,
     /// The command applies to the captured selection (+100).
     pub applies_to_selection: bool,
+    /// The title and aliases prepared for matching, built on first use and
+    /// kept, so typing re-ranks without re-lowercasing 2,000 labels
+    /// (REQ-KEY-13). Leave it `Default::default()`.
+    pub prep: OnceLock<Prep>,
+}
+
+/// One entry's match texts, lowercased once, plus its usage key.
+#[derive(Clone, Debug)]
+pub struct Prep {
+    texts: Vec<Text>,
+    key: String,
+}
+
+/// A normalised match text: its chars, the char index where each word
+/// starts, and the words' initials.
+#[derive(Clone, Debug)]
+struct Text {
+    norm: String,
+    chars: Vec<char>,
+    word_starts: Vec<usize>,
+    initials: String,
+}
+
+impl Text {
+    fn new(s: &str) -> Text {
+        let norm = norm(s);
+        let chars: Vec<char> = norm.chars().collect();
+        let mut word_starts = Vec::new();
+        let mut prev_word = false;
+        for (i, c) in chars.iter().enumerate() {
+            let w = c.is_alphanumeric();
+            if w && !prev_word {
+                word_starts.push(i);
+            }
+            prev_word = w;
+        }
+        let initials = word_starts.iter().map(|&i| chars[i]).collect();
+        Text { norm, chars, word_starts, initials }
+    }
+
+    /// 09's tier table for an already-normalised, non-empty query.
+    fn tier(&self, q: &str, qc: &[char]) -> Option<i32> {
+        let t = &self.norm;
+        if q == t {
+            return Some(1000);
+        }
+        if t.starts_with(q) {
+            return Some(800);
+        }
+        if qc.len() >= 2 && self.initials.starts_with(q) {
+            return Some(600);
+        }
+        if self.word_starts.iter().skip(1).any(|&i| self.chars[i..].starts_with(qc) && !self.chars[i..i + qc.len()].iter().any(|c| !c.is_alphanumeric())) {
+            return Some(500);
+        }
+        if t.contains(q) {
+            return Some(300);
+        }
+        // Fuzzy subsequence: 100 − 5 × gaps.
+        let tc = &self.chars;
+        let mut i = 0;
+        let mut gaps = 0;
+        let mut last: Option<usize> = None;
+        for &c in qc {
+            let pos = tc[i..].iter().position(|&x| x == c)? + i;
+            i = pos + 1;
+            if let Some(l) = last {
+                if pos > l + 1 {
+                    gaps += 1;
+                }
+            }
+            last = Some(pos);
+        }
+        Some((100 - 5 * gaps).max(1))
+    }
+}
+
+impl Entry {
+    fn prepared(&self) -> &Prep {
+        self.prep.get_or_init(|| Prep {
+            texts: std::iter::once(self.title.as_str()).chain(self.aliases.iter().map(String::as_str)).map(Text::new).collect(),
+            key: self.key(),
+        })
+    }
 }
 
 impl Entry {
@@ -40,6 +125,7 @@ impl Entry {
             shortcut: None,
             unavailable: None,
             applies_to_selection: false,
+            prep: OnceLock::new(),
         }
     }
 
@@ -83,58 +169,14 @@ fn norm(s: &str) -> String {
     s.trim().trim_end_matches('…').trim_end_matches("...").trim().to_lowercase()
 }
 
-fn words(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
-}
-
 /// The best tier score of `query` against one string (09's tier table).
 pub fn tier(query: &str, text: &str) -> Option<i32> {
     let q = norm(query);
-    let t = norm(text);
     if q.is_empty() {
         return None;
     }
-    if q == t {
-        return Some(1000);
-    }
-    if t.starts_with(&q) {
-        return Some(800);
-    }
-    let ws = words(&t);
-    let initials: String = ws.iter().filter_map(|w| w.chars().next()).collect();
-    if q.chars().count() >= 2 && initials.starts_with(&q) {
-        return Some(600);
-    }
-    if ws.iter().skip(1).any(|w| w.starts_with(&q)) {
-        return Some(500);
-    }
-    if t.contains(&q) {
-        return Some(300);
-    }
-    // Fuzzy subsequence: 100 − 5 × gaps.
-    let tc: Vec<char> = t.chars().collect();
-    let mut i = 0;
-    let mut gaps = 0;
-    let mut last: Option<usize> = None;
-    for qc in q.chars() {
-        let mut found = None;
-        while i < tc.len() {
-            if tc[i] == qc {
-                found = Some(i);
-                i += 1;
-                break;
-            }
-            i += 1;
-        }
-        let pos = found?;
-        if let Some(l) = last {
-            if pos > l + 1 {
-                gaps += 1;
-            }
-        }
-        last = Some(pos);
-    }
-    Some((100 - 5 * gaps).max(1))
+    let qc: Vec<char> = q.chars().collect();
+    Text::new(text).tier(&q, &qc)
 }
 
 #[derive(Clone, Debug)]
@@ -147,10 +189,16 @@ pub struct Ranked {
 
 /// Rank `entries` for `query`. Deterministic: ties break alphabetically by title.
 pub fn rank(entries: &[Entry], query: &str, usage: &Usage, now: Millis) -> Vec<Ranked> {
+    let q = norm(query);
+    if q.is_empty() {
+        return vec![];
+    }
+    let qc: Vec<char> = q.chars().collect();
+    let use_frecency = !usage.uses.is_empty();
     let mut out: Vec<Ranked> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
-        let best = std::iter::once(e.title.as_str()).chain(e.aliases.iter().map(String::as_str)).filter_map(|s| tier(query, s)).max();
-        let Some(base) = best else { continue };
+        let p = e.prepared();
+        let Some(base) = p.texts.iter().filter_map(|t| t.tier(&q, &qc)).max() else { continue };
         if let Some(reason) = &e.unavailable {
             if base < 1000 {
                 continue;
@@ -158,13 +206,16 @@ pub fn rank(entries: &[Entry], query: &str, usage: &Usage, now: Millis) -> Vec<R
             out.push(Ranked { index: i, score: base, dimmed: Some(reason.clone()) });
             continue;
         }
-        let mut score = base + usage.frecency(&e.key(), now);
+        let mut score = base;
+        if use_frecency {
+            score += usage.frecency(&p.key, now);
+        }
         if e.applies_to_selection {
             score += CONTEXT_BOOST;
         }
         out.push(Ranked { index: i, score, dimmed: None });
     }
-    out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| entries[a.index].title.cmp(&entries[b.index].title)));
+    out.sort_unstable_by(|a, b| b.score.cmp(&a.score).then_with(|| entries[a.index].title.cmp(&entries[b.index].title)).then(a.index.cmp(&b.index)));
     out
 }
 

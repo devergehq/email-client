@@ -149,8 +149,39 @@ fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
     ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline }
 }
 
-fn services(s: &ReaderShared) -> Services<'_> {
-    Services { engine: s.engine.as_ref(), fetcher: s.fetcher.as_ref(), trackers: &s.trackers }
+/// The gate between the renderer and the network (REQ-SEC-12): a URL is
+/// fetched only if it is in the message's `RemotePlan.fetch`
+/// (`riffle_core::security::remote`), so `file:`, `riffle:`, relative and
+/// any other non-http(s) reference never reaches the fetcher, whatever the
+/// renderer asks for. The renderer's own tracker and policy decisions still
+/// apply first; this only narrows them.
+struct PlanGate<'a> {
+    inner: &'a dyn Fetcher,
+    allow: std::collections::HashSet<String>,
+}
+
+impl PlanGate<'_> {
+    fn new<'a>(inner: &'a dyn Fetcher, parsed: &ParsedMessage) -> PlanGate<'a> {
+        let html = parsed.html_bodies.join("\n");
+        // `allowed: true`: the plan's upper bound. Whether this message may
+        // load at all is the renderer's policy decision, made before it asks.
+        let plan = riffle_core::security::remote::plan_remote_loads(&html, true, &riffle_core::security::remote::TrackerList::default());
+        PlanGate { inner, allow: plan.fetch.into_iter().collect() }
+    }
+}
+
+impl Fetcher for PlanGate<'_> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+        if self.allow.contains(url) {
+            self.inner.get(url)
+        } else {
+            Err(format!("not in RemotePlan.fetch: {url}"))
+        }
+    }
+}
+
+fn services<'a>(s: &'a ReaderShared, gate: &'a PlanGate<'a>) -> Services<'a> {
+    Services { engine: s.engine.as_ref(), fetcher: gate, trackers: &s.trackers }
 }
 
 impl Card {
@@ -164,7 +195,8 @@ impl Card {
         if self.body.is_none() {
             let sh = shared();
             let s = sh.borrow();
-            let b = OpenedBody::open(&self.parsed, &settings(&s, dark), &s.policy, &services(&s));
+            let gate = PlanGate::new(s.fetcher.as_ref(), &self.parsed);
+            let b = OpenedBody::open(&self.parsed, &settings(&s, dark), &s.policy, &services(&s, &gate));
             self.toggle = s.dark_default;
             self.body = Some(b);
             self.invalidate();
@@ -350,7 +382,9 @@ impl ReaderState {
         let sh = shared();
         let mut s = sh.borrow_mut();
         let s = &mut *s;
-        let svc = Services { engine: s.engine.as_ref(), fetcher: s.fetcher.as_ref(), trackers: &s.trackers };
+        let Some(parsed) = self.cards.get(i).map(|c| &c.parsed) else { return };
+        let gate = PlanGate::new(s.fetcher.as_ref(), parsed);
+        let svc = Services { engine: s.engine.as_ref(), fetcher: &gate, trackers: &s.trackers };
         if let Some(c) = self.cards.get_mut(i) {
             if let Some(b) = c.body.as_mut() {
                 f(b, &mut s.policy, &svc);

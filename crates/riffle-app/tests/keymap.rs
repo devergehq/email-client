@@ -185,6 +185,7 @@ fn key_13_palette_query_under_16ms_with_2000_entries() {
     }
     times.sort();
     let p95 = times[94];
+    eprintln!("key_13 palette p95 {p95:?} at {} entries", entries.len());
     assert!(p95 < Duration::from_millis(16), "p95 {p95:?}");
 }
 

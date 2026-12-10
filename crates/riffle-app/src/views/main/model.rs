@@ -1562,6 +1562,7 @@ impl WindowModel {
                     shortcut: None,
                     unavailable: None,
                     applies_to_selection: false,
+                    prep: Default::default(),
                 });
             }
             out.push(Entry {
@@ -1571,6 +1572,7 @@ impl WindowModel {
                 shortcut: None,
                 unavailable: None,
                 applies_to_selection: false,
+                prep: Default::default(),
             });
         }
         for q in &s.mailbox.saved_searches {
@@ -1581,6 +1583,7 @@ impl WindowModel {
                 shortcut: None,
                 unavailable: None,
                 applies_to_selection: false,
+                prep: Default::default(),
             });
         }
         out
