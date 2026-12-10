@@ -1,0 +1,147 @@
+//! A small local mailbox used until riffle-triage's view models land, and by
+//! the tests. Everything is built from riffle-core types.
+
+use super::mailbox::{AccountEntry, Health, Mailbox};
+use riffle_core::account::{Account, Ownership, ProviderKind};
+use riffle_core::class::MailClass;
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::mail::{Address, Message, Thread};
+
+pub struct Builder {
+    mb: Mailbox,
+    next: i64,
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Builder { mb: Mailbox { online: true, ..Default::default() }, next: 1_000 }
+    }
+}
+
+impl Builder {
+    pub fn account(mut self, id: &str, short: &str, email: &str) -> Self {
+        let color = self.mb.accounts.len();
+        let mut account = Account::new(AccountId::new(id), email, ProviderKind::Gmail, Ownership::Mine);
+        account.display_name = short.to_string();
+        self.mb.accounts.push(AccountEntry {
+            account,
+            short_label: short.to_string(),
+            color,
+            health: Health::Ok,
+            last_sync: Some("09:14".into()),
+            labels: vec!["Receipts".into(), "Travel".into()],
+            trash: 4,
+            spam: 2,
+        });
+        self
+    }
+
+    pub fn health(mut self, account: &str, health: Health) -> Self {
+        if let Some(a) = self.mb.accounts.iter_mut().find(|a| a.account.id.as_str() == account) {
+            a.health = health;
+        }
+        self
+    }
+
+    /// Add a one-message thread. `extra` labels are added to `INBOX`, `UNREAD`
+    /// and the class label.
+    pub fn thread(mut self, account: &str, id: &str, sender: &str, subject: &str, class: MailClass, extra: &[Label]) -> Self {
+        self.next += 1;
+        let mid = MessageId::new(format!("{id}-m1"));
+        let mut labels: std::collections::BTreeSet<Label> = [Label::Inbox, Label::Unread, Label::Class(class)].into_iter().collect();
+        for l in extra {
+            labels.insert(l.clone());
+        }
+        let msg = Message {
+            id: mid.clone(),
+            thread_id: ThreadId::new(id),
+            account_id: AccountId::new(account),
+            rfc822_id: Some(format!("<{id}@fixture.example>")),
+            from: Address::new(Some(sender), &format!("{}@example.com", sender.to_lowercase().replace(' ', "."))),
+            reply_to: vec![],
+            to: vec![Address::new(None, "me@example.com")],
+            cc: vec![],
+            subject: subject.to_string(),
+            snippet: format!("{subject} — preview text"),
+            date_ms: self.next,
+            labels,
+            history_id: None,
+        };
+        self.mb.threads.push(Thread {
+            id: ThreadId::new(id),
+            account_id: AccountId::new(account),
+            subject: subject.to_string(),
+            messages: vec![mid.clone()],
+            class_override: None,
+            last_date_ms: self.next,
+        });
+        self.mb.messages.insert(mid, msg);
+        self
+    }
+
+    /// Remove labels from the latest message of a thread (e.g. make it read or done).
+    pub fn without(mut self, thread: &str, labels: &[Label]) -> Self {
+        for m in self.mb.messages.values_mut().filter(|m| m.thread_id.as_str() == thread) {
+            for l in labels {
+                m.labels.remove(l);
+            }
+        }
+        self
+    }
+
+    pub fn attachments(mut self, thread: &str, n: u8) -> Self {
+        let mid = MessageId::new(format!("{thread}-m1"));
+        self.mb.attachments.insert(mid, n);
+        self
+    }
+
+    pub fn recipients(mut self, thread: &str, n: usize) -> Self {
+        if let Some(m) = self.mb.messages.get_mut(&MessageId::new(format!("{thread}-m1"))) {
+            m.to = (0..n).map(|i| Address::new(None, &format!("r{i}@example.com"))).collect();
+        }
+        self
+    }
+
+    pub fn saved_search(mut self, name: &str) -> Self {
+        self.mb.saved_searches.push(name.to_string());
+        self
+    }
+
+    pub fn mcp(mut self, on: bool) -> Self {
+        self.mb.mcp_enabled = on;
+        self
+    }
+
+    pub fn build(self) -> Mailbox {
+        self.mb
+    }
+}
+
+/// Bulk threads for performance tests (REQ-KEY-06).
+pub fn many(n: usize) -> Mailbox {
+    let mut b = Builder::default().account("dev", "DEV", "patrick@deverge.example");
+    for i in 0..n {
+        b = b.thread("dev", &format!("t{i:04}"), "Sender", &format!("Thread {i}"), MailClass::Important, &[]);
+    }
+    b.build()
+}
+
+/// The demo mailbox the app opens with until real sync is wired in.
+pub fn demo() -> Mailbox {
+    Builder::default()
+        .account("me", "ME", "patrick@personal.example")
+        .account("dev", "DEV", "patrick@deverge.example")
+        .account("acme", "ACME", "patrick@acme.example")
+        .thread("dev", "t-docusign", "DocuSign", "Contract to sign", MailClass::Critical, &[])
+        .thread("me", "t-google", "Google", "New sign-in, Windows", MailClass::Critical, &[])
+        .thread("dev", "t-github", "GitHub", "Review requested #812", MailClass::Important, &[])
+        .thread("dev", "t-vercel", "Vercel", "Production deploy failed", MailClass::Important, &[])
+        .thread("me", "t-anna", "Anna Lee", "Dinner on Friday?", MailClass::Important, &[])
+        .thread("acme", "t-acme", "Acme Legal", "Q3 statement of work", MailClass::Important, &[])
+        .thread("dev", "t-linear", "Linear", "Weekly digest", MailClass::Notification, &[])
+        .thread("me", "t-shop", "Shop", "Winter sale", MailClass::Marketing, &[])
+        .saved_search("Invoices this month")
+        .attachments("t-docusign", 2)
+        .build()
+}
