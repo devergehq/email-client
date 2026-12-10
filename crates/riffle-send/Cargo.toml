@@ -3,6 +3,20 @@ name = "riffle-send"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "The only send code in Riffle (D32): SendProvider implementations and the offline send outbox. Every entry point takes a HumanCaller."
+
+[features]
+# A local mock Gmail send endpoint (127.0.0.1:0) and a static token source. Tests only.
+test-support = ["dep:tiny_http"]
 
 [dependencies]
 riffle-core = { path = "../riffle-core" }
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde_json = "1"
+tiny_http = { version = "0.12", optional = true }
+
+[dev-dependencies]
+riffle-send = { path = ".", features = ["test-support"] }
+riffle-core = { path = "../riffle-core", features = ["test-support"] }
+tokio = { version = "1", features = ["rt", "macros"] }
