@@ -1,6 +1,6 @@
-Reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2
-Reviewed: 2aff9548e2dbd8eddd3927269eeb58b28940e373
-Previous reviewer-session: 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
+Reviewer-session: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253
+Reviewed: 0c1eef03bd393b9e7bbb8edf65d591b907311001
+Previous reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2 (reviewed 2aff9548); before that 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
 
 Re-review of the revised 08 against GOAL-BRIEF, VISION and decisions D29–D39 and D80–D86.
 
@@ -65,11 +65,27 @@ MCP claims checked against `modelcontextprotocol/modelcontextprotocol`, `docs/sp
   - add `read_rate_limited` to REQ-AGT-15's outcomes and place it in the precedence order;
   - qualify "reads continue" in REQ-AGT-17 and REQ-AGT-35 as "subject to REQ-SEC-33";
   - add an Acceptance line in which `bob`'s 121st read in a minute returns that code with an audit entry, while its writes are unaffected.
-- Status: open — 08's MCP limits contradict 12 §4 "Agents & MCP", and 08's cross-file table does not list the change for 12. Its only 12 row is REQ-SET-11.
+- Status: closed — The cross-file table now has a `12-settings.md` row citing D56 and D80. It says the Agents & MCP pane mirrors 08 exactly: the REQ-AGT-14 batch cap (1–100, default 50), the REQ-AGT-17 limits (120 calls/min, 2,000 bodies/hr, 600 changes/hr) and 08's `read:*` / `write:*` scope names (REQ-AGT-06). These are D56's values. 12 itself still has a 1–200 stepper and the old scope names, but D56 makes 12 the one that has to follow. See the new REQ-AGT-14 finding below for the default of 50.
+  - Original finding: 08's MCP limits contradict 12 §4 "Agents & MCP", and 08's cross-file table does not list the change for 12. Its only 12 row is REQ-SET-11.
   - **Batch size.** REQ-AGT-14 and 15 REQ-SEC-22 cap a write at 100 IDs, and 101 IDs returns `-32602`. 12's "Max messages per tool call" is a 1–200 stepper with default 50 (`mcp.max_batch`). A user who sets 150 gets a setting that 08 rejects.
   - **Read limit.** REQ-AGT-17 says the read limit (120 calls a minute, 2,000 bodies an hour) is "adjustable in Settings → Agents & MCP", and 15 REQ-SEC-33 says "adjustable". 12 has no control for either. The 600 message changes an hour in the write budget has no control either.
   - **Scope names.** 12's "Per-client scopes" lists `read`, `set_labels`, `mark_done`, `star` and `create_draft`. 08's scopes are `read:meta`, `read:body`, `read:headers`, `write:labels`, `write:triage`, `write:drafts` and `write:summaries` (08 already asks 15 to use them in REQ-SEC-19).
 
   Fix in **08**: add a `12-settings.md` row to the cross-file table covering these three items: the batch stepper capped at 100, read-limit controls (calls a minute and bodies an hour) plus the hourly change budget, and 08's scope names. Alternatively, drop "adjustable in Settings" from REQ-AGT-17.
+- Status: open — NEW. REQ-AGT-19 contradicts D57 on when `draft_reviewed` is emitted and what `approved` and `edited` mean.
+  - D57 says the event is emitted once, at the terminal event. On send it is `approved` if the body is unchanged since the agent wrote it, or `edited` if it changed in compose after Approve. Approve only writes the provider draft and emits nothing.
+  - REQ-AGT-19 defines `approved` as "Approved unchanged" and `edited` as "Approved after a human edit", and never says the event waits for send. Its Acceptance ("Approving a second draft after changing one word produces `outcome=edited`") requires an event at Approve, which D57 forbids.
+  - An implementation built from 08 emits at Approve. It then reports `approved` for a draft that the human rewrote in compose before sending, and it never reports the send.
+  - Fix in **08**: say the event is emitted at the terminal event (send, Discard or Reject) and never at Approve. Define `approved` and `edited` by whether the body at send differs from the agent's last write. Change the Acceptance to: approve, change one word in compose, send → `edited`; approve and send unchanged → `approved`; no `draft_reviewed` event between Approve and send.
+  - Fix the 05 cross-file row ("Approve-after-edit reports `edited`") the same way. 05 REQ-CMP-53 has the same Approve-time wording and is reviewed separately.
+- Status: open — NEW. REQ-AGT-14 has only the fixed ceiling of 100 IDs. D56 makes 08 the owner of a configurable batch cap of 1–100 with a default of 50, and 08's own `12-settings.md` row cites "the batch cap of REQ-AGT-14 (1–100, default 50)". REQ-AGT-14 contains neither the setting nor the default.
+  - So 08 does not define what a 60-ID `set_labels` returns under the default settings. Read as written, REQ-AGT-14 accepts it, while the 12 pane that mirrors 08 says the cap is 50.
+  - Fix in **08**: REQ-AGT-14 caps a call at the client's batch setting (`mcp.max_batch`, 1–100, default 50) and rejects more with `-32602`. Add an Acceptance case: with the default setting, 51 IDs return `-32602` and 50 succeed. Keep 101 IDs as the hard ceiling. 15 REQ-SEC-22's "at most 100 messages a call" still holds as the ceiling.
+
+Other checks found no contradiction:
+- REQ-AGT-17's read limits (120 calls/min, 2,000 bodies/hr, `-32012` audited as `read_rate_limited`) match 15 REQ-SEC-33 and D56.
+- The 600 changes/hr limit and 60 write calls/min match D56 and 15 REQ-SEC-22.
+- REQ-AGT-35 matches D80 and 15 REQ-SEC-24.
+- The never-send rules match D32.
 ## Verdict
 Verdict: CHANGES
