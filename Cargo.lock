@@ -5310,6 +5310,7 @@ dependencies = [
  "mail-parser",
  "pollster 1.0.3",
  "riffle-core",
+ "riffle-provider",
  "serde",
  "serde_json",
  "sha2 0.11.3",

@@ -1,89 +1,59 @@
 //! Which `Authentication-Results` header is trusted (REQ-SEC-13, REQ-RDR-21, D46, D48, D62).
 //!
-//! The provider rows come from `data/trust-boundaries.json`, the single data
-//! file for 02's "Provider trust boundaries" table (REQ-PRV-38). No host name
-//! or `authserv-id` is written in this file.
+//! The provider rows come from `riffle_provider::trust_boundary`, the single
+//! data source for 02's "Provider trust boundaries" table (REQ-PRV-38). No
+//! host name or `authserv-id` is written in this file.
 
 use crate::authres::{parse_arc_auth_results, parse_auth_results, AuthResults};
 use crate::headers::RawHeader;
+use riffle_provider::trust_boundary::{trust_boundary, AuthResultsPosition, TrustBoundary};
+use riffle_provider::model::ProviderKind;
 use serde::{Deserialize, Serialize};
 
-const DATA: &str = include_str!("../data/trust-boundaries.json");
-
-/// Where the provider writes its own `Authentication-Results` relative to the boundary hop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Position {
-    /// Directly below the boundary hop, only `Received-SPF` between (Google).
-    Below,
-    /// Topmost one above the boundary hop (Microsoft 365).
-    Above,
-    /// Topmost header with the configured `authserv-id` (generic IMAP / JMAP).
-    Topmost,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HostMatch {
-    Exact,
-    Suffix,
-}
-
-/// One row of the "Provider trust boundaries" table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The trust row for one account: the provider's table entry, plus the configured
+/// receiving host for Tier 3 accounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderBoundary {
-    pub id: String,
-    pub name: String,
-    pub boundary_host: String,
-    pub boundary_match: HostMatch,
-    pub internal_hops: Vec<String>,
-    pub authserv_id: Option<String>,
-    pub position: Position,
-    pub arc_authserv_id: Option<String>,
+    pub table: TrustBoundary,
+    pub configured_host: Option<String>,
 }
 
 impl ProviderBoundary {
-    /// Row for a Tier 3 account: the configured receiving host is boundary and `authserv-id`.
-    pub fn generic(receiving_host: &str) -> Self {
-        Self {
-            id: "generic".into(),
-            name: receiving_host.into(),
-            boundary_host: receiving_host.to_ascii_lowercase(),
-            boundary_match: HostMatch::Exact,
-            internal_hops: vec![],
-            authserv_id: Some(receiving_host.to_ascii_lowercase()),
-            position: Position::Topmost,
-            arc_authserv_id: None,
+    /// The row for a provider, read from the table.
+    pub fn for_kind(kind: ProviderKind) -> Self {
+        Self { table: trust_boundary(kind), configured_host: None }
+    }
+
+    /// A Tier 3 account: the configured receiving host is boundary and `authserv-id`.
+    pub fn generic(kind: ProviderKind, receiving_host: &str) -> Self {
+        Self { table: trust_boundary(kind), configured_host: Some(receiving_host.to_ascii_lowercase()) }
+    }
+
+    /// A row built from a modified table (REQ-PRV-38 test: change the boundary host).
+    pub fn from_table(table: TrustBoundary) -> Self {
+        Self { table, configured_host: None }
+    }
+
+    fn is_boundary(&self, by: &str) -> bool {
+        self.table.is_boundary_host(by.trim_end_matches('.'), self.configured_host.as_deref())
+    }
+
+    fn is_internal(&self, by: &str) -> bool {
+        self.table.internal_hops.iter().any(|p| match p.strip_prefix('*') {
+            Some(suffix) => by.ends_with(suffix),
+            None => by.starts_with(p.as_str()),
+        })
+    }
+
+    fn authserv_id(&self) -> Option<String> {
+        match self.table.auth_results_position {
+            AuthResultsPosition::TopmostWithAuthservId => self.configured_host.clone(),
+            _ => self.table.authserv_id.clone(),
         }
     }
 
-    fn host_matches(&self, host: &str) -> bool {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        match self.boundary_match {
-            HostMatch::Exact => host == self.boundary_host,
-            HostMatch::Suffix => host.ends_with(&self.boundary_host),
-        }
-    }
-}
-
-/// The whole table.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrustBoundaries {
-    pub providers: Vec<ProviderBoundary>,
-}
-
-impl TrustBoundaries {
-    /// The bundled table.
-    pub fn bundled() -> Self {
-        Self::from_json(DATA).expect("bundled trust-boundaries.json parses")
-    }
-
-    pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(s)
-    }
-
-    pub fn provider(&self, id: &str) -> Option<&ProviderBoundary> {
-        self.providers.iter().find(|p| p.id == id)
+    fn arc_authserv_id(&self) -> Option<String> {
+        self.table.arc.as_ref().map(|a| a.authserv_id.clone())
     }
 }
 
@@ -163,10 +133,10 @@ pub fn select_verdict(headers: &[RawHeader], provider: &ProviderBoundary) -> Aut
             return None;
         }
         let by = received_by_host(&h.value)?;
-        if provider.internal_hops.iter().any(|p| by.starts_with(p.as_str()) || by.ends_with(p.as_str())) {
+        if provider.is_internal(&by) {
             return None;
         }
-        provider.host_matches(&by).then_some(i)
+        provider.is_boundary(&by).then_some(i)
     });
 
     let chosen: Option<usize> = boundary.and_then(|b| choose(headers, &auth, provider, b));
@@ -205,13 +175,13 @@ fn choose(
             .filter(|a| {
                 a.index < b
                     && a.kind == AuthHeaderKind::ArcAuthenticationResults
-                    && id_is(a, p.arc_authserv_id.as_deref())
+                    && id_is(a, p.arc_authserv_id().as_deref())
             })
             .max_by_key(|a| a.parsed.arc_instance.unwrap_or(0))
             .map(|a| a.index)
     };
-    match p.position {
-        Position::Below => {
+    match p.table.auth_results_position {
+        AuthResultsPosition::BelowBoundary => {
             if let Some(i) = arc_above() {
                 return Some(i);
             }
@@ -225,20 +195,20 @@ fn choose(
                 .find(|a| {
                     a.index == next.0
                         && a.kind == AuthHeaderKind::AuthenticationResults
-                        && id_is(a, p.authserv_id.as_deref())
+                        && id_is(a, p.authserv_id().as_deref())
                 })
                 .map(|a| a.index)
         }
-        Position::Above => auth
+        AuthResultsPosition::AboveBoundary => auth
             .iter()
             .filter(|a| a.index < b && a.kind == AuthHeaderKind::AuthenticationResults)
             .map(|a| a.index)
             .min()
             .or_else(arc_above),
-        Position::Topmost => auth
+        AuthResultsPosition::TopmostWithAuthservId => auth
             .iter()
             .find(|a| {
-                a.kind == AuthHeaderKind::AuthenticationResults && id_is(a, p.authserv_id.as_deref())
+                a.kind == AuthHeaderKind::AuthenticationResults && id_is(a, p.authserv_id().as_deref())
             })
             .map(|a| a.index),
     }

@@ -8,18 +8,20 @@ use riffle_mime::metadata::{Method, MetadataPanel, ProviderFacts, NONE_VALUE, PR
 use riffle_mime::raw::{RawMode, RawSource};
 use riffle_mime::received::{received_chain, total_transit_secs};
 use riffle_mime::text::{blocks, linkify, paragraphs, wrap, Span, TextBlock};
-use riffle_mime::trust::{select_verdict, TrustBoundaries, CLAIMED_BY_SENDER, NO_PROVIDER_VERDICT};
+use riffle_mime::trust::{select_verdict, ProviderBoundary, CLAIMED_BY_SENDER, NO_PROVIDER_VERDICT};
+use riffle_provider::model::ProviderKind;
+use riffle_provider::trust_boundary::{trust_boundary, BoundaryHost};
 use std::cell::Cell;
 use std::collections::HashMap;
 
 const G1: &str = include_str!("fixtures/gmail-g1.eml");
 const M1: &str = include_str!("fixtures/exchange-m1.eml");
 
-fn google() -> riffle_mime::trust::ProviderBoundary {
-    TrustBoundaries::bundled().provider("google").unwrap().clone()
+fn google() -> ProviderBoundary {
+    ProviderBoundary::for_kind(ProviderKind::Gmail)
 }
-fn microsoft() -> riffle_mime::trust::ProviderBoundary {
-    TrustBoundaries::bundled().provider("microsoft").unwrap().clone()
+fn microsoft() -> ProviderBoundary {
+    ProviderBoundary::for_kind(ProviderKind::Microsoft)
 }
 
 /// Remove whole header fields whose first line starts with `prefix`.
@@ -148,12 +150,13 @@ fn rdr_21_m2_forged_and_tenant_arc_below_boundary_claimed() {
 
 #[test]
 fn rdr_21_boundary_host_read_from_data_file() {
-    // Changing the Google boundary host in the data makes G1 show "No provider verdict" (REQ-PRV-38).
-    let json = include_str!("../data/trust-boundaries.json").replace("\"boundary_host\": \"mx.google.com\"", "\"boundary_host\": \"boundary.test\"");
-    let t = TrustBoundaries::from_json(&json).unwrap();
+    // Changing the Google boundary host in the data makes G1 show "No provider verdict"; restoring
+    // it shows DMARC fail again (REQ-PRV-38).
+    let mut table = trust_boundary(ProviderKind::Gmail);
+    table.inbound_boundary = BoundaryHost::Exact("boundary.test".into());
     let h = parse_header_section(G1.as_bytes());
-    assert!(select_verdict(&h, t.provider("google").unwrap()).provider.is_none());
-    assert!(select_verdict(&h, &google()).provider.is_some());
+    assert!(select_verdict(&h, &ProviderBoundary::from_table(table)).provider.is_none());
+    assert_eq!(select_verdict(&h, &google()).dmarc(), Some(AuthStatus::Fail));
 }
 
 #[test]
