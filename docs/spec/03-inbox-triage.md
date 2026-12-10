@@ -28,7 +28,7 @@ Classes are labels on messages, and every view lists threads. A thread is placed
 
 ```
 ┌ Sidebar ───────────────┐ ┌ List ───────────────────────────────────────┐
-│ Inbox (unified)     12 │ │ ▲ CRITICAL (2)  ─ pinned band, accent edge  │
+│ Inbox (unified)     12 │ │ ▲ CRITICAL (2) ─ pinned, critical.bar edge  │
 │   Important          7 │ │   Deverge · DocuSign · Contract to sign     │
 │   Other             41 │ │   Personal · Google · New sign-in, Windows  │
 │     Notifications   33 │ │   1 possibly critical                       │
