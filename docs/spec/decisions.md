@@ -24,6 +24,17 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D26 | Distribution: Developer ID, not sandboxed, outside Mac App Store (paid Apple Developer membership) | Yes | not posted | PLT |
 | D27 | Cloud key for built-in agent applies only to accounts ticked one by one; client Workspaces excluded by default | Yes | not posted | AGT, SEC |
 | D28 | Minimum macOS 13 | 13 | not posted | PLT |
+| D50 | Default layout: three-pane, reader collapsible to Superhuman stacked mode | Three-pane | not posted | WIN |
+| D51 | Accent colour | Riffle Blue #1F5FD6 (+7 alternatives) | not posted | APP |
+| D52 | Dark-mode HTML mail default | Adapt, else white paper card | not posted | APP, RDR |
+| D53 | Screener default scope | Personal accounts only (conflicts with D2: reconcile in review) | not posted | SET, TRI |
+| D54 | Notification defaults | Critical: banner + sound; Important: banner; others off | not posted | SET |
+| D29 | Single source of truth for key bindings: 09-keyboard-commands.md owns every binding; 03, 06, 11 and 02 reference commands by name and defer to its table | 09 is canonical | orchestrator | KEY, MNU, TRI, ATT, PRV |
+| D30 | MCP transport: stdio + 0600 Unix socket by default; loopback Streamable HTTP is opt-in (off), token-bound, Origin-checked, for local clients only. Cloud agents (e.g. ChatGPT "Bob") are not reachable in v1 and keep using Gmail directly | As stated (15 owns transport) | orchestrator | AGT, SEC |
+| D31 | Canonical owners: classification pipeline and class vocabulary → 03 (`riffle/class/{critical,important,notification,marketing}`); consent and the never-send type → 15; local store (SQLCipher) and credentials → 15; drafts-queue UI → 05, drafts tool contract → 08; crate layout and process model → 14 | As stated | orchestrator | all |
+| D32 | Never-send capability type is named `HumanCaller` (15's name); send code lives only in a `riffle-send` crate that `riffle-mcp` cannot depend on, including transitively | As stated | orchestrator | AGT, PLT, SEC |
+| D33 | `riffle-sendd` (send-later login-item helper) is a stated exception to the single-process model: it links `riffle-send` and the store, never `riffle-mcp`, and only runs when send-later is used | As stated | orchestrator | PLT, CMP |
+| D34 | Agent drafts UI name is "Agent Drafts" (05); the design-manifest frame name stays "Agents — Drafts Review Queue". Drafts are written to the provider only on Approve | As stated | orchestrator | CMP, AGT |
 | D40 | Microsoft Entra registration: Deverge-tenant multi-tenant public client gets Microsoft publisher verification (AI Cloud Partner Program ID) before Tier 2 ships; until then client M365 tenants need admin consent | Verify before Tier 2 | 300c9320d2b1 | PRV |
 | D41 | Google Cloud layout: one External project, In production, one Desktop client reused for every Google account; an Internal Deverge project is optional hardening | One External project | f5bcfbfc8795 | PRV |
 | D42 | Tier 3a generic IMAP/SMTP authenticates with app passwords only at launch; user-configured OAUTHBEARER/XOAUTH2 endpoints come in a later milestone | App password only at launch | not posted | PRV |
