@@ -339,7 +339,11 @@ impl MockGmail {
 
     /// Ages out every history id up to now: older `startHistoryId`s get `404`.
     pub fn expire_history(&self) {
-        self.with(|s| s.min_valid_history = s.next_history);
+        self.with(|s| {
+            // Every id issued so far is now older than the retention window.
+            s.next_history += 1;
+            s.min_valid_history = s.next_history;
+        });
     }
 
     /// Adds `n` synthetic INBOX messages; returns their ids.

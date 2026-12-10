@@ -4246,9 +4246,15 @@ dependencies = [
 name = "riffle-sync"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "reqwest",
  "riffle-core",
+ "riffle-gmail",
  "riffle-provider",
  "riffle-store",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]

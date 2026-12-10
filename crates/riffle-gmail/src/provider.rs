@@ -262,8 +262,9 @@ fn draft_model(d: &Draft) -> m::Draft {
     }
 }
 
-/// Groups label ops by their (add, remove) sets, merging ids, and splits each group into
-/// `batchModify` calls of at most 1,000 ids. Order of first appearance is kept.
+/// Merges **consecutive** label ops with the same (add, remove) sets and splits each run
+/// into `batchModify` calls of at most 1,000 ids. Only consecutive runs merge, so replay
+/// order is kept (Done, Undone, Done on one message must end without `INBOX`).
 pub fn plan_batch_modify(ops: &[m::LabelOp]) -> Vec<BatchModifyRequest> {
     let mut groups: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
     for op in ops {
@@ -271,7 +272,7 @@ pub fn plan_batch_modify(ops: &[m::LabelOp]) -> Vec<BatchModifyRequest> {
         add.sort();
         let mut remove = op.remove.clone();
         remove.sort();
-        match groups.iter_mut().find(|g| g.0 == add && g.1 == remove) {
+        match groups.last_mut().filter(|g| g.0 == add && g.1 == remove) {
             Some(g) => {
                 for id in &op.message_ids {
                     if !g.2.contains(id) {
