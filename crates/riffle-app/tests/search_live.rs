@@ -1,0 +1,438 @@
+//! Live search end to end (SRC, 07): a query typed into a rendered window
+//! goes through `SearchArea::run_query` and `search::live` to every
+//! account's `Arc<dyn Provider>` on the integration hub, out to the local
+//! Gmail mock (riffle_sync::test_support), and back as rows on screen. No
+//! test here calls `search::deliver`.
+
+use async_trait::async_trait;
+use gpui::{px, size, Modifiers, TestAppContext, VisualTestContext};
+use riffle_app::app;
+use riffle_app::integration::search::HubBackend;
+use riffle_app::integration::{self, Integration};
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::search::engine::LocalData;
+use riffle_app::search::live::{self, Backend};
+use riffle_app::search::plan::SearchAccount;
+use riffle_app::search::query::Node;
+use riffle_app::search::saved::Trigger;
+use riffle_app::search::source::{Hit, Page, SearchError, SearchSource};
+use riffle_app::search::{self as search};
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::View;
+use riffle_app::views::main::model::{Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_core::account::{Account, Ownership, ProviderKind};
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::mail::{Address, Message};
+use riffle_sync::test_support::{google_account_on_mock, MockGmail};
+use riffle_sync::{ManualClock, MemorySyncStore};
+use riffle_triage::{AccountInfo, Triage};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+// ---- the world: mocks, the hub, a window ---------------------------------
+
+struct World {
+    integ: Integration,
+    mocks: BTreeMap<String, Arc<MockGmail>>,
+}
+
+impl World {
+    fn new(ids: &[&str]) -> World {
+        let rt = integration::runtime::runtime();
+        let mut integ = Integration::new(Triage::with_defaults());
+        let mut mocks = BTreeMap::new();
+        for id in ids {
+            let mock = rt.block_on(MockGmail::start_empty());
+            let (provider, auth, _secrets) = google_account_on_mock(&mock, *id, &format!("pat@{id}.example"));
+            let mut a = Account::new(AccountId::new(*id), format!("pat@{id}.example"), ProviderKind::Gmail, Ownership::Mine);
+            a.display_name = id.to_uppercase();
+            a.screener_on = false;
+            integ.add_account(AccountInfo::new(a, &id.to_uppercase(), "account.1"), provider, Arc::new(MemorySyncStore::new()), auth, ManualClock::new(0));
+            mocks.insert(id.to_string(), mock);
+        }
+        World { integ, mocks }
+    }
+
+    fn mock(&self, id: &str) -> &MockGmail {
+        &self.mocks[id]
+    }
+
+    fn backend(&self) -> HubBackend {
+        HubBackend::new(self.integ.hub.clone())
+    }
+}
+
+/// The hub's backend with some accounts' first provider answer held back.
+struct Slow {
+    inner: HubBackend,
+    delay: BTreeMap<AccountId, Duration>,
+}
+
+impl Backend for Slow {
+    fn accounts(&self) -> Vec<(SearchAccount, Arc<dyn SearchSource>)> {
+        self.inner
+            .accounts()
+            .into_iter()
+            .map(|(a, s)| match self.delay.get(&a.id) {
+                Some(d) => (a, Arc::new(Delayed { inner: s, delay: *d, done: AtomicBool::new(false) }) as Arc<dyn SearchSource>),
+                None => (a, s),
+            })
+            .collect()
+    }
+    fn local(&self) -> Arc<dyn LocalData> {
+        self.inner.local()
+    }
+    fn fts(&self, q: &Node, a: &[AccountId]) -> Vec<Hit> {
+        self.inner.fts(q, a)
+    }
+}
+
+struct Delayed {
+    inner: Arc<dyn SearchSource>,
+    delay: Duration,
+    done: AtomicBool,
+}
+
+#[async_trait]
+impl SearchSource for Delayed {
+    async fn threads(&self, q: &str, t: Option<&str>, max: u32) -> Result<Page, SearchError> {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            tokio::time::sleep(self.delay).await;
+        }
+        self.inner.threads(q, t, max).await
+    }
+    async fn messages(&self, ids: &[String]) -> Result<Vec<Hit>, SearchError> {
+        self.inner.messages(ids).await
+    }
+}
+
+fn open(cx: &mut TestAppContext, backend: Rc<dyn Backend>) -> (gpui::Entity<MainView>, &mut VisualTestContext) {
+    let mb = Builder::default().account("a", "A", "pat@a.example").account("b", "B", "pat@b.example").build();
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let s2 = shared.clone();
+    cx.update(|cx| {
+        app::init(cx, s2);
+        live::install(cx, backend);
+    });
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(shared, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+/// Type `q` into the search box and press Return, as a person does.
+fn type_query(view: &gpui::Entity<MainView>, vcx: &mut VisualTestContext, q: &str) {
+    vcx.simulate_keystrokes("/");
+    view.update(vcx, |v, _| {
+        v.model.search.clear();
+        v.model.search.insert(q);
+    });
+    vcx.simulate_keystrokes("enter");
+}
+
+/// Let the runtime answer: drive the UI executor until `f` holds.
+fn wait(view: &gpui::Entity<MainView>, vcx: &mut VisualTestContext, what: &str, f: impl Fn(&mut MainView) -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        // The UI collects the runtime's pages on a timer (`live::POLL`).
+        vcx.executor().advance_clock(live::POLL);
+        vcx.run_until_parked();
+        if view.update(vcx, |v, _| f(v)) {
+            return;
+        }
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn shown(view: &gpui::Entity<MainView>, vcx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(vcx, |v, _| v.model.rows().iter().map(|r| r.thread.to_string()).collect())
+}
+
+// ---- the mock's search answers -------------------------------------------
+
+/// A thread row the mock serves: (thread id, date, subject).
+type T = (String, i64, String);
+
+fn thread_body(t: &T) -> String {
+    serde_json::json!({
+        "id": t.0,
+        "messages": [{
+            "id": format!("{}-m", t.0), "threadId": t.0, "snippet": t.2, "internalDate": t.1.to_string(),
+            "payload": {"headers": [{"name": "Subject", "value": t.2}, {"name": "From", "value": "Sender <s@example.com>"}]}
+        }]
+    })
+    .to_string()
+}
+
+/// Script `threads.list` pages (newest first) and each thread's `threads.get`.
+fn serve(mock: &MockGmail, pages: &[Vec<T>]) {
+    for p in pages {
+        for t in p {
+            mock.script(Some("GET"), &format!("/threads/{}", t.0), 200, &thread_body(t), None, 20);
+        }
+    }
+    for (i, p) in pages.iter().enumerate() {
+        let mut body = serde_json::json!({
+            "threads": p.iter().map(|t| serde_json::json!({"id": t.0, "snippet": t.2, "historyId": "1"})).collect::<Vec<_>>(),
+            "resultSizeEstimate": 999
+        });
+        if i + 1 < pages.len() {
+            body["nextPageToken"] = serde_json::json!(format!("page-{}", i + 1));
+        }
+        mock.script(Some("GET"), "users/me/threads", 200, &body.to_string(), None, 1);
+    }
+}
+
+fn rows(prefix: &str, n: usize, newest: i64, step: i64) -> Vec<T> {
+    (0..n).map(|i| (format!("{prefix}{i:03}"), newest - i as i64 * step, format!("{prefix} row {i}"))).collect()
+}
+
+fn t(id: &str, date: i64) -> T {
+    (id.into(), date, format!("{id} subject"))
+}
+
+fn list_requests(mock: &MockGmail) -> Vec<BTreeMap<String, String>> {
+    mock.requests()
+        .into_iter()
+        .filter(|r| r.method == "GET" && r.path.ends_with("/users/me/threads"))
+        .map(|r| url::form_urlencoded::parse(r.query.as_bytes()).into_owned().collect())
+        .collect()
+}
+
+fn qs(mock: &MockGmail) -> Vec<String> {
+    list_requests(mock).into_iter().filter_map(|m| m.get("q").cloned()).collect()
+}
+
+// ---- REQ-SRC-02 / REQ-SRC-06 ---------------------------------------------
+
+#[gpui::test]
+fn src_02_src_06_live_typed_query_fans_out_to_every_provider_and_rows_show(cx: &mut TestAppContext) {
+    let w = World::new(&["a", "b"]);
+    serve(w.mock("a"), &[vec![t("ta", 2_000)]]);
+    serve(w.mock("b"), &[vec![t("tb-new", 3_000), t("tb-old", 1_000)]]);
+    let (view, vcx) = open(cx, Rc::new(w.backend()));
+    type_query(&view, vcx, "invoice");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Search("invoice".into())));
+    wait(&view, vcx, "three rows", |v| v.model.rows().len() == 3);
+    assert_eq!(shown(&view, vcx), ["tb-new", "ta", "tb-old"], "one list, by date, across both accounts");
+    let accts: BTreeSet<String> = view.read_with(vcx, |v, _| v.model.rows().iter().map(|r| r.account.to_string()).collect());
+    assert_eq!(accts.len(), 2, "each row marked with its account");
+    for a in ["a", "b"] {
+        assert_eq!(qs(w.mock(a)), ["invoice"], "{a} asked once, through its provider");
+    }
+    for i in 0..3 {
+        assert!(vcx.debug_bounds(Box::leak(format!("row-{i}").into_boxed_str())).is_some(), "row {i} drawn");
+    }
+}
+
+// ---- REQ-SRC-06 / REQ-SRC-28 ---------------------------------------------
+
+#[gpui::test]
+fn src_06_src_28_live_slow_account_arrives_late_and_keeps_the_selection(cx: &mut TestAppContext) {
+    let w = World::new(&["a", "b"]);
+    serve(w.mock("a"), &[rows("a", 20, 1_000, 10)]);
+    serve(w.mock("b"), &[vec![t("b-new1", 1_005), t("b-new2", 995)]]);
+    let slow = Slow { inner: w.backend(), delay: [(AccountId::new("b"), Duration::from_secs(2))].into() };
+    let (view, vcx) = open(cx, Rc::new(slow));
+    let started = Instant::now();
+    type_query(&view, vcx, "x");
+    wait(&view, vcx, "account A's rows", |v| v.model.rows().len() == 20);
+    assert!(started.elapsed() < Duration::from_secs(2), "the first account shows without waiting for the slowest");
+    assert!(qs(w.mock("b")).is_empty(), "B has not answered yet");
+    view.update(vcx, |v, _| {
+        v.model.cursor = 3;
+        v.model.scroll_top = 0;
+    });
+    let sel = view.read_with(vcx, |v, _| v.model.focused_thread()).unwrap();
+    assert_eq!(sel, ThreadId::new("a003"));
+    wait(&view, vcx, "B's late rows", |v| v.model.rows().len() == 22);
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.focused_thread(), Some(sel.clone()), "the same row stays selected");
+        assert_eq!(v.model.cursor as isize - v.model.scroll_top as isize, 3, "at the same screen position");
+    });
+    assert_eq!(&shown(&view, vcx)[..3], ["b-new1", "a000", "b-new2"], "late rows merged in date order");
+}
+
+// ---- cancellation ---------------------------------------------------------
+
+#[gpui::test]
+fn src_02_live_new_query_cancels_the_previous_search(cx: &mut TestAppContext) {
+    let w = World::new(&["a"]);
+    // The first query is held back 1 s before it would reach the provider.
+    let slow = Slow { inner: w.backend(), delay: [(AccountId::new("a"), Duration::from_secs(1))].into() };
+    let (view, vcx) = open(cx, Rc::new(slow));
+    type_query(&view, vcx, "first");
+    vcx.run_until_parked();
+    // Replace the backend's delay: the second search answers at once.
+    let w2 = w.backend();
+    cx_reinstall(vcx, w2);
+    serve(w.mock("a"), &[vec![t("new", 2_000)]]);
+    type_query(&view, vcx, "second");
+    wait(&view, vcx, "the second query's row", |v| v.model.rows().len() == 1);
+    std::thread::sleep(Duration::from_millis(1_500));
+    vcx.executor().advance_clock(Duration::from_millis(100));
+    vcx.run_until_parked();
+    assert_eq!(shown(&view, vcx), ["new"]);
+    view.update(vcx, |v, _| {
+        search::area(&mut v.model, |s, _| {
+            assert_eq!(s.current.as_ref().map(|r| r.query.clone()).as_deref(), Some("second"));
+            assert!(s.results.get("first").is_none_or(|l| l.rows.is_empty()), "the cancelled search delivered nothing");
+        });
+    });
+    assert_eq!(qs(w.mock("a")), ["second"], "the cancelled search never reached the provider");
+}
+
+fn cx_reinstall(vcx: &mut VisualTestContext, b: HubBackend) {
+    vcx.update(|_, cx| live::install(cx, Rc::new(b)));
+}
+
+// ---- REQ-SRC-26 / REQ-SRC-27 ---------------------------------------------
+
+#[gpui::test]
+fn src_26_src_27_live_moving_near_the_end_loads_the_next_page(cx: &mut TestAppContext) {
+    let w = World::new(&["a"]);
+    serve(w.mock("a"), &[rows("p", 50, 10_000, 10), rows("q", 50, 9_000, 10)]);
+    let (view, vcx) = open(cx, Rc::new(w.backend()));
+    type_query(&view, vcx, "invoice");
+    wait(&view, vcx, "the first page", |v| v.model.rows().len() == 50);
+    assert_eq!(list_requests(w.mock("a"))[0].get("maxResults").map(String::as_str), Some("50"));
+    assert_eq!(list_requests(w.mock("a")).len(), 1, "no second page until asked");
+    view.update(vcx, |v, _| v.model.cursor = 38);
+    vcx.simulate_keystrokes("j");
+    wait(&view, vcx, "the second page", |v| v.model.rows().len() == 100);
+    let l = list_requests(w.mock("a"));
+    assert_eq!(l.len(), 2);
+    assert_eq!(l[1].get("pageToken").map(String::as_str), Some("page-1"));
+    let r = shown(&view, vcx);
+    assert_eq!(r.iter().collect::<BTreeSet<_>>().len(), 100, "no duplicate");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.cursor, 39, "the cursor moved one row"));
+}
+
+// ---- REQ-SRC-05 -----------------------------------------------------------
+
+#[gpui::test]
+fn src_05_live_failing_account_chip_and_retry_reach_the_provider_again(cx: &mut TestAppContext) {
+    let w = World::new(&["a", "b"]);
+    serve(w.mock("a"), &[vec![t("ta", 2_000)]]);
+    w.mock("b").script(Some("GET"), "users/me/threads", 400, r#"{"error":{"code":400,"message":"bad"}}"#, None, 1);
+    let (view, vcx) = open(cx, Rc::new(w.backend()));
+    type_query(&view, vcx, "hello");
+    wait(&view, vcx, "B's error chip beside A's row", |v| {
+        v.model.rows().len() == 1 && search::area(&mut v.model, |s, _| s.chips("hello").iter().any(|c| c.error)).unwrap()
+    });
+    assert_eq!(shown(&view, vcx), ["ta"], "A's results display");
+    let chip = vcx.debug_bounds("search-chip-1").expect("B's chip drawn");
+    serve(w.mock("b"), &[vec![t("tb", 3_000)]]);
+    vcx.simulate_click(chip.center(), Modifiers::default());
+    wait(&view, vcx, "B after retry", |v| v.model.rows().len() == 2);
+    assert_eq!(shown(&view, vcx), ["tb", "ta"]);
+    assert_eq!(qs(w.mock("b")).len(), 2, "retry asked B's provider again");
+    assert_eq!(qs(w.mock("a")).len(), 1, "and only B");
+}
+
+// ---- REQ-SRC-20 -----------------------------------------------------------
+
+#[gpui::test]
+fn src_20_live_saved_search_counts_fetched_through_providers_into_the_sidebar(cx: &mut TestAppContext) {
+    let w = World::new(&["a"]);
+    let (view, vcx) = open(cx, Rc::new(w.backend()));
+    view.update(vcx, |v, _| search::area(&mut v.model, |s, m| s.save_search(m, "GitHub", "from:github.com").unwrap()));
+    serve(w.mock("a"), &[rows("gh", 12, 1_000, 1)]);
+    vcx.cx.update(|cx| live::refresh_counts(cx, Trigger::Sync));
+    let row = |v: &MainView| v.model.sidebar().iter().position(|(t, _)| t == "GitHub").unwrap();
+    wait(&view, vcx, "the GitHub count", |v| {
+        v.model.refresh_derived();
+        v.model.sidebar_count_labels()[row(v)].as_deref() == Some("12")
+    });
+    let l = list_requests(w.mock("a"));
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].get("q").map(String::as_str), Some("from:github.com is:unread"));
+    assert_eq!(l[0].get("maxResults").map(String::as_str), Some("100"));
+    // Another refresh within 5 minutes asks nothing.
+    vcx.cx.update(|cx| live::refresh_counts(cx, Trigger::Sync));
+    vcx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(200));
+    vcx.run_until_parked();
+    assert_eq!(list_requests(w.mock("a")).len(), 1, "rate limited");
+
+    // Opening the saved search from the sidebar runs its query live.
+    serve(w.mock("a"), &[vec![t("gh-pr", 5_000)]]);
+    view.update(vcx, |v, _| v.model.go(View::Search("GitHub".into())));
+    vcx.cx.update(live::ensure_all);
+    wait(&view, vcx, "the saved search's rows", |v| v.model.rows().len() == 1);
+    assert_eq!(qs(w.mock("a")).last().map(String::as_str), Some("from:github.com"));
+}
+
+// ---- local full-text results paint first (07 "How they combine") ---------
+
+fn stored(account: &str, id: &str, thread: &str, subject: &str, date: i64, labels: &[Label]) -> Message {
+    let mut m = Message::fixture(id, thread, account);
+    m.from = Address::new(Some("Zed"), "zed@example.com");
+    m.subject = subject.into();
+    m.snippet = subject.into();
+    m.date_ms = date;
+    m.labels = labels.iter().cloned().collect();
+    m
+}
+
+fn store(dir: &std::path::Path) -> Arc<riffle_store::Store> {
+    let paths = riffle_store::StorePaths { data_dir: dir.join("data"), cache_dir: dir.join("cache") };
+    let st = riffle_store::Store::open(paths, &riffle_core::secret::MemorySecretStore::new()).unwrap();
+    for id in ["a", "b"] {
+        st.upsert_account(&Account::new(AccountId::new(id), format!("pat@{id}.example"), ProviderKind::Gmail, Ownership::Mine)).unwrap();
+    }
+    Arc::new(st)
+}
+
+#[gpui::test]
+fn src_23_live_local_index_results_paint_before_any_provider_answers(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let st = store(dir.path());
+    st.upsert_message(&stored("a", "loc-m", "loc", "zebra quarterly", 1_000, &[Label::Inbox]), "the zebra report", "").unwrap();
+    st.upsert_message(&stored("a", "other-m", "other", "giraffe", 1_100, &[Label::Inbox]), "", "").unwrap();
+    let storage = riffle_app::storage::Storage::new(st, Arc::new(riffle_app::attachments::desktop::RecordingDesktop::default()), dir.path().join("dl"));
+    storage.install(None);
+    let w = World::new(&["a"]);
+    serve(w.mock("a"), &[vec![t("srv", 2_000), t("loc", 1_000)]]);
+    let slow = Slow { inner: w.backend(), delay: [(AccountId::new("a"), Duration::from_millis(800))].into() };
+    let (view, vcx) = open(cx, Rc::new(slow));
+    type_query(&view, vcx, "zebra");
+    vcx.run_until_parked();
+    assert_eq!(shown(&view, vcx), ["loc"], "the local match shows at once");
+    assert!(qs(w.mock("a")).is_empty(), "before the provider is asked");
+    wait(&view, vcx, "the provider's rows", |v| v.model.rows().len() == 2);
+    assert_eq!(shown(&view, vcx), ["srv", "loc"], "merged, de-duplicated");
+    riffle_app::storage::uninstall();
+}
+
+// ---- REQ-RDR-23: provider facts by account --------------------------------
+
+#[test]
+fn rdr_23_reader_asks_provider_facts_by_account_and_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = store(dir.path());
+    // The same provider message id in two accounts, with different labels.
+    st.upsert_message(&stored("a", "same-m", "ta", "in A", 1_000, &[Label::Inbox, Label::Starred]), "", "").unwrap();
+    st.upsert_message(&stored("b", "same-m", "tb", "in B", 2_000, &[Label::Inbox, Label::Important]), "", "").unwrap();
+    let storage = riffle_app::storage::Storage::new(st.clone(), Arc::new(riffle_app::attachments::desktop::RecordingDesktop::default()), dir.path().join("dl"));
+    storage.install(None);
+    let msg_b = st.message(&AccountId::new("b"), &MessageId::new("same-m")).unwrap().unwrap();
+    let mut r = riffle_app::reader::state::ReaderState::default();
+    r.show(Some(ThreadId::new("tb")), vec![msg_b], false, Instant::now());
+    let p = r.metadata_panel().expect("panel");
+    let field = |label: &str| p.provider.iter().find(|f| f.label.to_lowercase().contains(label)).map(|f| f.display.clone()).unwrap_or_default();
+    let labels = field("label");
+    assert!(labels.contains(&Label::Important.to_string()), "B's labels: {labels}");
+    assert!(!labels.contains(&Label::Starred.to_string()), "never A's: {labels}");
+    assert!(field("thread").contains("tb"), "B's thread id");
+    assert_eq!(field("date"), riffle_app::reader::source::utc_minute(2_000));
+    riffle_app::storage::uninstall();
+}

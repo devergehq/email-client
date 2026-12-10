@@ -29,6 +29,7 @@ use super::saved::{Trigger, COUNT_PAGE};
 use super::source::{Hit, SearchSource};
 use super::SearchArea;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
+
 use futures::StreamExt;
 use riffle_core::ids::AccountId;
 use std::cell::RefCell;
@@ -177,11 +178,11 @@ pub fn start(area: &mut SearchArea, w: &mut crate::views::main::model::WindowMod
     super::deliver_into(area, w, text, &session.merge);
 
     let id = RUN.fetch_add(1, Ordering::Relaxed);
-    let (out_tx, mut out_rx) = unbounded::<Merge>();
+    let (out_tx, out_rx) = std::sync::mpsc::channel::<Merge>();
     let (ctl_tx, mut ctl_rx) = unbounded::<Ctl>();
     let handle = crate::integration::runtime::spawn(async move {
         let send = |m: &Merge| {
-            let _ = out_tx.unbounded_send(m.clone());
+            let _ = out_tx.send(m.clone());
         };
         session.run(send).await;
         while let Some(c) = ctl_rx.next().await {
@@ -197,15 +198,36 @@ pub fn start(area: &mut SearchArea, w: &mut crate::views::main::model::WindowMod
     area.current = Some(Running { id, view: view.to_string(), query: text.to_string(), ctl: ctl_tx, abort: handle.abort_handle(), loading: false });
     let q = text.to_string();
     d.acx
-        .spawn(async move |cx| {
-            while let Some(m) = out_rx.next().await {
-                let alive = cx.update(|cx| deliver_to_run(cx, id, &q, &m));
-                if !alive {
+        .spawn(async move |cx| loop {
+            cx.background_executor().timer(POLL).await;
+            // Each merge holds everything so far: only the newest matters.
+            let (latest, done) = drain(&out_rx);
+            if let Some(m) = latest {
+                if !cx.update(|cx| deliver_to_run(cx, id, &q, &m)) {
                     break;
                 }
             }
+            if done {
+                break;
+            }
         })
         .detach();
+}
+
+/// How often the UI thread collects a running search's pages. The runtime
+/// never wakes a UI task itself; the UI polls, as the hub's mirror does.
+pub const POLL: Duration = Duration::from_millis(30);
+
+/// Everything waiting on `rx`: the newest value, and whether the sender is gone.
+fn drain<T>(rx: &std::sync::mpsc::Receiver<T>) -> (Option<T>, bool) {
+    let mut latest = None;
+    loop {
+        match rx.try_recv() {
+            Ok(m) => latest = Some(m),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return (latest, false),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return (latest, true),
+        }
+    }
 }
 
 /// Deliver `m` to the window whose current run is `id`. False once no
@@ -272,16 +294,25 @@ pub fn refresh_count(area: &mut SearchArea, name: &str, _why: Trigger) {
         return;
     }
     let name = name.to_string();
-    let (tx, mut rx) = unbounded::<(AccountId, Option<(u32, bool)>)>();
+    let (tx, rx) = std::sync::mpsc::channel::<(AccountId, Option<(u32, bool)>)>();
     let _ = crate::integration::runtime::spawn(async move {
         for (a, src) in due {
             let r = src.threads(&q, None, COUNT_PAGE).await.ok().map(|p| (p.hits.len() as u32, p.next.is_some()));
-            let _ = tx.unbounded_send((a, r));
+            let _ = tx.send((a, r));
         }
     });
     d.acx
-        .spawn(async move |cx| {
-            while let Some((a, r)) = rx.next().await {
+        .spawn(async move |cx| loop {
+            cx.background_executor().timer(POLL).await;
+            let mut got = vec![];
+            let done = loop {
+                match rx.try_recv() {
+                    Ok(x) => got.push(x),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+                }
+            };
+            for (a, r) in got {
                 let _ = cx.update(|cx| {
                     for win in cx.windows() {
                         let Some(h) = win.downcast::<crate::views::main::MainView>() else { continue };
@@ -295,6 +326,9 @@ pub fn refresh_count(area: &mut SearchArea, name: &str, _why: Trigger) {
                         });
                     }
                 });
+            }
+            if done {
+                break;
             }
         })
         .detach();

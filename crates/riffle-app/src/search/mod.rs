@@ -304,7 +304,7 @@ impl Area for SearchArea {
             "riffle.next" | "riffle.last" | "riffle.page_down" if matches!(w.view, View::Search(_)) => {
                 let n = self.query_of(&w.view).and_then(|q| self.results.get(&q)).map(|l| l.rows.len()).unwrap_or(0);
                 let to = if cmd == "riffle.next" { w.cursor + 1 } else { n };
-                if n > 0 && to + live::LOAD_MORE_WITHIN >= n {
+                if n > 0 && to + live::LOAD_MORE_WITHIN + 1 >= n {
                     live::load_more(self);
                 }
                 return false;
