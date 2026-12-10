@@ -252,6 +252,8 @@ pub struct WindowModel {
     pub key_window: bool,
     /// The saved frame to reopen at (REQ-WIN-20).
     pub frame: Option<Frame>,
+    /// Feature areas, asked before the shell (see `crate::areas`).
+    pub areas: Vec<Box<dyn crate::areas::Area>>,
 }
 
 const LIST_PAGE: usize = 20;
@@ -292,6 +294,7 @@ impl WindowModel {
             spellcheck: true,
             key_window: true,
             frame: None,
+            areas: crate::areas::all(),
         }
     }
 
@@ -595,7 +598,7 @@ impl WindowModel {
         let rows = self.rows();
         let selected_account = focused.as_ref().and_then(|t| mb.thread(t)).map(|t| t.account_id.clone()).or_else(|| self.filter.first().cloned());
         let acc = selected_account.as_ref().and_then(|a| mb.account(a));
-        MenuState {
+        let mut st = MenuState {
             selection: if self.focus == Pane::Compose { 0 } else { targets.len() },
             compose,
             compose_text: compose && self.compose.as_ref().is_some_and(|c| c.draft.focus != ComposeFocus::Quote),
@@ -651,7 +654,12 @@ impl WindowModel {
             text_selection: false,
             editable_focus: text_ctx,
             quoted_lines_selected: false,
+        };
+        drop(s);
+        for a in &self.areas {
+            a.menu_state(self, &mut st);
         }
+        st
     }
 
     pub fn dynamic(&self) -> Dynamic {
@@ -815,6 +823,12 @@ impl WindowModel {
             return false;
         }
         self.ran.push(cmd.to_string());
+        let mut areas = std::mem::take(&mut self.areas);
+        let handled = areas.iter_mut().any(|a| a.run(self, cmd, arg));
+        self.areas = areas;
+        if handled {
+            return true;
+        }
         self.hint = None;
         let targets = self.targets();
         match cmd {

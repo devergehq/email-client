@@ -73,3 +73,14 @@ impl Settings {
         std::fs::write(Self::path_in(dir), serde_json::to_string_pretty(self).expect("settings serialise"))
     }
 }
+
+/// The settings area (SET). Owned by the settings worker; the shell only
+/// keeps `support_dir` and the fields above that it reads.
+#[derive(Default)]
+pub struct SettingsArea {}
+
+impl crate::areas::Area for SettingsArea {
+    fn name(&self) -> &'static str {
+        "settings"
+    }
+}

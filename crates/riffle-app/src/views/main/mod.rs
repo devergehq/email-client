@@ -166,6 +166,9 @@ impl Render for MainView {
         if let Some(o) = self.overlay(&t, cx) {
             root = root.child(o);
         }
+        if let Some(o) = self.area_slot(crate::areas::Slot::Overlay, cx) {
+            root = root.child(o);
+        }
         if let Some(d) = self.dialog(&t, cx) {
             root = root.child(d);
         }
@@ -434,7 +437,15 @@ impl MainView {
         col.into_any_element()
     }
 
+    /// The first area that draws `slot`, if any.
+    fn area_slot(&self, slot: crate::areas::Slot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.model.areas.iter().find_map(|a| a.render(slot, &self.model, cx))
+    }
+
     fn list(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::List, cx) {
+            return e;
+        }
         let m = &self.model;
         if let Some(lines) = m.empty_state() {
             let mut d = div().id("empty-state").debug_selector(|| "empty-state".into()).role(Role::Group).aria_label(lines.join(", ")).p(px(SPACING[6])).flex().flex_col().gap(px(SPACING[2]));
@@ -552,6 +563,9 @@ impl MainView {
     }
 
     fn reader(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Reader, cx) {
+            return e;
+        }
         let m = &self.model;
         let focused = m.focus == Pane::Reader;
         let mut col = div()
@@ -582,7 +596,10 @@ impl MainView {
         col.into_any_element()
     }
 
-    fn compose_area(&self, t: &Theme, _cx: &mut Context<Self>) -> AnyElement {
+    fn compose_area(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Compose, cx) {
+            return e;
+        }
         let Some(c) = &self.model.compose else { return div().into_any_element() };
         let d = &c.draft;
         let mut col = div()

@@ -846,3 +846,30 @@ fn mnu_03_menu_state_from_window() {
     m.run("riffle.reply");
     assert!(!done(&m).enabled, "compose focus has no selection");
 }
+
+struct SendCatcher(Rc<RefCell<Vec<String>>>);
+
+impl riffle_app::areas::Area for SendCatcher {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+    fn run(&mut self, _w: &mut WindowModel, cmd: &str, _arg: Option<&str>) -> bool {
+        self.0.borrow_mut().push(cmd.to_string());
+        cmd == "riffle.send"
+    }
+}
+
+#[test]
+fn areas_get_commands_before_the_shell() {
+    assert_eq!(riffle_app::areas::all().iter().map(|a| a.name()).collect::<Vec<_>>(), ["compose", "search", "attachments", "settings", "reader", "inbox"]);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut m = viewer(important(2));
+    m.areas.push(Box::new(SendCatcher(seen.clone())));
+    m.run("riffle.reply");
+    keys(&mut m, "cmd-enter");
+    assert_eq!(*seen.borrow(), ["riffle.reply", "riffle.send"]);
+    assert!(m.compose.is_some(), "the area handled Send; the shell placeholder did not run");
+    m.focus = Pane::List;
+    keys(&mut m, "e");
+    assert!(seen.borrow().contains(&"riffle.done".to_string()));
+}

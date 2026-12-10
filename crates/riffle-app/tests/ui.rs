@@ -170,7 +170,7 @@ fn mnu_01_plt_04_menu_bar_set_from_keymap(cx: &mut TestAppContext) {
     let reply = RunCommand { id: "riffle.reply".into(), arg: None };
     let done = RunCommand { id: "riffle.done".into(), arg: None };
     let keys = |vcx: &mut VisualTestContext, a: &RunCommand| -> Vec<String> {
-        vcx.update(|_, cx| cx.key_bindings().borrow().bindings_for_action(a).map(|b| b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>().join(" ")).collect())
+        vcx.update(|_, cx| cx.key_bindings().borrow().bindings_for_action(a).map(|b| b.keystrokes().iter().map(|k| k.unparse(gpui::OperatingSystem::Mac)).collect::<Vec<_>>().join(" ")).collect())
     };
     assert_eq!(keys(vcx, &reply), vec!["cmd-r".to_string()]);
     assert!(keys(vcx, &done).is_empty(), "Done's single key is never a key equivalent");
@@ -184,7 +184,7 @@ fn mnu_01_plt_04_menu_bar_set_from_keymap(cx: &mut TestAppContext) {
     shared.borrow_mut().keymap = km;
     view.update_in(vcx, |v, window, cx| v.after_change(window, cx));
     vcx.run_until_parked();
-    assert_eq!(keys(vcx, &reply), vec!["shift-cmd-y".to_string()]);
+    assert_eq!(keys(vcx, &reply), vec!["cmd-shift-y".to_string()]);
     assert!(keys(vcx, &done).is_empty());
     // ⌘⇧Y now replies through the same dispatcher; ⌘R does not.
     vcx.simulate_keystrokes("cmd-r");
