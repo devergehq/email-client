@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Re-exports the local Gmail/OAuth mock for other crates' tests (REQ-PRV-01).
+test-support = ["riffle-gmail/test-support"]
+
 [dependencies]
 riffle-core = { path = "../riffle-core" }
 riffle-provider = { path = "../riffle-provider" }
@@ -11,12 +15,18 @@ riffle-store = { path = "../riffle-store" }
 # Composition: riffle-sync builds the concrete providers so UI and MCP crates never name a
 # provider crate (REQ-PRV-01).
 riffle-gmail = { path = "../riffle-gmail" }
+riffle-mime = { path = "../riffle-mime" }
 async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tracing = "0.1"
 tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
 url = "2"
 
 [dev-dependencies]
+tempfile = "3"
+base64 = "0.22"
+mail-auth = { version = "0.17", default-features = false, features = ["dns-hickory", "rust-crypto"] }
 riffle-gmail = { path = "../riffle-gmail", features = ["test-support"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 async-trait = "0.1"
