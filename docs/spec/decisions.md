@@ -29,3 +29,12 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D52 | Dark-mode HTML mail default | Adapt, else white paper card | not posted | APP, RDR |
 | D53 | Screener default scope | Personal accounts only (conflicts with D2: reconcile in review) | not posted | SET, TRI |
 | D54 | Notification defaults | Critical: banner + sound; Important: banner; others off | not posted | SET |
+| D60 | Local search index: SQLite FTS5 inside the SQLCipher store (replaces D9's tantivy, which would need a custom encrypted Directory) | FTS5 in SQLCipher | not posted | SRC, SEC |
+| D61 | Local SPF re-verification | None: provider SPF verdict only, labelled "provider only"; DKIM and DMARC re-verified locally | not posted | RDR, SEC |
+| D62 | Authentication-Results trust and sender-claimed headers | Trust only the topmost provider-id header above the provider's first Received hop; show all others under "claimed by sender" (not ignored) | not posted | RDR, SEC |
+| D63 | WebView thread layout, if WebView wins the spike | One pooled WKWebView per expanded card (max 8 live), clipped by one container view | not posted | RDR |
+| D64 | Attachment text extraction owner and engine | ATT owns it; sandboxed `riffle-extract` helper (PDFKit plus pure-Rust OOXML); Later local-index milestone | not posted | ATT, SRC, AGT, SEC |
+| D65 | Calendar invite cards and RSVP | Later, as VISION says; `.ics` is an ordinary attachment in MVP; Google-organised invites default to "Respond in Google Calendar" | not posted | ATT |
+| D66 | Attachment library key (`G A` is Agent Drafts) | `G F` | not posted | ATT, KEY |
+| D67 | Tracker-pixel size rule | Declared width or height of 2 px or less, CSS-hidden images, and tracker-list hosts; undeclared sizes are fetched for allowed senders | not posted | RDR, SEC |
+| D68 | Saved-search unread counts in MVP | One threads.list page per account, exact to 99 then "99+", at most every 5 min, first 10 searches | not posted | SRC |

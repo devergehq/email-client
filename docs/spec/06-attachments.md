@@ -32,11 +32,35 @@ Every attachment, inline part and cloud link is one record in the local store:
 | `state` | metadata only, downloading, cached, pinned, failed |
 | `risk` | none, caution, dangerous (below) |
 
-Metadata for every attachment is recorded at sync time from the message structure, so the library and search work before anything is downloaded. Bytes are downloaded on demand (preview, open, save, drag), and also in the background for attachments under 10 MB on messages from the last 30 days, so most previews are instant. The cache has a size cap (default 5 GB) with least-recently-used eviction; pinned files are never evicted. MIME structure comes from [mail-parser](https://docs.rs/crate/mail-parser/latest), which exposes attachments as a flat list per RFC 8621.
+Metadata for every attachment is recorded at sync time from the message structure, so the library and search work before anything is downloaded. Bytes are downloaded on demand (preview, open, save, drag), and also in the background for attachments under 10 MB on messages from the last 30 days, so most previews are instant. The cache has a size cap (default 5 GB) with least-recently-used eviction; pinned files are never evicted.
+
+**The cache holds ciphertext only.** Cached attachment bytes are AES-256-GCM ciphertext under the SEC cache key (REQ-SEC-06). No cached file can be handed to another process as it stands. Every hand-off therefore follows one rule:
+
+| Operation | Where the plaintext goes | When it is removed |
+|---|---|---|
+| Quick Look | REQ-SEC-07 per-session temporary directory (`0700`) | When the panel closes, and at the next launch |
+| Open, Open with, Add to Calendar | Per-session temporary directory, file mode `0400` (read-only) | When Riffle quits, and at the next launch |
+| Drag out, Copy | Per-session temporary directory | When Riffle quits, and at the next launch |
+| Save, Save all, drag to a folder via file promise | The destination the user chose | Never (it is the user's file) |
+
+Every plaintext file in the temporary directory carries the quarantine attribute, exactly like a saved file. No plaintext attachment byte is ever written under the cache directory. A file opened in another app is read-only and deleted on quit, so edits made there are not silently lost: the app reports the file as locked and offers Duplicate; to keep a file, Patrick saves it. MIME structure comes from [mail-parser](https://docs.rs/crate/mail-parser/latest), which exposes attachments as a flat list per RFC 8621.
 
 ## In the thread
 
-Each message card has an attachment strip: one chip per attachment with a type icon or thumbnail, the file name, size and a risk marker. Keyboard: `Tab` moves focus from the body into the strip, arrow keys move between chips, `Space` previews, `Enter` opens, `⌘S` saves the focused chip, `⇧⌘S` saves all. These keys are confirmed against the full map in `09-keyboard-commands.md`.
+Each message card has an attachment strip: one chip per attachment with a type icon or thumbnail, the file name, size and a risk marker. Keyboard, in the `AttachmentStrip` focus context (the full list is in REQ-ATT-27 to REQ-ATT-31; `09-keyboard-commands.md` must carry the same bindings, see Cross-file dependencies):
+
+| Key | Action |
+|---|---|
+| `Tab` (in the reader) | Move focus from the message body into the strip, onto the first chip; `Shift-Tab` returns to the body. `Tab` in the List context still switches splits (09). |
+| `←` / `→` | Previous / next chip |
+| `Space` or `⌘Y` | Quick Look the focused chip (toggle) |
+| `Enter` | Open with the default app |
+| `⌘S` | Save the focused chip to the last-used folder, with no panel |
+| (menu only) | Save As… (panel), from the File menu and the chip's context menu; `⌥⌘S` is Star in `11-menus.md` |
+| `⌥⇧⌘S` | Save all (`⇧⌘S` is the message's Save As… in `11-menus.md`) |
+| `⌘C` | Copy the file to the pasteboard |
+| `⌥⌘R` | Reveal the last saved copy in Finder |
+| `Esc` | Leave the strip, focus back on the body |
 
 **Inline images** (`Content-Disposition: inline` with a `Content-ID` referenced by the HTML) are drawn in the body, not in the strip. Inline parts that the HTML does not reference (common in Apple Mail and iOS messages) are shown in the strip, so nothing is hidden. Signature logos smaller than 10 KB that are referenced inline are never shown in the strip or the library.
 
@@ -44,24 +68,30 @@ Each message card has an attachment strip: one chip per attachment with a type i
 
 `Space` on a focused chip opens the system Quick Look panel ([QLPreviewPanel](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel.md)), the same panel Finder uses. The panel is a single shared instance per app, driven through a data source and delegate; items conform to [QLPreviewItem](https://developer.apple.com/documentation/quicklookui/qlpreviewitem.md). Riffle bridges it with `objc2`: the data source is the list of attachments in the current message (or the current library selection), so the arrow keys in the panel step through them, and `Space` or `Esc` closes it and returns focus to the chip. `⌘Y` also toggles it, matching the long-standing Quick Look menu shortcut ([QuickLookDownloader sample](https://developer.apple.com/library/archive/samplecode/QuickLookDownloader/Listings/README_md.html)).
 
-Quick Look needs a file on disk, so preview triggers a download if needed and shows progress in the chip. Quick Look generators run out of process in Apple's sandbox, which is why previewing is treated as safer than opening.
+Quick Look needs a plaintext file on disk, so preview downloads the bytes if needed (progress in the chip), decrypts them into the per-session temporary directory, and hands the panel that path; the file is deleted when the panel closes. Quick Look generators run out of process in Apple's sandbox, which is why previewing is treated as safer than opening.
 
-On Windows the equivalent is the shell preview handler interface. Where no handler exists for a type, Riffle falls back to its own preview for images, PDF (via the platform PDF renderer) and text, and "Open" for the rest.
+**HTML and SVG attachments do not go to Quick Look.** Quick Look's HTML and SVG previews are WebKit-based and Riffle cannot prove they make no network request, which would bypass REQ-RDR-10. `.html`, `.htm`, `.xhtml`, `.svg` and `.svgz` attachments (by extension or sniffed type) are previewed instead in a Riffle sheet that uses the RDR pipeline: the ammonia sanitiser, the chosen renderer, and remote content blocked with no "load" option. Their library thumbnails are a type icon, never a Quick Look thumbnail.
+
+**GPUI integration.** `QLPreviewPanel` finds its controller by walking the responder chain for an object that implements `acceptsPreviewPanelControl:`, `beginPreviewPanelControl:` and `endPreviewPanelControl:`. GPUI owns the `NSWindow`, `NSView` and app-delegate classes, so Riffle adds these three methods to GPUI's `NSWindow` subclass at launch with the objc2 runtime (`class_addMethod`), forwarding to a Rust controller that sets the data source and delegate. The delegate's `previewPanel:handleEvent:` forwards arrow keys to step items and `Space`/`Esc` to close and refocus the chip. If runtime method addition proves fragile across GPUI versions, Riffle carries a small patch in its GPUI fork instead. This is proved by a week-one spike (REQ-ATT-32) before the feature is built.
+
+On Windows the equivalent is hosting an `IPreviewHandler` (the shell preview handler interface) in a child window. This is later work, after the macOS MVP. Where no handler exists for a type, Riffle falls back to its own preview for images, PDF (via the platform PDF renderer) and text, and "Open" for the rest.
 
 ## Drag out and drag in
 
-**Out.** Dragging a chip (or several selected chips, or a library selection) onto Finder, the desktop, or another app delivers the files. Riffle uses [NSFilePromiseProvider](https://developer.apple.com/tutorials/data/documentation/appkit/supporting-drag-and-drop-through-file-promises.md) so a not-yet-downloaded attachment downloads at drop time rather than blocking the drag start. For targets that read only file URLs and ignore promises (a known gap reported on the [Apple developer forums](https://developer.apple.com/forums/thread/737417)), Riffle also offers a file URL when the file is already cached, which it is for most recent mail because of background download.
+**Out.** Dragging a chip (or several selected chips, or a library selection) onto Finder, the desktop, or another app delivers the files. Riffle uses [NSFilePromiseProvider](https://developer.apple.com/tutorials/data/documentation/appkit/supporting-drag-and-drop-through-file-promises.md) so a not-yet-downloaded attachment downloads, and is decrypted, straight to the drop destination at drop time rather than blocking the drag start. For targets that read only file URLs and ignore promises (a known gap reported on the [Apple developer forums](https://developer.apple.com/forums/thread/737417)), Riffle also offers a file URL when the bytes are already cached: it decrypts them into the per-session temporary directory at drag start and offers that path, never a path in the cache.
+
+**GPUI integration.** GPUI exposes no outbound external drag. Riffle detects the drag gesture in the GPUI chip element (mouse down then movement beyond the system drag threshold), takes GPUI's content `NSView` from the window through objc2, and calls `beginDraggingSessionWithItems:event:source:` on it with the current `NSEvent` (`NSApp.currentEvent`, the mouse-dragged event being handled) and a Rust-backed `NSDraggingSource`. The items are one `NSDraggingItem` per file, each with an `NSFilePromiseProvider` (plus the decrypted file URL when cached). This is proved by the same week-one spike (REQ-ATT-32). The Windows equivalent, `DoDragDrop` with an `IDataObject` offering `CFSTR_FILEDESCRIPTOR`/`CFSTR_FILECONTENTS`, is later work.
 
 **In.** Dropping files onto a compose window attaches them. Dropping files onto the message list or the reader opens a new compose window with them attached. Dropping onto a reply-inline area attaches to that reply. Dropped folders are refused with a message offering to zip them.
 
 ## Save, Save all, Open with
 
-- **Save** (`⌘S` on a chip) opens a save panel defaulting to the last-used folder.
-- **Save all** (`⇧⌘S`) writes every attachment of the message to a chosen folder (default: Downloads), without a panel per file. Name collisions get ` (2)`, ` (3)` suffixes, never overwrite.
+- **Save** (`⌘S` on a chip) writes the file to the last-used save folder (initially the Downloads folder set in Settings) without a panel, with the same ` (2)` collision rule as Save all, and shows a toast naming the path. **Save As…** (File menu and the chip's context menu, no default key because `⌥⌘S` is Star) opens a save panel defaulting to that folder.
+- **Save all** (`⌥⇧⌘S`, also the File menu's Save Attachments…) writes every attachment of the message to a chosen folder (default: Downloads), without a panel per file. Name collisions get ` (2)`, ` (3)` suffixes, never overwrite.
 - **Open** (`Enter`) opens with the default app.
 - **Open with** lists the apps that can open the file, from [NSWorkspace `URLsForApplications(toOpen:)`](https://developer.apple.com/documentation/appkit/nsworkspace.md), opened with `open(_:withApplicationAt:configuration:completionHandler:)`. Riffle remembers the last choice per file type.
-- **Copy** (`⌘C` on a chip) puts the file on the pasteboard, ready to paste into Finder or another app.
-- **Reveal** shows the cached file in Finder.
+- **Copy** (`⌘C` on a chip) decrypts the file into the per-session temporary directory and puts its file URL on the pasteboard, so pasting in Finder copies the file and pasting into another app attaches it.
+- **Reveal** (`⌥⌘R`) shows the most recent copy Riffle saved for this attachment (from Save, Save all or Save As) in Finder. It is enabled only while that saved file still exists at the recorded path. The cache is never revealed, because it holds ciphertext.
 
 Every file Riffle writes outside its own cache carries the quarantine flag (below).
 
@@ -69,24 +99,60 @@ Every file Riffle writes outside its own cache carries the quarantine flag (belo
 
 Gmail caps the attachments of one message at 25 MB in total, and replaces larger files with a Google Drive link ([Gmail Help](https://support.google.com/mail/answer/6584?hl=en)). Microsoft Graph represents OneDrive and SharePoint links as a `referenceAttachment` ([Microsoft Learn](https://learn.microsoft.com/en-us/graph/api/resources/referenceattachment?view=graph-rest-1.0)).
 
-On receipt, Riffle detects cloud links (Google Drive and Docs, OneDrive and SharePoint, Dropbox, Box, WeTransfer) in the message body and in provider metadata, and shows each one as a chip in the attachment strip with a cloud marker, the file name where the provider gives one, and "Open in browser". Cloud chips are included in the library with disposition "cloud link". Riffle does not download cloud files, because doing so needs Drive or OneDrive scopes Riffle does not request.
+On receipt, Riffle detects cloud links in provider metadata (Graph `referenceAttachment`) and in the message body, and shows each one as a chip in the attachment strip with a cloud marker, the file name where the provider gives one, and "Open in browser".
+
+Body links are matched against **file-share URL patterns**, not domains, so a footer or marketing link to a service's home page never becomes a chip. The patterns ship as a data file (`cloud-links.toml`) with unit tests, and are matched against the link's real `href`. Redirects are never followed, so a click-tracking URL that does not itself match a pattern is not a chip:
+
+| Service | File-share patterns (host, path) |
+|---|---|
+| Google Drive | `drive.google.com/file/d/<id>`, `drive.google.com/open?id=<id>`, `drive.google.com/drive/folders/<id>` |
+| Google Docs | `docs.google.com/{document,spreadsheets,presentation,forms}/d/<id>` |
+| OneDrive | `1drv.ms/<type>/<id>`, `onedrive.live.com/?…(resid\|cid)=…`, `onedrive.live.com/redir?…` |
+| SharePoint | `<tenant>.sharepoint.com/:<type>:/…`, `<tenant>-my.sharepoint.com/personal/…` |
+| Dropbox | `dropbox.com/s/<id>/…`, `dropbox.com/scl/fi/<id>/…`, `dropbox.com/scl/fo/<id>/…`, `dropbox.com/sh/<id>/…` |
+| Box | `app.box.com/s/<id>`, `<sub>.app.box.com/s/<id>`, `app.box.com/file/<id>` |
+| WeTransfer | `we.tl/t-<id>`, `wetransfer.com/downloads/<id>/…` |
+
+A link to `https://www.dropbox.com/`, `https://drive.google.com/` or any other path not in the table produces no chip. Cloud chips are included in the library with disposition "cloud link". Riffle does not download cloud files, because doing so needs Drive or OneDrive scopes Riffle does not request.
 
 On send, compose (see `05-compose.md`) warns before the provider limit is reached and offers to remove the attachment or to insert a link the user has copied. Uploading to Drive from Riffle is a later feature, because it needs an extra OAuth scope.
 
-Large downloads (over 50 MB) show progress in the chip, can be cancelled, and resume after a network drop using HTTP range requests where the provider supports them.
+**Download progress and resume, per provider.** Every attachment download over 5 MB shows progress in the chip and can be cancelled. Resuming after a network drop depends on the provider:
+
+| Provider | Ranged download | Behaviour after a drop |
+|---|---|---|
+| Gmail (Tier 1, MVP) | **None.** `users.messages.attachments.get` returns the whole attachment as base64url in a JSON body; there is no range parameter. Gmail also refuses incoming messages over 50 MB, so a single attachment is at most about 35 MB once MIME-encoded. | The download restarts from zero, automatically, up to 3 times with backoff; the chip shows "Restarted". |
+| IMAP (later tier) | Yes: partial `FETCH BODY[<part>]<<offset>.<length>>` (RFC 3501 §6.4.5) | Resumes at the last decoded offset. |
+| Microsoft Graph (later tier) | Not documented for `/attachments/{id}/$value`; Microsoft documents `Range` only for OneDrive/SharePoint `driveItem` content. | Riffle probes: the first request sends `Range: bytes=0-`. A `206 Partial Content` reply marks the account as range-capable and later drops resume with `Range`; a `200` reply means restart from zero, as on Gmail. |
+| JMAP (later tier) | RFC 8620 download URLs are plain HTTP GETs; range support is server-specific. | The same `206` probe as Graph. |
+
+The `Provider` trait exposes this as a capability (see Cross-file dependencies), so the UI never promises a resume the provider cannot honour.
 
 ## Attachment library
 
-A view (`G A`, confirmed in `09-keyboard-commands.md`) lists every attachment across every account in one place.
+A view (`G F`, for "files"; `G A` is already the Agent Drafts queue in `09-keyboard-commands.md`) lists every attachment across every account in one place.
 
 - **Layouts.** A list (name, type, size, sender, account, date, subject) and a thumbnail grid. `V` switches between them.
 - **Filters.** Type group (images, PDFs, documents, spreadsheets, presentations, archives, calendar, audio/video, other), account, sender or sender domain, date range, size range, cached only, risk level.
-- **Search.** Free text matches file name, sender, subject and, once local indexing exists, text extracted from PDFs and documents (see `07-search.md`). The operators `filename:`, `has:attachment` and `larger:` work here as they do in mail search.
-- **De-duplication.** Files with the same SHA-256 appear once, marked "in 4 messages", with the list of messages one key away. This collapses a contract that went back and forth five times.
-- **Actions.** Every action from the thread (preview, open, open with, save, drag, copy) works on a library selection, including multiple selection. `Enter` with `⌥` jumps to the source message.
+- **Search.** Free text matches file name, sender, subject and, from the Later local-index milestone, text extracted from PDFs and documents (see [Text extraction](#text-extraction) below; this file owns extraction, `07-search.md` indexes its output). The operators `filename:`, `has:attachment` and `larger:` work here as they do in mail search.
+- **De-duplication.** Files with the same SHA-256 appear once, marked "in 4 messages". `I` on the row opens the list of those messages; `Enter` on one opens it. This collapses a contract that went back and forth five times.
+- **Actions.** Every action from the thread (preview, open, open with, save, drag, copy) works on a library selection, including multiple selection. `⌥Enter` jumps to the source message (the newest one, for a de-duplicated row) in the reader.
 - **Speed.** The library is queried from the local store, so it works offline for every attachment whose metadata has synced.
 
+## Text extraction
+
+Text from PDF and Office attachments feeds library search, local search (`07-search.md`) and the agent text tool (REQ-ATT-26). **This file owns extraction.** It ships in the **Later local-index milestone** (VISION: "local FTS" is Later), not in the MVP; until then the library searches file names, senders and subjects only, and no agent can fetch attachment text.
+
+- **Process isolation.** Extraction never runs in the Riffle process. A separate helper binary, `riffle-extract`, is launched per job and signed with its own entitlements: `com.apple.security.app-sandbox` with no network, no file access entitlements and no inherited sandbox exceptions. Riffle decrypts the attachment in memory and passes the bytes on the helper's stdin; the helper writes UTF-8 text to stdout. It has no path to read and nowhere to write.
+- **Limits.** Input at most 50 MB; output truncated at 2 MB of text; 10 s wall-clock, after which Riffle kills it; resident memory watched by Riffle and the helper killed above 512 MB. One helper at a time, at background priority. A killed or failed job records "text not extracted" with the reason, and is not retried until the next app version.
+- **Engines.** PDF: Apple PDFKit (`PDFDocument(data:)` then `.string`) on macOS, inside the helper. DOCX, XLSX and PPTX: a pure-Rust reader (the `zip` crate plus `quick-xml`) that reads only the text parts (`word/document.xml`, shared strings and sheets, slide XML), with a zip-bomb guard of at most 1,000 entries and a 100:1 expansion ratio. Plain text, CSV and Markdown are read directly. Other types are not extracted.
+- **Fuzzing.** The OOXML reader has a `cargo fuzz` target run in CI, like the TNEF decoder. PDFKit is Apple's code and cannot be fuzzed by Riffle, which is why it runs only inside the sandboxed, resource-limited helper.
+- **Storage.** Extracted text is stored in the encrypted SQLCipher store with the attachment record, and indexed by the local search index.
+- **Windows.** The helper uses the same OOXML reader; a PDF text engine for Windows is chosen with the Windows build, and until then Windows extracts no PDF text.
+
 ## Calendar invites (`.ics`)
+
+**Milestone: Later**, as VISION lists "calendar invites inline" under Later (D65). In the MVP a `text/calendar` part or `.ics` file is an ordinary attachment chip: Quick Look previews it and Open hands it to the default calendar app.
 
 `text/calendar` parts and `.ics` attachments are parsed (RFC 5545 with iTIP methods from RFC 5546). The Rust options are [icalendar](https://github.com/hoodie/icalendar) for general parsing and [mailrs-ical](https://docs.rs/crate/mailrs-ical/2.0.0), which models iTIP methods such as `REQUEST`, `REPLY` and `CANCEL` directly.
 
@@ -94,7 +160,7 @@ A message with an invite shows an invite card above the body: title, organiser, 
 
 - **Add to Calendar** opens the `.ics` with the default calendar app.
 - **Accept / Tentative / Decline** send an iTIP `REPLY`. That is sending mail, so it is a human action only: it goes through the same send path and undo window as any reply, and it is not available to agents over MCP.
-- For Gmail accounts, Google Calendar usually adds the event itself; the card says "Already on your Google Calendar" when the invite came from Google and the account is the attendee.
+- **Google-organised invites** are recognised by the iCalendar `PRODID` `-//Google Inc//Google Calendar…`. For them the card says "Google usually adds Google Calendar invites to your calendar automatically", because Riffle has no Calendar scope (REQ-PRV-04) and cannot check. The default action on these cards is **Respond in Google Calendar**, which opens the event's Google Calendar link from the invite in the browser; Accept/Tentative/Decline by mail stay available as secondary actions, with the divergence warning below.
 
 ## `winmail.dat` (TNEF)
 
@@ -110,15 +176,20 @@ Command-line tools and archive extractors often fail to set this flag ([Eclectic
 
 | Level | Examples | Behaviour |
 |---|---|---|
-| Dangerous | `.app`, `.pkg`, `.dmg`, `.command`, `.sh`, `.tool`, `.scpt`, `.jar`, `.exe`, `.msi`, `.bat`, `.ps1`, `.vbs`, `.js`, `.iso`, `.terminal`, `.webloc` to a file URL; any file whose sniffed type is an executable or Mach-O; a double extension (`invoice.pdf.app`); a file name containing a right-to-left override character | Red chip. `Open` and `Open with` require a confirmation that names the real type. Not opened by Quick Look in the library grid thumbnails. Never auto-downloaded in the background. |
-| Caution | Office files with macros (`.docm`, `.xlsm`, `.pptm`); archives (`.zip`, `.7z`, `.rar`) whose listing contains a dangerous file; HTML attachments; files whose sniffed type differs from their declared type or extension | Amber chip with the reason. Open works with no extra prompt; the reason is in the chip tooltip and the library. |
+| Dangerous | Every extension in the shipped list below; any file whose sniffed type is an executable, Mach-O, PE or ELF binary; a double extension ending in a dangerous extension (`invoice.pdf.app`); a file name containing a right-to-left override character | Red chip. `Open` and `Open with` require a confirmation that names the real type. Not opened by Quick Look in the library grid thumbnails. Never auto-downloaded in the background. |
+| Caution | Office files with macros (`.docm`, `.xlsm`, `.pptm`, `.dotm`, `.xltm`, `.potm`, `.ppam`, `.xlam`); archives (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.tgz`) whose listing contains a dangerous file; **password-protected archives, and archives whose listing cannot be read** (for example 7z with encrypted headers, or a corrupt central directory), with the reason "encrypted archive: contents cannot be checked"; HTML and SVG attachments; files whose sniffed type differs from their declared type or extension | Amber chip with the reason. Open works with no extra prompt; the reason is in the chip tooltip and the library. |
 | None | Everything else | No marker. |
 
-The risk is raised, never lowered, when a message fails DMARC or comes from a first-time sender (see `03-inbox-triage.md` for the Screener).
+**The dangerous list is a shipped data file** (`risk-types.toml`), versioned with the app, unit-tested, and covering macOS and Windows because a Windows build is planned. Its initial content:
+
+- macOS: `.app`, `.pkg`, `.mpkg`, `.dmg`, `.img`, `.iso`, `.command`, `.tool`, `.terminal`, `.sh`, `.zsh`, `.csh`, `.scpt`, `.scptd`, `.applescript`, `.workflow`, `.action`, `.prefPane`, `.kext`, `.dylib`, `.jar`, `.inetloc`, `.fileloc`, and `.webloc` pointing to a `file:` URL.
+- Windows: `.exe`, `.com`, `.scr`, `.pif`, `.msi`, `.msp`, `.bat`, `.cmd`, `.ps1`, `.psm1`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.hta`, `.cpl`, `.msc`, `.lnk`, `.url`, `.reg`, `.inf`, `.dll`, `.appx`, `.msix`, `.vhd`, `.vhdx`.
+
+**Raising risk for suspicious messages.** The risk is raised one level, never lowered, when the message fails DMARC (the trusted provider verdict, REQ-RDR-21) or is waiting in the Screener as a first-time sender (`03-inbox-triage.md`): none becomes caution, caution becomes dangerous. The chip's reason names the cause ("raised: sender failed DMARC" or "raised: first-time sender in Screener"). A dangerous file stays dangerous. The level drops back to its base when the sender is accepted from the Screener; a DMARC failure is permanent for that message.
 
 **File names.** Declared names are sanitised before any file is written: path separators and `..` removed, control and bidirectional-override characters removed, leading dots removed, length limited to 255 bytes, and Windows-reserved names (`CON`, `NUL`) renamed. The original name is kept in metadata and shown on hover.
 
-**Agents.** Over MCP, agents can list attachment metadata and, with a read scope, fetch text extracted from documents (fenced as untrusted, as all message content is). Agents can never open, save, execute or forward attachments.
+**Agents.** Over MCP, agents can list attachment metadata in the MVP. From the Later local-index milestone, with `read:body` scope, they can fetch text extracted from documents ([Text extraction](#text-extraction)), fenced as untrusted, as all message content is. Agents can never open, save, execute or forward attachments.
 
 ## Decisions
 
@@ -130,15 +201,52 @@ The risk is raised, never lowered, when a message fails DMARC or comes from a fi
 | Library storage | Same local store as mail, de-duplicated by SHA-256 | Separate database: duplicate sync logic. No de-duplication: a contract that bounced five times clutters the library. |
 | TNEF | Pure-Rust `tnef` crate plus Riffle's extraction layer | `ytnef` C bindings: a C parser on untrusted input. Ignoring `winmail.dat`: Outlook users' files become unreachable. |
 | RSVP | Human-only, through the normal send path | Agent RSVP over MCP: an RSVP is outbound mail, and agents never send. |
-| Cloud files | Link chips; no download | Downloading Drive and OneDrive files: needs extra scopes and conflicts with Riffle's minimal-scope stance. |
+| Cloud files | Link chips from file-share URL patterns; no download | Downloading Drive and OneDrive files: needs extra scopes and conflicts with Riffle's minimal-scope stance. Matching on domain alone: turns newsletter footers into chips. |
+| Cache hand-off | Decrypt to the `0700` per-session directory (or the user's destination); never hand out a cache path | Plaintext cache: defeats SEC D2. Handing out cache paths: gives other apps ciphertext. |
+| HTML/SVG preview | Riffle's sanitised renderer, remote blocked | Quick Look: may fetch remote resources, bypassing REQ-RDR-10. |
+| Text extraction (D64) | Owned here; sandboxed `riffle-extract` helper; PDFKit plus pure-Rust OOXML; Later milestone | In-process extraction: a PDF parser bug becomes a Riffle compromise. A Rust PDF crate on untrusted input with no isolation: same risk, less mature than PDFKit. |
+| Calendar invites (D65) | Later, as VISION says; ordinary `.ics` chip in MVP | Invite cards in MVP: contradicts VISION and needs an RSVP path that disagrees with Google Calendar. |
+| Library key (D66) | `G F` | `G A`: already Agent Drafts in 09. |
+| Gmail resume | Restart from zero with progress and cancel | Promising ranged resume: Gmail's attachment API returns the whole file in one JSON body. |
 
 ## Limitations and how they are overcome
 
-- **Quick Look is macOS-only.** On Windows, preview handlers cover common types; Riffle's own image, PDF and text preview covers the rest.
+- **Quick Look is macOS-only, and GPUI does not host it.** Mitigation: runtime methods on GPUI's window class (or a GPUI patch), proved by the week-one spike. On Windows, preview handlers cover common types later; Riffle's own image, PDF and text preview covers the rest.
+- **GPUI has no outbound drag.** Mitigation: Riffle starts the AppKit dragging session on GPUI's own `NSView`, proved by the same spike.
+- **Gmail downloads cannot resume.** A dropped download restarts. Mitigation: progress, cancel, automatic restart, and Gmail's 50 MB inbound limit keeps the worst case to about 35 MB.
+- **An RSVP sent by mail does not update the attendee's own Google Calendar.** An iTIP `REPLY` goes to the organiser; the attendee's Google Calendar entry keeps its old response, so Riffle and Google Calendar would disagree. Mitigation: for Google-organised invites the default action is "Respond in Google Calendar"; the mail RSVP is secondary and its confirmation says "Your Google Calendar will not show this response".
+- **Files opened in other apps are temporary.** They are deleted on quit. Mitigation: they are written read-only so the app warns before editing, and Save keeps a permanent copy.
+- **Extracted text is Later.** Until the local-index milestone, library search does not look inside documents; the library says so in its search placeholder.
 - **Some drop targets ignore file promises.** Background download of recent small files means a file URL is usually available; for the rest, Riffle shows "Downloading…" on the chip and the user drags again once it is ready.
 - **Gatekeeper checks only executables.** The quarantine flag does nothing for a macro document. Riffle's caution level covers those, independent of Gatekeeper.
 - **The library depends on the synced window.** Attachments from mail older than the local sync window are not in the library until that mail is synced. The library header states the covered date range and offers "search older on server", which runs a provider-native `has:attachment` search (see `07-search.md`).
 - **Provider attachment limits are hard.** Riffle cannot send past 25 MB through Gmail. Compose warns early and offers a link instead.
+
+## Cross-file dependencies
+
+This file depends on statements in files being revised elsewhere. They must say exactly the following, or the two files disagree.
+
+**15-security-privacy.md (SEC)**
+
+1. **REQ-SEC-07 (decrypt directory):** "Every attachment hand-off (Quick Look, Open, Open with, Add to Calendar, drag out, Copy) decrypts into the per-session temporary directory at mode `0700`; nothing decrypted is written under the cache directory. Quick Look copies are deleted when the panel closes; all other copies when Riffle quits; the whole directory is emptied again at launch. Files opened in external apps are written mode `0400`. Every file in the directory carries the quarantine attribute." Replaces "emptied when the viewer closes and again on launch", which does not cover drag, copy or open.
+2. **REQ-SEC-06 and D2 (at rest):** cached attachment bytes are AES-256-GCM ciphertext and are never handed to another process; extracted attachment text is stored inside the SQLCipher store, not as files.
+3. **Threat model:** lists the `riffle-extract` helper as an isolation boundary (App Sandbox, no network, no file entitlements, stdin/stdout only, 50 MB in / 2 MB out / 10 s / 512 MB), and treats PDFKit on untrusted input as contained by it.
+4. **D4 / REQ-SEC-15:** the DMARC verdict that raises attachment risk (REQ-ATT-38) is the trusted provider verdict defined in REQ-RDR-21 and REQ-SEC-13.
+5. **REQ-SEC-08 / D3:** HTML and SVG attachments are previewed under the same no-remote-request rule as message bodies (REQ-ATT-36), with no "load remote content" option.
+
+**02-accounts-providers.md (PRV)**
+
+1. The `Provider` trait exposes a ranged-attachment-download capability: Gmail `false` (`users.messages.attachments.get` returns the whole attachment as base64url JSON); IMAP `true` (partial `FETCH BODY[<part>]<<offset>.<length>>`); Graph and JMAP decided per account by a `Range: bytes=0-` probe answered `206`.
+2. Gmail's limits as used here: 25 MB of attachments per sent message, 50 MB per received message.
+3. REQ-PRV-04 keeps Google scopes at `gmail.modify`, `openid` and `email`; Riffle has no Calendar scope, which is why invite cards use heuristic wording.
+
+**Other files (not under revision now)**
+
+- `09-keyboard-commands.md`: add an `AttachmentStrip` context with `Tab`/`Shift-Tab`, `←`/`→`, `Space`, `⌘Y`, `Enter`, `⌘S`, `⌥⇧⌘S`, `⌘C`, `⌥⌘R`, `Esc`; add `G F` for the attachment library (`G A` stays Agent Drafts); add `I` and `⌥Enter` in the library context.
+- `11-menus.md`: Save Attachments… shows `⌥⇧⌘S`; Quick Look Attachments keeps `⌘Y`; the attachment context menu's Save As… is the only route to a Save As panel for one attachment.
+- `16-roadmap.md`: week-one spike "Quick Look and outbound drag from GPUI" with the REQ-ATT-32 pass bar; calendar invite cards and RSVP (REQ-ATT-22, REQ-ATT-23) and text extraction (REQ-ATT-37, the text part of REQ-ATT-26) in the Later local-index / calendar milestones; Windows `IPreviewHandler` and `DoDragDrop` as later work.
+- `08-agents-mcp.md`: the attachment text tool appears only from the Later local-index milestone and needs `read:body`.
+- `07-search.md`: indexes the extractor's output (already stated there).
 
 ## References
 
@@ -152,6 +260,11 @@ The risk is raised, never lowered, when a message fails DMARC or comes from a fi
 - TNEF: https://en.wikipedia.org/wiki/Transport_Neutral_Encapsulation_Format — tnef crate: https://docs.rs/crate/tnef/latest — ytnef crate: https://docs.rs/crate/ytnef/latest/source/src/lib.rs
 - iCalendar crates: https://github.com/hoodie/icalendar and https://docs.rs/crate/mailrs-ical/2.0.0
 - mail-parser: https://docs.rs/crate/mail-parser/latest
+- Gmail `users.messages.attachments.get`: https://developers.google.com/gmail/api/reference/rest/v1/users.messages.attachments/get — Gmail receive limit (50 MB): https://support.google.com/mail/answer/6584?hl=en
+- Graph attachment get (`/$value`): https://learn.microsoft.com/graph/api/attachment-get — Graph driveItem content with `Range`: https://learn.microsoft.com/en-us/graph/api/driveitem-get-content
+- RFC 3501 §6.4.5 (partial FETCH): https://www.rfc-editor.org/rfc/rfc3501 — RFC 8620 §6.2 (JMAP download): https://www.rfc-editor.org/rfc/rfc8620
+- QLPreviewPanelController (responder-chain methods): https://developer.apple.com/documentation/quicklookui/qlpreviewpanelcontroller — NSView `beginDraggingSession(with:event:source:)`: https://developer.apple.com/documentation/appkit/nsview/begindraggingsession(with:event:source:)
+- PDFKit `PDFDocument`: https://developer.apple.com/documentation/pdfkit/pdfdocument — App Sandbox: https://developer.apple.com/documentation/security/app-sandbox
 
 ## Requirements
 
@@ -161,20 +274,20 @@ The risk is raised, never lowered, when a message fails DMARC or comes from a fi
   Acceptance: After sync, a recent 2 MB PDF is cached, a recent 20 MB file and a 60-day-old 2 MB file are not, and a recent `.dmg` is not.
 - **REQ-ATT-03** The attachment cache respects a configurable size cap (default 5 GB) with least-recently-used eviction, and never evicts pinned files.
   Acceptance: With the cap set to 100 MB, downloading 150 MB of files evicts the least recently used unpinned files until the cache is at or under 100 MB, and a pinned file remains.
-- **REQ-ATT-04** `Space` on a focused attachment opens the system Quick Look panel; arrow keys step through the message's attachments; `Space` or `Esc` closes it and returns focus to the chip.
-  Acceptance: In a message with three attachments, Space previews the first, Right previews the second, Esc closes the panel, and the second chip has keyboard focus.
+- **REQ-ATT-04** `Space` or `⌘Y` on a focused attachment opens the system Quick Look panel on a decrypted copy in the per-session temporary directory; arrow keys step through the message's attachments; `Space`, `⌘Y` or `Esc` closes it, deletes the copy and returns focus to the chip.
+  Acceptance: In a message with three attachments, Space previews the first, Right previews the second, Esc closes the panel, the second chip has keyboard focus, and the per-session directory holds no file for those attachments afterwards.
 - **REQ-ATT-05** Inline images referenced by `cid:` are drawn in the body and not shown in the attachment strip; inline parts not referenced by the HTML are shown in the strip.
   Acceptance: A message with two referenced and one unreferenced inline image shows two in the body and one chip in the strip.
-- **REQ-ATT-06** Dragging one or more attachments to Finder writes the files at the drop location, downloading them at drop time if they are not cached.
-  Acceptance: Dragging an uncached 5 MB attachment and a cached one to a Finder window produces both files there with SHA-256 matching the provider's bytes.
+- **REQ-ATT-06** Dragging one or more attachments to Finder writes the plaintext files at the drop location, downloading and decrypting them at drop time if they are not cached, and never offers a path inside the cache.
+  Acceptance: Dragging an uncached 5 MB attachment and a cached one to a Finder window produces both files there with SHA-256 matching the provider's bytes, and the dragging pasteboard contains no file URL under the cache directory.
 - **REQ-ATT-07** Dropping files onto a compose window attaches them, and dropping files onto the message list or reader opens a new compose window with them attached.
   Acceptance: Dropping two files on each target produces a compose window with exactly those two attachments.
 - **REQ-ATT-08** Save all writes every attachment of a message to one chosen folder without overwriting, adding numbered suffixes on name collisions.
   Acceptance: Saving a message with `a.pdf` twice into a folder that already contains `a.pdf` results in `a.pdf`, `a (2).pdf` and `a (3).pdf`, with the original unchanged.
 - **REQ-ATT-09** Open with lists the applications the system reports can open the file, opens it in the chosen one, and remembers the choice per file type.
   Acceptance: For a `.csv` the menu lists the same apps as Finder's Open With; choosing Numbers opens it there, and the next `.csv` lists Numbers first.
-- **REQ-ATT-10** Every file Riffle writes outside its private cache carries the `com.apple.quarantine` attribute naming Riffle as the agent.
-  Acceptance: `xattr -p com.apple.quarantine` on files produced by save, save all, drag out and open returns a value whose agent field is Riffle, for each of the four operations.
+- **REQ-ATT-10** Every file Riffle writes outside its private cache, including decrypted hand-off copies in the per-session temporary directory, carries the `com.apple.quarantine` attribute naming Riffle as the agent.
+  Acceptance: `xattr -p com.apple.quarantine` on files produced by save, save all, drag out, open and copy returns a value whose agent field is Riffle, for each of the five operations.
 - **REQ-ATT-11** On Windows, the same four operations write a `Zone.Identifier` stream marking the file as from the Internet zone.
   Acceptance: On Windows 11, `Get-Content -Stream Zone.Identifier` on a saved attachment shows `ZoneId=3`.
 - **REQ-ATT-12** Files of the dangerous risk level are shown with a red marker and require a confirmation naming the real file type before Open or Open with proceeds.
@@ -182,7 +295,7 @@ The risk is raised, never lowered, when a message fails DMARC or comes from a fi
 - **REQ-ATT-13** Double extensions, right-to-left override characters in file names, and a sniffed type that differs from the declared type each raise the attachment's risk level and show the reason.
   Acceptance: Three test attachments, one for each condition, show the reason text in the chip tooltip and the library row.
 - **REQ-ATT-14** Archives are listed without extraction, and an archive containing a dangerous file is marked caution with the inner file named.
-  Acceptance: A `.zip` containing `setup.command` shows an amber marker with "contains setup.command" and the archive is not unpacked on disk.
+  Acceptance: A `.zip` containing `setup.command` shows an amber marker with "contains setup.command", a `.zip` containing `report.scr` shows "contains report.scr", and neither archive is unpacked on disk.
 - **REQ-ATT-15** Attachment file names are sanitised before writing: path separators, `..`, control characters and bidirectional overrides are removed, and the result is at most 255 bytes.
   Acceptance: A declared name of `../../etc/passwd` saves as `etc_passwd` (or equivalent with no separators) inside the chosen folder, verified by a unit test over a list of hostile names.
 - **REQ-ATT-16** The attachment library lists attachments from every connected account in one view, in list and grid layouts.
@@ -193,17 +306,41 @@ The risk is raised, never lowered, when a message fails DMARC or comes from a fi
   Acceptance: Searching `filename:sow larger:1M` in a seeded store returns only attachments whose names contain "sow" and that are over 1 MB.
 - **REQ-ATT-19** Attachments with identical SHA-256 appear once in the library with a count of the messages that contain them.
   Acceptance: The same PDF attached to four messages appears as one library row marked "in 4 messages", listing all four.
-- **REQ-ATT-20** Cloud links to Google Drive, OneDrive or SharePoint, Dropbox, Box and WeTransfer in a message body, and Graph `referenceAttachment` items, appear as cloud chips in the strip and the library.
-  Acceptance: A test message containing one link of each kind shows five cloud chips, each opening its URL in the default browser.
-- **REQ-ATT-21** Downloads over 50 MB show progress, can be cancelled, and resume after a network interruption where the provider supports range requests.
-  Acceptance: Interrupting the network during a 100 MB download and restoring it completes the download without restarting from zero, and the final SHA-256 matches.
-- **REQ-ATT-22** A calendar invite shows an invite card with title, organiser, local time (and original zone when different), location, and new/updated/cancelled state.
-  Acceptance: An invite sent in `America/New_York` shows the Sydney local time and the New York time, and a `METHOD:CANCEL` message shows the cancelled state.
-- **REQ-ATT-23** Accept, Tentative and Decline on an invite send an iTIP reply through the normal send path with undo, and are not exposed to agents over MCP.
-  Acceptance: Accepting a test invite shows the undo bar and then delivers a `METHOD:REPLY` with `PARTSTAT=ACCEPTED`; the MCP tool list contains no RSVP tool.
+- **REQ-ATT-20** Body links matching the file-share URL patterns in `cloud-links.toml` (Google Drive, Google Docs, OneDrive, SharePoint, Dropbox, Box, WeTransfer), and Graph `referenceAttachment` items, appear as cloud chips in the strip and the library; links to any other path on those services do not.
+  Acceptance: A test message containing one file-share link for each of the seven services shows seven cloud chips, each opening its URL in the default browser; a message whose only links are `https://www.dropbox.com/` and `https://drive.google.com/` in a footer shows no chip.
+- **REQ-ATT-21** Attachment downloads over 5 MB show progress and can be cancelled on every provider; after a network drop they resume from the last offset on providers with ranged download (IMAP partial `FETCH`; Graph and JMAP only when the `206` probe succeeds) and restart from zero, automatically, on Gmail.
+  Acceptance: Gmail: interrupting a 30 MB download shows "Restarted", the download completes with matching SHA-256, and cancel mid-download leaves no partial file. IMAP (Dovecot test server): interrupting a 100 MB download resumes without re-fetching the received bytes (request log shows a partial `FETCH` from the offset) and the SHA-256 matches.
+- **REQ-ATT-22** (Milestone: Later, per VISION and D65.) A calendar invite shows an invite card with title, organiser, local time (and original zone when different), location, and new/updated/cancelled state; a Google-organised invite says "Google usually adds Google Calendar invites to your calendar automatically" and offers "Respond in Google Calendar" as its default action.
+  Acceptance: In the Later build, an invite sent in `America/New_York` shows the Sydney local time and the New York time, a `METHOD:CANCEL` message shows the cancelled state, and an invite with `PRODID:-//Google Inc//Google Calendar` shows the heuristic wording and "Respond in Google Calendar" as the default button.
+- **REQ-ATT-23** (Milestone: Later, per VISION and D65.) Accept, Tentative and Decline on an invite send an iTIP reply through the normal send path with undo, warn on Google-organised invites that Google Calendar will not show the response, and are not exposed to agents over MCP.
+  Acceptance: In the Later build, accepting a test invite shows the undo bar and then delivers a `METHOD:REPLY` with `PARTSTAT=ACCEPTED`; accepting a Google-organised invite by mail first shows the Google Calendar warning; the MCP tool list contains no RSVP tool.
 - **REQ-ATT-24** A `winmail.dat` attachment is decoded and the files inside are shown as ordinary attachments marked "from winmail.dat", with the original still available.
   Acceptance: The libytnef sample `winmail.dat` shows each embedded file as a chip, each saving with correct bytes, and "Show original" saves the `.dat` file.
 - **REQ-ATT-25** The TNEF decoder rejects malformed input without crashing and has a fuzz target run in CI.
   Acceptance: The fuzz target runs for 10 minutes in CI with no crash, and a truncated `winmail.dat` shows "could not decode" with the original still saveable.
-- **REQ-ATT-26** Agents over MCP can list attachment metadata and, with read scope, fetch extracted text, and cannot open, save, execute or forward attachments.
-  Acceptance: The MCP tool list contains attachment listing and text extraction only, and the extracted text is returned inside an untrusted-content fence.
+- **REQ-ATT-26** Agents over MCP can list attachment metadata from the MVP and, from the Later local-index milestone and with `read:body` scope, fetch text produced by the REQ-ATT-37 extractor; they cannot open, save, execute or forward attachments.
+  Acceptance: In the MVP build the MCP tool list contains attachment listing only; in the Later build it contains attachment listing and text fetch only, and the extracted text is returned inside an untrusted-content fence.
+- **REQ-ATT-27** In the reader, `Tab` moves keyboard focus from the message body to the first attachment chip, `←`/`→` move between chips, `Shift-Tab` or `Esc` return to the body, and `Enter` opens the focused attachment with the default app.
+  Acceptance: In a message with three attachments, `Tab` focuses the first chip, `→ →` focuses the third, `Enter` opens it in its default app, and `Esc` returns focus to the body with no chip focused.
+- **REQ-ATT-28** `⌘S` on a focused chip saves that attachment to the last-used save folder without a panel, using the numbered-suffix collision rule, and Save As… in the chip's context menu opens a save panel.
+  Acceptance: With the last-used folder set to a test folder already containing `a.pdf`, `⌘S` on a chip named `a.pdf` writes `a (2).pdf` there with no panel shown and a toast naming the path; choosing Save As… from the chip's context menu shows a save panel.
+- **REQ-ATT-29** `⌘C` on a focused chip puts a decrypted copy of the file on the pasteboard as a file URL in the per-session temporary directory.
+  Acceptance: After `⌘C` on a PDF chip, pasting in a Finder window creates the PDF there with SHA-256 matching the provider's bytes, and the pasteboard URL is not under the cache directory.
+- **REQ-ATT-30** Reveal (`⌥⌘R`) shows the most recent saved copy of the attachment in Finder, and is disabled when no saved copy exists at its recorded path.
+  Acceptance: Reveal is disabled on a never-saved chip; after `⌘S`, Reveal selects the saved file in a Finder window; after that file is deleted, Reveal is disabled again.
+- **REQ-ATT-31** In the attachment library, `⌥Enter` opens the source message of the selected row in the reader, and `I` on a de-duplicated row lists every message that contains the file.
+  Acceptance: On a row marked "in 4 messages", `I` lists four messages and `Enter` on the third opens it; `⌥Enter` on any row opens its newest source message with the attachment chip focused.
+- **REQ-ATT-32** A week-one spike proves, from a GPUI window, that Quick Look is driven through responder-chain methods added to GPUI's window class and that an outbound file-promise drag starts from GPUI's `NSView`, and records the result in `docs/spikes/attachments-platform.md`.
+  Acceptance: The spike document shows, in a GPUI window: `Space` on a chip shows the Quick Look panel and arrow keys step items; dragging a chip to Finder delivers the file through `NSFilePromiseProvider`; and it names the approach used (runtime methods or GPUI patch) for each.
+- **REQ-ATT-33** No plaintext attachment bytes are ever written under the attachment cache directory; every hand-off (Quick Look, open, open with, drag out, copy, Add to Calendar) uses a decrypted copy in the `0700` per-session temporary directory or the user's chosen destination.
+  Acceptance: After performing each of the six operations on a PDF with a unique text string, `grep -r` for that string over the cache directory finds nothing, and each decrypted copy's parent directory has mode `0700`.
+- **REQ-ATT-34** The dangerous-type list ships as a data file covering at least the macOS and Windows extensions listed in this file, and every listed extension is marked dangerous.
+  Acceptance: A unit test iterating `risk-types.toml` creates an attachment for each extension, including `.scr`, `.lnk`, `.hta`, `.workflow`, `.inetloc` and `.img`, and each is classified dangerous.
+- **REQ-ATT-35** Password-protected archives and archives whose listing cannot be read are marked caution with the reason "encrypted archive: contents cannot be checked".
+  Acceptance: A password-protected `.zip` and a `.7z` with encrypted headers each show an amber marker with that reason in the chip tooltip and the library row.
+- **REQ-ATT-36** HTML and SVG attachments are previewed through Riffle's sanitiser and renderer with remote content blocked, never through Quick Look, and their thumbnails are type icons.
+  Acceptance: Previewing an `.html` attachment and an `.svg` attachment that each reference a remote image and a remote stylesheet produces zero outbound requests in a network capture, and no Quick Look process loads either file.
+- **REQ-ATT-37** (Milestone: Later, local-index milestone.) Text is extracted from PDF, DOCX, XLSX and PPTX attachments only in the sandboxed `riffle-extract` helper, with no network or file access, input at most 50 MB, output at most 2 MB, a 10 s time limit and a 512 MB memory limit, and the OOXML reader has a fuzz target run in CI.
+  Acceptance: In the Later build, extracting a test PDF returns its text; a 60 MB PDF is refused; a PDF crafted to loop is killed after 10 s and recorded as "text not extracted"; the helper's attempt to open a network socket fails under its sandbox; and the OOXML fuzz target runs 10 minutes in CI without a crash.
+- **REQ-ATT-38** An attachment on a message that fails DMARC, or on a message waiting in the Screener from a first-time sender, has its risk level raised one level (none to caution, caution to dangerous), with the reason shown.
+  Acceptance: A plain PDF on a DMARC-fail fixture shows caution with "raised: sender failed DMARC"; a `.docm` on a Screener fixture shows dangerous with "raised: first-time sender in Screener"; accepting that sender returns the `.docm` to caution.
