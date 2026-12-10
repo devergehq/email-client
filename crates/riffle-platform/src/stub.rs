@@ -60,6 +60,18 @@ impl PlatformServices for StubPlatform {
     fn check_spelling(&self, _: &str) -> Result<Vec<Range<usize>>> {
         no("spell check")
     }
+    fn spelling_guesses(&self, _: &str) -> Result<Vec<String>> {
+        no("spelling suggestions")
+    }
+    fn show_spelling_panel(&self) -> Result<()> {
+        no("spelling panel")
+    }
+    fn post_notification(&self, _: &crate::UserNotification) -> Result<()> {
+        no("user notifications")
+    }
+    fn set_notification_click_handler(&self, _: crate::NotificationClickHandler) -> Result<()> {
+        no("user notifications")
+    }
     fn notification_status(&self) -> Result<NotificationStatus> {
         no("notification status")
     }

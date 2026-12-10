@@ -28,6 +28,7 @@ pub mod mailto;
 pub mod notify;
 pub mod secrets;
 pub mod sendagent;
+pub mod spelling;
 pub mod stub;
 pub mod update;
 
@@ -37,6 +38,7 @@ pub mod macos;
 pub mod windows;
 
 pub use secrets::{SecretKey, SecretKind, SecretStore, SecretStoreError, SecretValue};
+pub use spelling::{Misspelling, PlatformSpellCheck, SpellCheck};
 
 /// Error returned by every [`PlatformServices`] method.
 #[derive(Debug)]
@@ -131,6 +133,26 @@ impl ActivityGuard {
     }
 }
 
+/// A user notification (REQ-TRI-42): account, sender and subject of a Critical or Important
+/// thread. `id` comes back to the click handler, so it names the thread to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserNotification {
+    /// Opaque to the platform; reported on click. One notification per id (a repost replaces).
+    pub id: String,
+    /// The sender.
+    pub title: String,
+    /// The account.
+    pub subtitle: Option<String>,
+    /// The subject.
+    pub body: String,
+    /// Banner + sound (Critical by default) or banner only.
+    pub sound: bool,
+}
+
+/// Called with a notification's `id` when the user clicks it; the app brings Riffle forward
+/// with that thread open. Called on an arbitrary thread.
+pub type NotificationClickHandler = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// A connected local-IPC stream whose peer has passed the same-user check.
 pub trait IpcStream: Read + Write + Send {
     /// The peer's user id (macOS) or a stable hash of its SID (Windows).
@@ -184,6 +206,17 @@ pub trait PlatformServices: Send + Sync {
 
     /// Byte ranges of misspelled words in `text`.
     fn check_spelling(&self, text: &str) -> Result<Vec<Range<usize>>>;
+
+    /// Spelling suggestions for `word`, best first (`NSSpellChecker` guesses; REQ-MNU-20).
+    fn spelling_guesses(&self, word: &str) -> Result<Vec<String>>;
+    /// Opens the system spelling panel (Edit › Spelling › Show Spelling and Grammar). Main
+    /// thread only.
+    fn show_spelling_panel(&self) -> Result<()>;
+
+    /// Posts a user notification (REQ-TRI-42). On macOS this needs the installed app bundle.
+    fn post_notification(&self, n: &UserNotification) -> Result<()>;
+    /// Installs the handler clicks are reported to (replacing any earlier one).
+    fn set_notification_click_handler(&self, handler: NotificationClickHandler) -> Result<()>;
 
     fn notification_status(&self) -> Result<NotificationStatus>;
     /// Requests alert + sound authorisation (onboarding end, REQ-PLT-07). Returns at once;

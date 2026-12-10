@@ -433,8 +433,11 @@ impl Provider for GmailProvider {
                     id: String::new(),
                     name: name.into(),
                     label_type: None,
-                    message_list_visibility: Some("show".into()),
-                    label_list_visibility: Some("labelShow".into()),
+                    // Riffle's own labels (`riffle/class/*` and the like, REQ-TRI-14) carry
+                    // state, not user filing: hidden from Gmail's label list and from the
+                    // message list. User labels stay visible.
+                    message_list_visibility: Some(if is_riffle_label(name) { "hide" } else { "show" }.into()),
+                    label_list_visibility: Some(if is_riffle_label(name) { "labelHide" } else { "labelShow" }.into()),
                 },
             )
             .await?;
@@ -532,4 +535,9 @@ impl Provider for GmailProvider {
         }
         Ok(())
     }
+}
+
+/// Labels Riffle creates for its own state (`riffle/…`), hidden in Gmail (REQ-TRI-14).
+pub fn is_riffle_label(name: &str) -> bool {
+    name.starts_with("riffle/")
 }
