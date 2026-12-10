@@ -1,6 +1,6 @@
-Reviewer-session: 7fc73fc1-2382-4c46-b211-527e58a23182
-Reviewed: a863e724823827f6de91d83d77d5c390b98e6644
-Previous review: 37065375-df1e-4bba-b6fc-a1a4a19ed880 at 1d4eca050ffe200b6238f6491d2763de6f21f542 (12 findings). This is a re-review. Facts were checked against Microsoft's Entra AADSTS error reference, the Entra consent troubleshooting docs and the AAD dev-support note on AADSTS90094.
+Reviewer-session: ea551de7-936a-4e4f-8b70-312e7b7c646b
+Reviewed: 3a5089232003a80d91af66a0a339c93ec9736388
+Prior review: 7fc73fc1-2382-4c46-b211-527e58a23182 at a863e724823827f6de91d83d77d5c390b98e6644. This is a re-review after the cross-file alignment pass.
 ## Findings
 - Status: closed — Opaque personal Microsoft tokens. REQ-PRV-06 now asserts on the token endpoint's `scope` field (no `offline_access`, `refresh_token` present). REQ-PRV-07 checks by refreshing against the entered client ID, and keeps the claim checks for work accounts only. The Limitations row and the cross-file note to REQ-SEC-02 match.
 - Status: closed — Unverified Entra publisher. D3 now says plainly that risk-based step-up consent means client tenants need admin consent. Publisher verification is the remedy (decisions.md D40, posted), and REQ-PRV-37 adds the onboarding notice and the "Publisher: unverified" display, with Acceptance.
@@ -14,5 +14,6 @@ Previous review: 37065375-df1e-4bba-b6fc-a1a4a19ed880 at 1d4eca050ffe200b6238f64
 - Status: closed — `R` conflict. REQ-PRV-10 limits re-auth on `R` to banner focus, and adds an Acceptance that `R` with the banner unfocused opens a reply. The binding is handed to 09 as `riffle.reauth_account` under D29.
 - Status: closed — Tier 3a Sent copy. REQ-PRV-35, with the "Server saves sent mail" Detect/Yes/No setting, has an Acceptance on Dovecot and on a server that files Sent itself.
 - Status: closed — AADSTS65001 mapping. The Error-to-state table maps 65001 on refresh to `needs_reauth`. `blocked_by_admin` applies only when the interactive attempt returns 90094 or 90095, or lands on "Need admin approval". REQ-PRV-08's Acceptance now uses 90094, and REQ-PRV-09 adds the refresh → 65001 → `needs_reauth` case and the re-auth → 90094 → `blocked_by_admin` case.
+- Status: closed — Re-review after the 09 alignment pass. REQ-PRV-10 now matches 09's change text and bindings exactly: `riffle.reauth_account` on `Banner` `R`/`Enter`, `Shift-R` in `Mail` (list or reader), the banner reached with `Ctrl-Tab` (Windows `F6`) because `Tab` in `List` is `riffle.next_split`, and `R` elsewhere is Reply (REQ-KEY-30, D75). REQ-PRV-27 and the account-position paragraph name `⌘1`…`⌘9` account filters, matching 09's `riffle.account.n` `cmd-[1-9]` (D23, D74, REQ-KEY-23). No `G 1`–`G 9` remains in 02, and `keymap-check.py` passes.
 ## Verdict
 Verdict: PASS

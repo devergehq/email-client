@@ -1,6 +1,6 @@
-Reviewer-session: c40b4c40-7650-425d-949b-d338f0a2a983
-Reviewed: 97829555b2b966529ab7ed83b06dec5b2b000710
-Prior review: 7ddc0869-41b6-4da8-9af2-7ce5d2202a8f at 07dfa073d644f6fbc9d1c9c967b1ae73b5e55102
+Reviewer-session: ea551de7-936a-4e4f-8b70-312e7b7c646b
+Reviewed: 3a5089232003a80d91af66a0a339c93ec9736388
+Prior review: c40b4c40-7650-425d-949b-d338f0a2a983 at 97829555b2b966529ab7ed83b06dec5b2b000710. This is a re-review after the cross-file alignment pass.
 ## Findings
 - Status: closed — Screener hides machine mail: stages 1–5 bypass the Screener (REQ-TRI-35, fixture GitHub `review_requested` from a never-seen sender lands in Important), seeding adds senders read, starred or replied to (REQ-TRI-36), and existing inbox mail is never screened (REQ-TRI-37); recorded as D15.
 - Status: closed — Contract from a new human sender: the possibly-critical scan covers the Screener and every non-critical class with subject, body and attachment-filename matching (REQ-TRI-38), the band header count line opens with one command (REQ-TRI-39, "Services Agreement.pdf" fixture), Screener items count in the Dock badge (REQ-TRI-40), and "unclassified" is defined as stage 7 or 8 (REQ-TRI-33).
@@ -17,5 +17,6 @@ Prior review: 7ddc0869-41b6-4da8-9af2-7ce5d2202a8f at 07dfa073d644f6fbc9d1c9c967
 - Status: closed — Screener scope: "Which accounts are screened (D35)" and REQ-TRI-16 set the default to on for Ownership = Mine and off for administered and client accounts, user-enableable per account. The Acceptance adds a client-Workspace case (goes to Important, no `riffle/screener`) and an enable-then-screened case. D35 records D53 as reconciled and D2's "every account" as superseded.
 - Status: closed — Notification defaults: REQ-TRI-42 and the background-notification section now set Critical: Banner + sound, Important: Banner, Notifications and Marketing: None, matching 12's Notifications pane (`notify.important` = Banner). D37 marks D19's "Important off" as superseded. The Acceptance tests the Important banner without sound.
 - Status: closed — Possibly-critical count scope: REQ-TRI-39 defines N over the Screener, Important, Notifications and Marketing. Its Acceptance adds an Important-class "invoice overdue" fixture that moves the line from 1 to 2, and the Possibly critical view lists both. The view definition (line 51) and the scan section say the same.
+- Status: closed — Re-review after the 09 alignment pass. REQ-TRI-25 now reads "Undo (and `Cmd-Z` outside text fields) reverses the most recent action on the one undo stack (triage actions, a send still in its undo-send hold, a discarded draft; CMP REQ-CMP-29, REQ-CMP-39)", which is 09's change text word for word. It matches 09's Global `riffle.undo` `cmd-z` and the D77 `text.undo` shadows in the text contexts. Every constraint 03 hands to 09 is met by 09's coverage row (Reclassify `Shift-C`, read/unread `Shift-U`, Undo `U`, `G I`/`G O`, `J`/`K`, Possibly critical `W`). 03 binds no keys itself.
 ## Verdict
 Verdict: PASS
