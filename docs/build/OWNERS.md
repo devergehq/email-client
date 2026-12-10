@@ -36,3 +36,5 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 | pending | src/search, src/attachments | SRC, ATT, remaining USR |
 - From core-store: SEC-12 sandboxed renderer (reader), SEC-27 whole-app no-network capture (app/integration), SEC-14 local DKIM/DMARC at sync + SEC-28 Google revoke (backend-glue), PLT-16 evidence via riffle-sync (backend-glue). SEC-40 manual approved (14/30).
 - riffle-store gives typed APIs; impl SyncStore for Store goes in riffle-sync, impl ScheduledQueue over Store in riffle-sendd (backend-glue). Wiring: ScrubbingWriter for tracing, renderer fetches only RemotePlan.fetch, TrustRule built from TrustBoundary.
+| build-backend-glue (c35d6750) | sync, gmail, sendd, provider, store, mime, platform | SEC-14, SEC-28, PLT-16 + SyncStore/ScheduledQueue impls, TrustRule, keychain check, spell-check trait |
+| build-search-attachments (afe79210) | src/search, src/attachments (+views) | SRC, ATT, google-half ATT-21 |
