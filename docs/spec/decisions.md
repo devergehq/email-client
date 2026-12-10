@@ -43,3 +43,5 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D17 | An authenticated critical detector overrides user rules and sender memory unless a rule opts in ("Also applies to critical mail", off by default) | Yes | not posted | TRI |
 | D18 | No sender avatars, Gravatar, BIMI logos or favicons fetched; initials in the account colour instead | No fetching | not posted | USR, RDR, SEC |
 | D19 | macOS notifications per class: Critical on, Important, Notifications and Marketing off by default | Yes | not posted | TRI, SET |
+| D35 | Screener default resolves D2 vs D53: on by default for accounts with Ownership = Mine, off for administered and client accounts (user can enable). Seeded from Sent; screened mail keeps INBOX on the provider. D53 supersedes D2's "every account" | As stated | orchestrator | TRI, SET, PRV |
+| D36 | Sidebar views and their names are owned by 03 (TRI); 10, 11, 12 and 13 reference 03's view list and never define views of their own | 03 is canonical | orchestrator | WIN, MNU, SET, APP |
