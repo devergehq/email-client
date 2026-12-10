@@ -92,7 +92,7 @@ impl BlobCache {
         let dir = path.parent().expect("has parent");
         fs::create_dir_all(dir)?;
         set_mode(dir, 0o700)?;
-        let compressed = zeroize::Zeroizing::new(zstd::encode_all(plaintext, 3)?);
+        let compressed = zeroize::Zeroizing::new(ruzstd::encoding::compress_to_vec(plaintext, ruzstd::encoding::CompressionLevel::Fastest));
         let mut nonce = [0u8; 12];
         getrandom::fill(&mut nonce).map_err(|e| StoreError::Random(e.to_string()))?;
         let ct = self
@@ -129,7 +129,7 @@ impl BlobCache {
                 .decrypt(Nonce::from_slice(&data[4..16]), Payload { msg: &data[16..], aad: aad.as_bytes() })
                 .map_err(|_| StoreError::Crypto)?,
         );
-        Ok(Some(zeroize::Zeroizing::new(zstd::decode_all(&compressed[..])?)))
+        Ok(Some(zeroize::Zeroizing::new(zstd_decode(&compressed)?)))
     }
 
     pub fn contains(&self, account: &AccountId, message: &MessageId, kind: &BlobKind) -> bool {
@@ -180,4 +180,14 @@ pub(crate) fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
         let _ = (p, mode);
         Ok(())
     }
+}
+
+/// Decode one zstd frame (pure Rust, so every target builds without C).
+pub(crate) fn zstd_decode(data: &[u8]) -> Result<Vec<u8>, StoreError> {
+    use std::io::Read;
+    let mut src = data;
+    let mut dec = ruzstd::decoding::StreamingDecoder::new(&mut src).map_err(|e| StoreError::Other(format!("zstd: {e}")))?;
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out)?;
+    Ok(out)
 }

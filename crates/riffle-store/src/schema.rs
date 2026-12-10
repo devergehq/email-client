@@ -131,6 +131,12 @@ pub const MIGRATIONS: &[&str] = &[
 /// the key does not open an existing file.
 pub(crate) fn open_keyed(path: &Path, keys: &StoreKeys) -> Result<Connection, StoreError> {
     let conn = Connection::open(path)?;
+    // Refuse to run without SQLCipher: a plain SQLite build would accept
+    // `PRAGMA key` silently and write plaintext (REQ-SEC-05).
+    let cipher: Option<String> = conn.query_row("PRAGMA cipher_version", [], |r| r.get(0)).ok();
+    if cipher.is_none() {
+        return Err(StoreError::Other("this build has no SQLCipher; refusing to open the store unencrypted".into()));
+    }
     let pragma = keys.sqlcipher_pragma_value();
     conn.pragma_update(None, "key", &*pragma as &str)?;
     // A wrong key surfaces on the first read.

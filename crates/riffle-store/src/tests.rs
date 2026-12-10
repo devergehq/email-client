@@ -137,7 +137,7 @@ fn plt_15_wal_writer_lock_sealed_blobs_and_migration() {
     let p = s.blobs().put(&"acct-p".into(), &"m1".into(), &BlobKind::Body, &body).unwrap();
     let raw = std::fs::read(&p).unwrap();
     assert_ne!(&raw[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
-    assert!(zstd::decode_all(&raw[..]).is_err());
+    assert!(blob::zstd_decode(&raw).is_err());
     assert_eq!(any_file_contains(&[s.blobs().root()], SUBJECT.as_bytes()), None);
     assert_eq!(&**s.blobs().get(&"acct-p".into(), &"m1".into(), &BlobKind::Body).unwrap().unwrap(), &body[..]);
     // Deleting the blob cache: the body is reported missing so sync re-fetches it.
