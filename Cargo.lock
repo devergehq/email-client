@@ -6125,6 +6125,7 @@ dependencies = [
  "accesskit 0.24.1",
  "gpui",
  "gpui_platform",
+ "image",
  "riffle-core",
  "riffle-mime",
  "riffle-platform",

@@ -26,6 +26,7 @@ riffle-platform = { path = "../riffle-platform" }
 gpui.workspace = true
 gpui_platform.workspace = true
 accesskit = "0.24"
+image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
