@@ -5,13 +5,13 @@
 
 use super::engine::Hub;
 use crate::search::engine::LocalData;
-use crate::search::live::Backend;
+use crate::search::live::{Backend, Fetched};
 use crate::search::local::{self, Doc};
 use crate::search::plan::SearchAccount;
 use crate::search::query::Node;
 use crate::search::source::{Hit, ProviderSource, SearchSource};
 use riffle_core::class::MailClass;
-use riffle_core::ids::AccountId;
+use riffle_core::ids::{AccountId, ThreadId};
 use riffle_core::label::Label;
 use riffle_core::mail::Message;
 use std::sync::Arc;
@@ -77,6 +77,25 @@ impl Backend for HubBackend {
                 Some((account, src))
             })
             .collect()
+    }
+
+    /// `thread_meta` for the thread, then `get_raw` for each message.
+    fn fetch_thread(&self, account: &AccountId, thread: &ThreadId) -> Option<futures::future::BoxFuture<'static, Result<Fetched, String>>> {
+        let p = self.hub.providers.lock().unwrap().get(account).cloned()?;
+        let (account, thread) = (account.clone(), thread.clone());
+        Some(Box::pin(async move {
+            let metas = p.thread_meta(thread.as_str()).await.map_err(|e| e.to_string())?;
+            let names = std::collections::HashMap::new();
+            let mut messages: Vec<Message> = metas.iter().map(|m| super::item::message_of(&account, m, &names)).collect();
+            messages.sort_by_key(|m| m.date_ms);
+            let mut raw = vec![];
+            for m in &messages {
+                if let Ok(b) = p.get_raw(m.id.as_str()).await {
+                    raw.push((m.id.clone(), b));
+                }
+            }
+            Ok(Fetched { messages, raw })
+        }))
     }
 
     fn local(&self) -> Arc<dyn LocalData> {

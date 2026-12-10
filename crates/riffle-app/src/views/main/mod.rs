@@ -98,6 +98,14 @@ impl MainView {
     }
 }
 
+/// The display name of a search result's sender ("Name <a@b>" → "Name").
+fn hit_sender(from: &str) -> String {
+    match from.split_once(" <") {
+        Some((name, _)) if !name.is_empty() => name.to_string(),
+        _ => from.trim_matches(['<', '>']).to_string(),
+    }
+}
+
 fn h(t: &Theme, name: &str) -> Hsla {
     t.hsla(name)
 }
@@ -524,9 +532,11 @@ impl MainView {
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 let t = this.theme();
                 let rows = this.model.rows();
+                // Search results the mailbox never synced draw from the provider's row.
+                let hits = crate::search::view_hits(&mut this.model);
                 range
                     .filter_map(|i| rows.get(i).cloned().map(|r| (i, r)))
-                    .map(|(i, r)| this.row(&t, i, &r, row_h, focused_list, cx))
+                    .map(|(i, r)| this.row(&t, i, &r, hits.get(&r.thread), row_h, focused_list, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -542,21 +552,36 @@ impl MainView {
             .into_any_element()
     }
 
-    fn row(&self, t: &Theme, i: usize, r: &crate::state::mailbox::Row, row_h: f32, focused_list: bool, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn row(&self, t: &Theme, i: usize, r: &crate::state::mailbox::Row, hit: Option<&crate::search::source::Hit>, row_h: f32, focused_list: bool, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.model;
         let s = m.shared.borrow();
         let mb = &s.mailbox;
         let msg = mb.latest(&r.thread);
-        let sender = msg.map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
-        let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
-        let snippet = msg.map(|m| m.snippet.clone()).unwrap_or_default();
+        // A provider-only search result (older mail never synced): its row data.
+        let remote = hit.filter(|_| mb.thread(&r.thread).is_none());
+        let sender = match remote {
+            Some(h) => hit_sender(&h.from),
+            None => msg.map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default(),
+        };
+        let subject = match remote {
+            Some(h) => h.subject.clone(),
+            None => mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default(),
+        };
+        let snippet = match remote {
+            Some(h) => h.snippet.clone(),
+            None => msg.map(|m| m.snippet.clone()).unwrap_or_default(),
+        };
         let acc = mb.account(&r.account);
         let short = acc.map(|a| a.short_label.clone()).unwrap_or_default();
         let email = acc.map(|a| a.account.email.clone()).unwrap_or_default();
         let color = acc.map(|a| a.color).unwrap_or(0);
         let unread = mb.is_unread(&r.thread);
         let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&riffle_core::label::Label::Draft));
-        let aria = a11y::row_label(mb, &r.thread);
+        let aria = match remote {
+            Some(_) => format!("{sender}, {subject}, {snippet}"),
+            None => a11y::row_label(mb, &r.thread),
+        };
         drop(s);
         let (hl_subject, hl_snippet) = m.row_highlights(i);
         let cursor = i == m.cursor;

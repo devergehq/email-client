@@ -436,3 +436,61 @@ fn rdr_23_reader_asks_provider_facts_by_account_and_message() {
     assert_eq!(field("date"), riffle_app::reader::source::utc_minute(2_000));
     riffle_app::storage::uninstall();
 }
+
+// ---- a provider-only result: its row, then its thread in the reader -------
+
+#[gpui::test]
+fn src_02_src_11_live_provider_only_result_draws_its_row_and_opens_into_the_reader(cx: &mut TestAppContext) {
+    let w = World::new(&["a"]);
+    // Older mail on the server that never synced: no row in the mailbox.
+    let raw = "From: Olive Archive <olive@archive.example>\r\nTo: pat@a.example\r\nSubject: Quarterly figures 2019\r\nMessage-ID: <old-m@archive.example>\r\nDate: Mon, 4 Mar 2019 09:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe 2019 ledger closes at 41,200.\r\n";
+    w.mock("a").with(|s| {
+        s.insert_message(riffle_sync::test_support::MockMessage {
+            id: "old-m".into(),
+            thread_id: "old".into(),
+            labels: BTreeSet::new(),
+            raw: raw.as_bytes().to_vec(),
+            internal_date: 1_551_690_000_000,
+            snippet: "The 2019 ledger closes".into(),
+        })
+    });
+    let list = serde_json::json!({"threads": [{"id": "old", "snippet": "The 2019 ledger closes", "historyId": "1"}], "resultSizeEstimate": 1});
+    w.mock("a").script(Some("GET"), "users/me/threads", 200, &list.to_string(), None, 1);
+    let thread = serde_json::json!({"id": "old", "messages": [{
+        "id": "old-m", "threadId": "old", "snippet": "The 2019 ledger closes", "internalDate": "1551690000000",
+        "payload": {"headers": [{"name": "Subject", "value": "Quarterly figures 2019"}, {"name": "From", "value": "Olive Archive <olive@archive.example>"}]}
+    }]});
+    w.mock("a").script(Some("GET"), "/threads/old", 200, &thread.to_string(), None, 5);
+    let (view, vcx) = open(cx, Rc::new(w.backend()));
+    view.read_with(vcx, |v, _| assert!(v.model.shared.borrow().mailbox.thread(&ThreadId::new("old")).is_none(), "not synced"));
+    type_query(&view, vcx, "ledger");
+    wait(&view, vcx, "the provider's row", |v| v.model.rows().len() == 1);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("row-0").is_some(), "the row is drawn");
+    vcx.simulate_accessibility_activation();
+    vcx.update(|win, _| win.refresh());
+    vcx.run_until_parked();
+    let tree = vcx.update(|win, _| win.debug_a11y_tree_json()).expect("a11y tree");
+    for text in ["Olive Archive", "Quarterly figures 2019", "The 2019 ledger closes"] {
+        assert!(tree.contains(text), "row shows {text:?}");
+    }
+
+    // Open it (selecting it is enough in the split layout): the thread comes
+    // through the provider and the reader shows its body.
+    vcx.simulate_keystrokes("enter");
+    wait(&view, vcx, "the reader's card", |_| riffle_app::reader::states().iter().any(|s| s.borrow().cards.len() == 1));
+    let raw_gets = w.mock("a").requests().into_iter().filter(|r| r.path.ends_with("/messages/old-m") && r.query.contains("format=raw")).count();
+    assert_eq!(raw_gets, 1, "the body came from the provider once");
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        vcx.executor().advance_clock(live::POLL);
+        vcx.update(|win, _| win.refresh());
+        vcx.run_until_parked();
+        let tree = vcx.update(|win, _| win.debug_a11y_tree_json()).expect("a11y tree");
+        if tree.contains("41,200") {
+            break;
+        }
+        assert!(Instant::now() < until, "the body text never reached the screen: {tree}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}

@@ -129,3 +129,14 @@ pub fn utc_minute(ms: i64) -> String {
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, rem % 3600 / 60)
 }
+
+/// Threads fetched from a provider for search results the mailbox does not
+/// hold (07: older mail found on the server). The reader shows them like
+/// synced threads; nothing here is written to the store.
+#[derive(Default)]
+pub struct RemoteThreads {
+    pub threads: HashMap<riffle_core::ids::ThreadId, Vec<Message>>,
+    pub raw: HashMap<(AccountId, MessageId), Vec<u8>>,
+    /// Threads being fetched, so one open asks once.
+    pub fetching: std::collections::HashSet<riffle_core::ids::ThreadId>,
+}

@@ -230,6 +230,17 @@ pub fn deliver_into(a: &mut SearchArea, w: &mut WindowModel, q: &str, m: &Merge)
     a.merges.insert(q.to_string(), m.clone());
 }
 
+/// The current search view's result rows by thread (the row data for
+/// threads the mailbox does not hold).
+pub fn view_hits(w: &mut WindowModel) -> std::collections::HashMap<ThreadId, source::Hit> {
+    with_area::<SearchArea, _>(w, |a, w| hits_of(a, w)).unwrap_or_default()
+}
+
+/// [`view_hits`] with the area in hand.
+pub fn hits_of(a: &SearchArea, w: &WindowModel) -> std::collections::HashMap<ThreadId, source::Hit> {
+    a.query_of(&w.view).and_then(|q| a.results.get(&q)).map(|l| l.rows.iter().map(|h| (h.thread.clone(), h.clone())).collect()).unwrap_or_default()
+}
+
 /// Autocomplete's data from every account: senders and recipients, labels
 /// and account names (REQ-SRC-09).
 pub fn vocabulary(mb: &crate::state::mailbox::Mailbox) -> Vocabulary {
@@ -295,6 +306,11 @@ impl Area for SearchArea {
                     }
                     self.retries.push((q, a.to_string()));
                 }
+            }
+            // Opening a result the mailbox never synced fetches it (07).
+            "riffle.open" | "riffle.open_in_window" if matches!(w.view, View::Search(_)) => {
+                live::open_remote_from(self, w);
+                return false;
             }
             "riffle.search.load_more" => {
                 live::load_more(self);

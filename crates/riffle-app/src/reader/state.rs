@@ -48,6 +48,9 @@ pub struct ReaderShared {
     pub quit_hook: bool,
     /// Each window's reader state (see [`crate::reader::states`]).
     pub windows: Vec<std::rc::Weak<RefCell<ReaderState>>>,
+    /// Threads fetched from a provider for search results that are not in
+    /// the synced mailbox (`search::live::open_remote`).
+    pub remote: super::source::RemoteThreads,
 }
 
 impl ReaderShared {
@@ -77,6 +80,7 @@ impl ReaderShared {
             export_dir,
             mark_read: MarkRead::default(),
             dark_default: DarkToggle::default(),
+            remote: Default::default(),
             scale: 2.0,
             width: 640,
             deadline: RENDER_DEADLINE,
@@ -324,12 +328,18 @@ impl ReaderState {
         self.thread = thread.clone();
         let Some(thread) = thread else { return vec![] };
         let sh = shared();
+        // A search result that never synced: the thread the provider sent.
+        let messages = if messages.is_empty() { sh.borrow().remote.threads.get(&thread).cloned().unwrap_or_default() } else { messages };
         let unread: Vec<bool> = messages.iter().map(|m| m.is_unread()).collect();
         let plan = layout(&unread);
         {
             let s = sh.borrow();
             for (m, st) in messages.iter().zip(&plan.cards) {
-                let raw = s.source.raw_for(&m.account_id, &m.id).unwrap_or_else(|| synthesise(m));
+                let raw = s
+                    .source
+                    .raw_for(&m.account_id, &m.id)
+                    .or_else(|| s.remote.raw.get(&(m.account_id.clone(), m.id.clone())).cloned())
+                    .unwrap_or_else(|| synthesise(m));
                 let parsed = ParsedMessage::parse(&raw);
                 let mismatch = riffle_mime::metadata::reply_to_mismatch(&parsed.headers);
                 self.cards.push(Card {

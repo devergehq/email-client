@@ -31,7 +31,7 @@ use super::SearchArea;
 use futures::channel::mpsc::{unbounded, UnboundedSender};
 
 use futures::StreamExt;
-use riffle_core::ids::AccountId;
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,10 +54,22 @@ pub trait Backend {
     fn fts(&self, _query: &Node, _accounts: &[AccountId]) -> Vec<Hit> {
         vec![]
     }
+    /// Fetch one result thread through its account's provider, for a row
+    /// the synced mailbox does not hold. `None` when the account has no
+    /// provider.
+    fn fetch_thread(&self, _account: &AccountId, _thread: &ThreadId) -> Option<futures::future::BoxFuture<'static, Result<Fetched, String>>> {
+        None
+    }
     /// Milliseconds since the epoch.
     fn now_ms(&self) -> i64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
     }
+}
+
+/// A thread fetched for the reader: its messages and their raw sources.
+pub struct Fetched {
+    pub messages: Vec<riffle_core::mail::Message>,
+    pub raw: Vec<(MessageId, Vec<u8>)>,
 }
 
 /// A control message to a running search.
@@ -136,6 +148,8 @@ pub fn ensure_all(cx: &mut gpui::App) {
             if super::area(&mut v.model, |s, w| s.ensure_live(w)).unwrap_or(false) {
                 cx.notify();
             }
+            // The selected row may be one the mailbox never synced.
+            open_remote(&mut v.model);
         });
     }
 }
@@ -332,4 +346,53 @@ pub fn refresh_count(area: &mut SearchArea, name: &str, _why: Trigger) {
             }
         })
         .detach();
+}
+
+/// The focused search row is a thread the synced mailbox does not hold:
+/// fetch it through its account's provider on the runtime, and hand it to the
+/// reader on the UI thread. True when a fetch started.
+pub fn open_remote(w: &mut crate::views::main::model::WindowModel) -> bool {
+    super::area(w, |a, w| open_remote_from(a, w)).unwrap_or(false)
+}
+
+/// [`open_remote`] with the window's search area in hand.
+pub fn open_remote_from(a: &SearchArea, w: &mut crate::views::main::model::WindowModel) -> bool {
+    let Some(d) = driver() else { return false };
+    // The area is detached from `w` here, so read the focused row from it.
+    let Some(hit) = a.query_of(&w.view).and_then(|q| a.results.get(&q)).and_then(|l| l.rows.get(w.cursor)).cloned() else { return false };
+    let (account, thread) = (hit.account, hit.thread);
+    if w.shared.borrow().mailbox.thread(&thread).is_some() || crate::reader::remote_known(&thread) {
+        return false;
+    }
+    let Some(fut) = d.backend.fetch_thread(&account, &thread) else { return false };
+    crate::reader::shared().borrow_mut().remote.fetching.insert(thread.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Fetched, String>>();
+    let _ = crate::integration::runtime::spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    d.acx
+        .spawn(async move |cx| loop {
+            cx.background_executor().timer(POLL).await;
+            let (got, done) = drain(&rx);
+            if let Some(r) = got {
+                match r {
+                    Ok(f) => {
+                        let raw = f.raw.into_iter().map(|(id, b)| (account.clone(), id, b)).collect();
+                        crate::reader::remote_arrived(thread.clone(), f.messages, raw);
+                    }
+                    Err(e) => {
+                        eprintln!("riffle: fetching a search result: {e}");
+                        crate::reader::remote_failed(&thread);
+                    }
+                }
+                let _ = cx.update(|cx| cx.refresh_windows());
+                break;
+            }
+            if done {
+                crate::reader::remote_failed(&thread);
+                break;
+            }
+        })
+        .detach();
+    true
 }

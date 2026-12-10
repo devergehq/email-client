@@ -166,3 +166,35 @@ pub fn raw_mode_label(m: RawMode) -> &'static str {
         RawMode::Decoded => "Decoded",
     }
 }
+
+/// A provider thread arrived for a search result: keep it, and make every
+/// reader already showing that thread (with nothing to show) load it.
+pub fn remote_arrived(thread: riffle_core::ids::ThreadId, messages: Vec<riffle_core::mail::Message>, raw: Vec<(riffle_core::ids::AccountId, riffle_core::ids::MessageId, Vec<u8>)>) {
+    {
+        let sh = shared();
+        let mut s = sh.borrow_mut();
+        s.remote.fetching.remove(&thread);
+        for (a, id, bytes) in raw {
+            s.remote.raw.insert((a, id), bytes);
+        }
+        s.remote.threads.insert(thread.clone(), messages);
+    }
+    for st in states() {
+        let mut st = st.borrow_mut();
+        if st.thread.as_ref() == Some(&thread) && st.cards.is_empty() {
+            st.thread = None;
+        }
+    }
+}
+
+/// A provider fetch failed: a later open may try again.
+pub fn remote_failed(thread: &riffle_core::ids::ThreadId) {
+    shared().borrow_mut().remote.fetching.remove(thread);
+}
+
+/// Whether the reader holds, or is fetching, `thread` from a provider.
+pub fn remote_known(thread: &riffle_core::ids::ThreadId) -> bool {
+    let sh = shared();
+    let s = sh.borrow();
+    s.remote.threads.contains_key(thread) || s.remote.fetching.contains(thread)
+}
