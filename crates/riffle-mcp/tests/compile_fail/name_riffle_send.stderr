@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `riffle_send`
+ --> tests/compile_fail/name_riffle_send.rs:3:5
+  |
+3 | use riffle_send::GmailSendProvider;
+  |     ^^^^^^^^^^^ use of unresolved module or unlinked crate `riffle_send`
+  |
+  = help: if you wanted to use a crate named `riffle_send`, use `cargo add riffle_send` to add it to your `Cargo.toml`

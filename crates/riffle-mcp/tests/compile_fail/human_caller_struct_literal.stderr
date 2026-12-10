@@ -1,0 +1,5 @@
+error[E0451]: field `_private` of struct `HumanCaller` is private
+ --> tests/compile_fail/human_caller_struct_literal.rs:3:46
+  |
+3 |     let _forged = riffle_core::HumanCaller { _private: () };
+  |                                              ^^^^^^^^ private field
