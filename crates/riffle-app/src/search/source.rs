@@ -72,8 +72,8 @@ pub trait SearchSource: Send + Sync {
 /// Gmail over its REST API.
 pub struct GmailSource {
     pub account: AccountId,
-    provider: Arc<GmailProvider>,
-    http: reqwest::Client,
+    pub(crate) provider: Arc<GmailProvider>,
+    pub(crate) http: reqwest::Client,
 }
 
 #[derive(Deserialize, Default)]
@@ -136,7 +136,16 @@ impl GmailSource {
         }
     }
 
-    async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, SearchError> {
+    /// A bearer token for the account (refreshing as needed).
+    pub(crate) async fn token(&self) -> Result<String, SearchError> {
+        self.provider.credentials().access_token(&self.http, self.provider.endpoints()).await.map_err(|e| match e {
+            riffle_gmail::oauth::TokenError::Auth(f) => SearchError { kind: ErrorKind::Auth, reason: format!("{f:?}") },
+            riffle_gmail::oauth::TokenError::Offline(s) => SearchError { kind: ErrorKind::Offline, reason: s },
+            other => SearchError { kind: ErrorKind::Other, reason: format!("{other:?}") },
+        })
+    }
+
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, SearchError> {
         let mut retried = false;
         loop {
             let token = self

@@ -6143,6 +6143,9 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "mail-parser",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "reqwest",
  "riffle-core",
  "riffle-gmail",
@@ -6162,6 +6165,7 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "url",
+ "zeroize",
  "zip",
 ]
 

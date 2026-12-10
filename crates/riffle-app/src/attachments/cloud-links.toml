@@ -1,0 +1,105 @@
+# File-share URL patterns (06 "Large files and cloud links", REQ-ATT-20).
+# Matched against a link's real href; redirects are never followed. A link to
+# any other path on these services is not a cloud chip.
+#
+# host: exact host, or "*.suffix" for a subdomain.
+# path: a prefix of the path; "{id}" is one non-empty segment; "*" anything.
+# query: a query parameter that must be present.
+
+[[pattern]]
+service = "Google Drive"
+host = "drive.google.com"
+path = "/file/d/{id}"
+[[pattern]]
+service = "Google Drive"
+host = "drive.google.com"
+path = "/open"
+query = "id"
+[[pattern]]
+service = "Google Drive"
+host = "drive.google.com"
+path = "/drive/folders/{id}"
+
+[[pattern]]
+service = "Google Docs"
+host = "docs.google.com"
+path = "/document/d/{id}"
+[[pattern]]
+service = "Google Docs"
+host = "docs.google.com"
+path = "/spreadsheets/d/{id}"
+[[pattern]]
+service = "Google Docs"
+host = "docs.google.com"
+path = "/presentation/d/{id}"
+[[pattern]]
+service = "Google Docs"
+host = "docs.google.com"
+path = "/forms/d/{id}"
+
+[[pattern]]
+service = "OneDrive"
+host = "1drv.ms"
+path = "/{id}/{id}"
+[[pattern]]
+service = "OneDrive"
+host = "onedrive.live.com"
+path = "/"
+query = "resid"
+[[pattern]]
+service = "OneDrive"
+host = "onedrive.live.com"
+path = "/"
+query = "cid"
+[[pattern]]
+service = "OneDrive"
+host = "onedrive.live.com"
+path = "/redir"
+
+[[pattern]]
+service = "SharePoint"
+host = "*.sharepoint.com"
+path = "/:{id}:/"
+[[pattern]]
+service = "SharePoint"
+host = "*-my.sharepoint.com"
+path = "/personal/{id}"
+
+[[pattern]]
+service = "Dropbox"
+host = "www.dropbox.com"
+path = "/s/{id}"
+[[pattern]]
+service = "Dropbox"
+host = "www.dropbox.com"
+path = "/scl/fi/{id}"
+[[pattern]]
+service = "Dropbox"
+host = "www.dropbox.com"
+path = "/scl/fo/{id}"
+[[pattern]]
+service = "Dropbox"
+host = "www.dropbox.com"
+path = "/sh/{id}"
+
+[[pattern]]
+service = "Box"
+host = "app.box.com"
+path = "/s/{id}"
+[[pattern]]
+service = "Box"
+host = "*.app.box.com"
+path = "/s/{id}"
+[[pattern]]
+service = "Box"
+host = "app.box.com"
+path = "/file/{id}"
+
+[[pattern]]
+service = "WeTransfer"
+host = "we.tl"
+path = "/t-"
+[[pattern]]
+service = "WeTransfer"
+host = "wetransfer.com"
+path = "/downloads/{id}"
