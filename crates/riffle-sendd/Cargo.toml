@@ -3,6 +3,10 @@ name = "riffle-sendd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Gmail send-later helper (D33, D85): the executable of RiffleSendHelper.app. Links riffle-send, never riffle-mcp."
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "riffle-sendd"
@@ -11,4 +15,12 @@ path = "src/main.rs"
 [dependencies]
 riffle-core = { path = "../riffle-core" }
 riffle-send = { path = "../riffle-send" }
-riffle-store = { path = "../riffle-store" }
+riffle-platform = { path = "../riffle-platform" }
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+
+[dev-dependencies]
+riffle-core = { path = "../riffle-core", features = ["test-support"] }
+riffle-send = { path = "../riffle-send", features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -15,7 +15,6 @@ riffle-mime = { path = "../riffle-mime" }
 async-trait = "0.1"
 base64 = "0.22"
 futures = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -33,3 +32,9 @@ bytes = { version = "1", optional = true }
 async-trait = "0.1"
 riffle-gmail = { path = ".", features = ["test-support"] }
 tokio = { version = "1", features = ["full", "test-util"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }

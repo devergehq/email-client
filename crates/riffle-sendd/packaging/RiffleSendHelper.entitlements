@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Entitlements for RiffleSendHelper.app (REQ-PLT-27). keychain-access-groups must equal
+     Riffle.app's value; both are authorised by each bundle's own Developer ID provisioning
+     profile. $(TeamIdentifierPrefix) is "<TeamID>." at signing time. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.application-identifier</key>
+	<string>$(TeamIdentifierPrefix)com.devergehq.riffle.sendhelper</string>
+	<key>com.apple.developer.team-identifier</key>
+	<string>$(TeamIdentifier)</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(TeamIdentifierPrefix)com.devergehq.riffle.shared</string>
+	</array>
+</dict>
+</plist>

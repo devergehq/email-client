@@ -1,0 +1,5 @@
+error[E0599]: no method named `send` found for reference `&dyn Provider` in the current scope
+ --> tests/compile_fail/dyn_provider_send.rs:3:22
+  |
+3 |     let _ = provider.send(msg);
+  |                      ^^^^ method not found in `&dyn Provider`
