@@ -1,0 +1,435 @@
+//! Reader state without GPUI: the cards of the open thread, their opened
+//! bodies, and the panels (metadata, raw source, link confirmation, "Open in
+//! browser" warning). The view in `crate::views::reader` only draws this and
+//! turns clicks into calls here.
+
+use super::source::{synthesise, BodySource, MemorySource};
+use riffle_core::ids::{MessageId, ThreadId};
+use riffle_mime::metadata::MetadataPanel;
+use riffle_mime::raw::{RawMode, RawSource};
+use riffle_mime::trust::ProviderBoundary;
+use riffle_mime::ParsedMessage;
+use riffle_provider::model::ProviderKind;
+use riffle_render::darkmode::DarkToggle;
+use riffle_render::export::BrowserExport;
+use riffle_render::fetch::{Fetcher, HttpFetcher};
+use riffle_render::links::{classify, LinkAction};
+use riffle_render::reader::{Body, OpenedBody, ReaderSettings, Services};
+use riffle_render::readstate::{MarkRead, ReadTracker};
+use riffle_render::remote::{RemoteChoice, RemotePolicy, TrackerList};
+use riffle_render::render::{BlitzEngine, Bitmap, HtmlEngine, RENDER_DEADLINE};
+use riffle_render::thread::{layout, CardState};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Reader collaborators shared by every window of the app.
+pub struct ReaderShared {
+    pub source: Box<dyn BodySource>,
+    pub policy: RemotePolicy,
+    pub trackers: TrackerList,
+    pub engine: Box<dyn HtmlEngine>,
+    pub fetcher: Box<dyn Fetcher>,
+    /// The REQ-SEC-07 per-session directory "Open in browser" writes to.
+    pub export_dir: PathBuf,
+    pub export: BrowserExport,
+    /// `inbox.mark_read` (REQ-RDR-29).
+    pub mark_read: MarkRead,
+    /// Default of the Original/Adapted toggle (REQ-RDR-14).
+    pub dark_default: DarkToggle,
+    /// Bitmap scale (2.0 on Retina).
+    pub scale: f32,
+    /// Body layout width in logical px.
+    pub width: u32,
+    pub deadline: Duration,
+    pub boundary: ProviderBoundary,
+    /// The on-quit cleanup has been registered with the app.
+    pub quit_hook: bool,
+    /// Each window's reader state (see [`crate::reader::states`]).
+    pub windows: Vec<std::rc::Weak<RefCell<ReaderState>>>,
+}
+
+impl ReaderShared {
+    fn new() -> Self {
+        let root = super::export_root();
+        // At launch, delete whatever a previous session left behind (REQ-RDR-32).
+        let _ = riffle_render::export::wipe_session_dir(&root);
+        let export_dir = root.join(std::process::id().to_string());
+        Self {
+            source: Box::new(MemorySource::default()),
+            policy: RemotePolicy::default(),
+            trackers: TrackerList::bundled(),
+            engine: Box::new(BlitzEngine),
+            fetcher: Box::new(HttpFetcher::default()),
+            export: BrowserExport::new(export_dir.clone()),
+            export_dir,
+            mark_read: MarkRead::default(),
+            dark_default: DarkToggle::default(),
+            scale: 2.0,
+            width: 640,
+            deadline: RENDER_DEADLINE,
+            boundary: ProviderBoundary::for_kind(ProviderKind::Gmail),
+            quit_hook: false,
+            windows: Vec::new(),
+        }
+    }
+}
+
+thread_local! {
+    static SHARED: Rc<RefCell<ReaderShared>> = Rc::new(RefCell::new(ReaderShared::new()));
+}
+
+/// The app's reader collaborators (GPUI runs on one thread).
+pub fn shared() -> Rc<RefCell<ReaderShared>> {
+    SHARED.with(Rc::clone)
+}
+
+/// One card of the open thread.
+pub struct Card {
+    pub id: MessageId,
+    pub state: CardState,
+    pub parsed: ParsedMessage,
+    pub sender: String,
+    pub snippet: String,
+    pub date_ms: i64,
+    /// `Reply-To` names another domain than `From` (REQ-RDR-24).
+    pub reply_to_mismatch: bool,
+    pub body: Option<OpenedBody>,
+    pub toggle: DarkToggle,
+    /// Bumped whenever the body re-renders; the view caches its image by it.
+    pub generation: u64,
+    pub bitmap: Option<Bitmap>,
+    pub text: Option<String>,
+}
+
+/// The raw source view (REQ-RDR-25).
+pub struct RawView {
+    pub card: usize,
+    pub source: RawSource,
+    pub mode: RawMode,
+}
+
+/// What a click asks the GPUI layer to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    None,
+    /// Hand to the default browser.
+    OpenUrl(String),
+    /// Open Riffle compose for a `mailto:`.
+    Compose(String),
+    /// Redraw only.
+    Redraw,
+}
+
+/// The reader of one window.
+#[derive(Default)]
+pub struct ReaderState {
+    pub thread: Option<ThreadId>,
+    pub cards: Vec<Card>,
+    /// The focused card (REQ-RDR-01).
+    pub focus: usize,
+    /// `H` (REQ-RDR-19).
+    pub metadata: bool,
+    pub raw: Option<RawView>,
+    /// A lookalike link waiting for confirmation (REQ-RDR-17).
+    pub confirm: Option<LinkAction>,
+    /// "Open in browser" warning showing for this card (REQ-RDR-32).
+    pub export_warning: Option<usize>,
+    pub last_export: Option<PathBuf>,
+    pub tracker: Option<ReadTracker>,
+    /// The appearance bodies were opened in.
+    pub dark: Option<bool>,
+    /// Number of bitmap paints (each a full Blitz paint): a redraw that reuses
+    /// the cached image does not add one.
+    pub paints: u64,
+}
+
+fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
+    ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline }
+}
+
+fn services(s: &ReaderShared) -> Services<'_> {
+    Services { engine: s.engine.as_ref(), fetcher: s.fetcher.as_ref(), trackers: &s.trackers }
+}
+
+impl Card {
+    fn invalidate(&mut self) {
+        self.generation += 1;
+        self.bitmap = None;
+        self.text = None;
+    }
+
+    fn open(&mut self, dark: bool) {
+        if self.body.is_none() {
+            let sh = shared();
+            let s = sh.borrow();
+            let b = OpenedBody::open(&self.parsed, &settings(&s, dark), &s.policy, &services(&s));
+            self.toggle = s.dark_default;
+            self.body = Some(b);
+            self.invalidate();
+        }
+    }
+
+    pub fn is_html(&self) -> bool {
+        matches!(self.body.as_ref().map(|b| &b.body), Some(Body::Html(_)))
+    }
+
+    /// The body's text in document order, for AccessKit (REQ-RDR-28).
+    pub fn body_text(&mut self) -> String {
+        if let Some(t) = &self.text {
+            return t.clone();
+        }
+        let t = match self.body.as_mut().map(|b| &mut b.body) {
+            Some(Body::Html(r)) => r.text(),
+            Some(Body::Simplified(d)) => d.text(),
+            Some(Body::Plain(blocks)) => plain_paragraphs(blocks).into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(" "),
+            None => String::new(),
+        };
+        self.text = Some(t.clone());
+        t
+    }
+}
+
+/// Plain-text blocks flattened to (quote depth, text) paragraphs.
+pub fn plain_paragraphs(blocks: &[riffle_mime::text::TextBlock]) -> Vec<(usize, String)> {
+    use riffle_mime::text::TextBlock;
+    let mut out = Vec::new();
+    for b in blocks {
+        match b {
+            TextBlock::Body(ps) => out.extend(ps.iter().map(|p| (p.quote_depth, p.text.clone()))),
+            TextBlock::Quote { attribution, paragraphs } => {
+                if let Some(a) = attribution {
+                    out.push((0, a.clone()));
+                }
+                out.extend(paragraphs.iter().map(|p| (p.quote_depth.max(1), p.text.clone())));
+            }
+        }
+    }
+    out
+}
+
+impl ReaderState {
+    /// Show `thread` (no-op when it is already shown). Returns the ids of
+    /// the messages the read tracker marks read now.
+    pub fn show(&mut self, thread: Option<ThreadId>, messages: Vec<riffle_core::mail::Message>, dark: bool, now: Instant) -> Vec<String> {
+        if self.thread == thread {
+            return vec![];
+        }
+        if let Some(t) = self.tracker.as_mut() {
+            t.thread_closed();
+        }
+        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), ..ReaderState::default() };
+        self.thread = thread.clone();
+        let Some(thread) = thread else { return vec![] };
+        let sh = shared();
+        let unread: Vec<bool> = messages.iter().map(|m| m.is_unread()).collect();
+        let plan = layout(&unread);
+        {
+            let s = sh.borrow();
+            for (m, st) in messages.iter().zip(&plan.cards) {
+                let raw = s.source.raw(&m.id).unwrap_or_else(|| synthesise(m));
+                let parsed = ParsedMessage::parse(&raw);
+                let mismatch = riffle_mime::metadata::reply_to_mismatch(&parsed.headers);
+                self.cards.push(Card {
+                    id: m.id.clone(),
+                    state: *st,
+                    parsed,
+                    sender: m.from.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| m.from.email.clone()),
+                    snippet: m.snippet.clone(),
+                    date_ms: m.date_ms,
+                    reply_to_mismatch: mismatch,
+                    body: None,
+                    toggle: s.dark_default,
+                    generation: 0,
+                    bitmap: None,
+                    text: None,
+                });
+            }
+        }
+        self.focus = plan.focus;
+        for c in self.cards.iter_mut().filter(|c| c.state == CardState::Expanded) {
+            c.open(dark);
+        }
+        let setting = sh.borrow().mark_read;
+        let tracker = self.tracker.get_or_insert_with(|| ReadTracker::new(setting));
+        let expanded_unread: Vec<String> = self
+            .cards
+            .iter()
+            .zip(&unread)
+            .filter(|(c, u)| **u && c.state == CardState::Expanded)
+            .map(|(c, _)| c.id.to_string())
+            .collect();
+        tracker.thread_opened(thread.as_str(), &expanded_unread, now).into_iter().map(|c| c.message_id).collect()
+    }
+
+    /// The app's appearance changed: re-open the expanded bodies in it.
+    pub fn set_dark(&mut self, dark: bool) {
+        if self.dark == Some(dark) {
+            return;
+        }
+        let first = self.dark.is_none();
+        self.dark = Some(dark);
+        if first {
+            return;
+        }
+        for c in self.cards.iter_mut().filter(|c| c.body.is_some()) {
+            c.body = None;
+            c.open(dark);
+        }
+    }
+
+    /// Messages the "After 2 s" setting marks read now.
+    pub fn tick(&mut self, now: Instant) -> Vec<String> {
+        self.tracker.as_mut().map(|t| t.tick(now).into_iter().map(|c| c.message_id).collect()).unwrap_or_default()
+    }
+
+    pub fn focused(&mut self) -> Option<&mut Card> {
+        self.cards.get_mut(self.focus)
+    }
+
+    /// Expand a collapsed card (click on its line).
+    pub fn expand(&mut self, i: usize, dark: bool) {
+        if let Some(c) = self.cards.get_mut(i) {
+            c.state = CardState::Expanded;
+            c.open(dark);
+            self.focus = i;
+        }
+    }
+
+    /// Paint a card's whole body into its bitmap, once per generation.
+    pub fn ensure_bitmap(&mut self, i: usize) -> Option<&Bitmap> {
+        let c = self.cards.get_mut(i)?;
+        if c.bitmap.is_none() {
+            if let Some(Body::Html(r)) = c.body.as_mut().map(|b| &mut b.body) {
+                let h = r.height();
+                if let Ok(b) = r.paint(0.0, h) {
+                    c.bitmap = Some(b);
+                    self.paints += 1;
+                }
+            }
+        }
+        self.cards.get(i)?.bitmap.as_ref()
+    }
+
+    /// A click at a logical point inside card `i`'s body (REQ-RDR-17, REQ-RDR-18).
+    pub fn click(&mut self, i: usize, x: f32, y: f32) -> Effect {
+        self.focus = i;
+        let Some(c) = self.cards.get_mut(i) else { return Effect::None };
+        let Some(Body::Html(r)) = c.body.as_mut().map(|b| &mut b.body) else { return Effect::None };
+        let Some(hit) = r.link_at(x, y) else { return Effect::None };
+        self.link(i, &hit.href, &hit.text)
+    }
+
+    /// Route a link through the link handler; the renderer never navigates.
+    pub fn link(&mut self, i: usize, href: &str, text: &str) -> Effect {
+        match classify(href, text) {
+            LinkAction::Open(u) => Effect::OpenUrl(u),
+            LinkAction::Compose(m) => Effect::Compose(m),
+            c @ LinkAction::Confirm { .. } => {
+                self.confirm = Some(c);
+                Effect::Redraw
+            }
+            LinkAction::ExpandQuotes => {
+                self.with_body(i, |b, p, s| b.expand_quotes(p, s));
+                Effect::Redraw
+            }
+            LinkAction::Ignore => Effect::None,
+        }
+    }
+
+    /// The user confirmed (true) or cancelled the lookalike link.
+    pub fn resolve_confirm(&mut self, open: bool) -> Effect {
+        match self.confirm.take() {
+            Some(LinkAction::Confirm { url, .. }) if open => Effect::OpenUrl(url),
+            _ => Effect::Redraw,
+        }
+    }
+
+    fn with_body(&mut self, i: usize, f: impl FnOnce(&mut OpenedBody, &mut RemotePolicy, &Services)) {
+        let sh = shared();
+        let mut s = sh.borrow_mut();
+        let s = &mut *s;
+        let svc = Services { engine: s.engine.as_ref(), fetcher: s.fetcher.as_ref(), trackers: &s.trackers };
+        if let Some(c) = self.cards.get_mut(i) {
+            if let Some(b) = c.body.as_mut() {
+                f(b, &mut s.policy, &svc);
+                c.invalidate();
+            }
+        }
+    }
+
+    /// A banner choice: loads in place, without reopening (REQ-RDR-11).
+    pub fn choose(&mut self, i: usize, choice: RemoteChoice) {
+        self.with_body(i, |b, p, s| b.choose(choice, p, s));
+    }
+
+    /// Bring card `i`'s Original/Adapted toggle to `t` (REQ-RDR-14).
+    pub fn set_toggle(&mut self, i: usize, t: DarkToggle) {
+        if self.cards.get(i).is_some_and(|c| c.toggle != t && c.body.is_some()) {
+            self.with_body(i, |b, p, s| b.set_dark_toggle(t, p, s));
+            self.cards[i].toggle = t;
+        }
+    }
+
+    /// Show the text/plain part of a multipart message (REQ-RDR-15).
+    pub fn show_plain(&mut self, i: usize, on: bool) {
+        self.with_body(i, |b, p, s| b.show_plain(on, p, s));
+    }
+
+    /// The metadata panel for the focused card (REQ-RDR-19 to 24).
+    pub fn metadata_panel(&self) -> Option<MetadataPanel> {
+        let c = self.cards.get(self.focus)?;
+        let sh = shared();
+        let s = sh.borrow();
+        Some(MetadataPanel::build(&c.parsed.headers, &s.boundary, &s.source.local_auth(&c.id), &s.source.facts(&c.id)))
+    }
+
+    /// `⌥⌘U`: open or close the raw source of the focused card (REQ-RDR-25).
+    pub fn toggle_raw(&mut self) {
+        if self.raw.is_some() {
+            self.raw = None;
+        } else if let Some(c) = self.cards.get(self.focus) {
+            self.raw = Some(RawView { card: self.focus, source: RawSource::from_bytes(c.parsed.raw.clone()), mode: RawMode::Decoded });
+        }
+    }
+
+    pub fn set_raw_mode(&mut self, mode: RawMode) {
+        if let Some(r) = self.raw.as_mut() {
+            r.mode = mode;
+        }
+    }
+
+    /// "Open in browser" on card `i`: warn first, then export (REQ-RDR-32).
+    pub fn open_in_browser(&mut self, i: usize) -> Effect {
+        let sh = shared();
+        if sh.borrow().export.needs_warning() {
+            self.export_warning = Some(i);
+            return Effect::Redraw;
+        }
+        self.export(i)
+    }
+
+    pub fn accept_export_warning(&mut self, accept: bool) -> Effect {
+        let Some(i) = self.export_warning.take() else { return Effect::Redraw };
+        if !accept {
+            return Effect::Redraw;
+        }
+        shared().borrow_mut().export.accept_warning();
+        self.export(i)
+    }
+
+    fn export(&mut self, i: usize) -> Effect {
+        let Some(b) = self.cards.get(i).and_then(|c| c.body.as_ref()) else { return Effect::None };
+        let Some(html) = b.sanitized().map(|s| s.html.clone()) else { return Effect::None };
+        let cids = b.cids().clone();
+        match shared().borrow_mut().export.export(&html, &cids) {
+            Ok(p) => {
+                let url = format!("file://{}", p.display());
+                self.last_export = Some(p);
+                Effect::OpenUrl(url)
+            }
+            Err(_) => Effect::Redraw,
+        }
+    }
+}
