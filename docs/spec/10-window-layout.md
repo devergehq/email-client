@@ -104,8 +104,8 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 
 ## Multiple windows
 
-- **File › New Viewer Window** (`riffle.window.new_viewer`; no key in 09, see Cross-file dependencies) opens another main window with its own view, selection and column widths. It shares the account and sync state.
-- **Open Thread in New Window** (`riffle.open_in_window`, or double-click a row) opens a reader-only thread window. Triage keys work in it. After `E` (Done) the thread window closes, and focus returns to the window it came from.
+- **File › New Viewer Window** (`riffle.window.new_viewer`, `Cmd-Alt-N` in 09) opens another main window with its own view, selection and column widths. It shares the account and sync state.
+- **Open Thread in New Window** (`riffle.open_in_window`, `Alt-Enter` in 09's List context, or double-click a row) opens a reader-only thread window. Triage keys work in it. After `E` (Done) the thread window closes, and focus returns to the window it came from.
 - **No in-app tabs, and native window tabbing is disabled** (`NSWindow.allowsAutomaticWindowTabbing = false`). See Decisions.
 - **State restoration:** on relaunch Riffle restores every open viewer window, thread window and compose window: frame, view, selection and draft content (compose state comes from the local draft store, so this works even offline).
 
@@ -118,7 +118,7 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 
 ## Footer: shortcut and status bar
 
-The footer is 28 pt, coloured `bg.sidebar`, and on by default (View › Show Shortcut Bar, command `riffle.view.footer`; it has no key in 09). It has two halves:
+The footer is 28 pt, coloured `bg.sidebar`, and on by default (View › Show Shortcut Bar, command `riffle.view.shortcut_bar`, `Cmd-Alt-/` in 09). It has two halves:
 
 - **Left, context shortcuts:** 4–7 key hints for the focused pane, read from the live keymap (KEY), so a rebound key shows its new binding. Sidebar, list, reader, compose and palette each have their own set. Hints are clickable and run the action.
 - **Right, status:**
@@ -142,13 +142,13 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
 | **Provider error** | Banner at top of list | `banner.warning` (13: `text.primary` and a `warning.text` icon on `bg.warning.tint`): "Gmail returned an error for Deverge (503). Retrying in 20 s." with Retry and Details buttons | `riffle.sync_now` (`Cmd-Shift-N` in 09) retries now |
 | **Rate limited** | Same `banner.warning` | "Gmail rate limit for Deverge: sync paused 60 s" | none |
 | **Offline** | Footer badge plus a one-line list banner | "Offline: actions are queued and will sync when you're back." Cached mail stays readable; Done, Star and label changes apply locally and queue; Send queues to the outbox with a visible count | All triage keys |
-| **Auth expired** | Account row in the sidebar (`⚠ auth`), plus a banner when that account's mail is in view | `banner.critical` (13: `text.primary` and a `critical.text` icon on `bg.critical.tint`): "Acme's sign-in expired. Press ⏎ to re-authenticate." The rest of the accounts keep syncing | `⏎` on the banner, or `Mailbox › Re-authenticate` |
+| **Auth expired** | Account row in the sidebar (`⚠ auth`), plus a banner when that account's mail is in view | `banner.critical` (13: `text.primary` and a `critical.text` icon on `bg.critical.tint`): "Acme's sign-in expired. Press ⏎ to re-authenticate." The rest of the accounts keep syncing | `riffle.reauth_account`: `R` or `⏎` on the focused banner (reached with `Ctrl-Tab`), `Shift-R` from the list or reader (09), or Mailbox › Account › Re-authenticate |
 | **Account sync disabled** | Sidebar | Account row dimmed with the label "paused" | none |
 
 ## Focus and keyboard
 
 - One pane has focus at a time, shown by the selected row using `bg.row.selected` (focused) or `bg.row.selected.inactive` (unfocused) from APP.
-- `riffle.focus_next_pane` / `riffle.focus_previous_pane` (`Ctrl-Tab` / `Ctrl-Shift-Tab` in 09; `F6` / `Shift+F6` on Windows) cycle sidebar → list → reader. `Esc` (`riffle.back`) in the reader returns focus to the list.
+- `Ctrl-Tab` and `Ctrl-Shift-Tab` (`riffle.focus_next_pane` / `riffle.focus_previous_pane` in 09; Windows `F6` / `Shift+F6`) cycle focus between the visible panes: sidebar → list → reader → account banner when one is showing. `Esc` (`riffle.back`) in the reader returns focus to the list.
 - `Tab` / `Shift-Tab` in the list are 09's next/previous split (Important ↔ Other), and everywhere else `Tab` keeps its Full Keyboard Access meaning (09's conflict table). 10 binds neither.
 - Focus never sits on an invisible pane; collapsing a pane moves its focus to the list.
 - An HTML body rendered by an embedded web view (if the RDR spike chooses WKWebView) must hand single-key shortcuts back to GPUI. See Limitations.
@@ -202,7 +202,7 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
   Acceptance: Start an inline reply with text and one attachment, press ⇧⌘O: a compose window opens with identical text, the cursor at the same offset, and the attachment present; the inline composer is gone.
 - **REQ-WIN-09** Closing a compose window or inline reply that has content saves a Gmail draft without a confirmation prompt; closing an empty one discards it.
   Acceptance: Type one word in a new compose window and press ⌘W: no dialog appears, and the draft is visible in Gmail web's Drafts within one sync interval.
-- **REQ-WIN-10** File › New Viewer Window opens an independent main window, and Open Thread in New Window (`riffle.open_in_window`, or double-click a row) opens a reader-only thread window in which triage keys work.
+- **REQ-WIN-10** File › New Viewer Window opens an independent main window, and Open Thread in New Window (`riffle.open_in_window`, `⌥⏎` in 09, or double-click a row) opens a reader-only thread window in which triage keys work.
   Acceptance: Open a thread window, press `E`: the thread is Done in Gmail, the thread window closes, and the originating window regains focus.
 - **REQ-WIN-11** Riffle disables native window tabbing and offers no in-app tabs.
   Acceptance: View › Show Tab Bar does not appear, and the Window menu has no Merge All Windows item.
@@ -224,8 +224,8 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
   Acceptance: With accounts ME and DEV in view and ACME's token revoked, clearing Important while Other has 48 threads shows "Important", "Nothing here", "ME synced <time>", "DEV synced <time>", "ACME: sign-in expired" and "Other has 48 · G O", and no illustration; pressing `G O` opens Other. Clearing Starred shows the same lines without the pointer.
 - **REQ-WIN-20** On relaunch Riffle restores every open viewer, thread and compose window with its frame, view, selection and draft content, and moves any window frame that is less than 50 % on-screen onto the main display.
   Acceptance: With two viewers and one compose window open, quit, relaunch: all three reappear with the same content; after unplugging the external display, the windows that were on it open on the built-in display.
-- **REQ-WIN-21** `riffle.focus_next_pane` and `riffle.focus_previous_pane` (`⌃Tab` and `⌃⇧Tab` in 09) cycle focus between the visible panes, and the focused pane's selection uses the focused selection colour while the others use the inactive colour; `Tab` in the list remains 09's next split.
-  Acceptance: Pressing `⌃Tab` from the list moves focus to the reader, and the list row's background changes from `bg.row.selected` to `bg.row.selected.inactive`; pressing `Tab` in the list moves from Important to Other and leaves focus in the list.
+- **REQ-WIN-21** `Ctrl-Tab` and `Ctrl-Shift-Tab` (Windows `F6` / `Shift+F6`; commands `riffle.focus_next_pane` and `riffle.focus_previous_pane` in 09) cycle focus between the visible panes, and the focused pane's selection uses the focused selection colour while the others use the inactive colour; `Tab` in the list remains 09's next split.
+  Acceptance: Pressing `Ctrl-Tab` from the list moves focus to the reader (on Windows, `F6` does the same), and the list row's background changes from `bg.row.selected` to `bg.row.selected.inactive`; pressing `Tab` in the list moves from Important to Other and leaves focus in the list.
 - **REQ-WIN-22** The sidebar lists exactly 03's views in 03's order (Inbox, Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed when shipped, Muted, Screened Out), then Agent Drafts when the MCP server is on, then a Searches section, then accounts, each with a disclosure that reveals its provider folders and labels.
   Acceptance: With one saved search and three accounts, the sidebar rows read in that order with no "Critical", "Notifications" (top-level) or "Feed" row; expanding DEV shows Drafts, Sent, All Mail, Spam, Trash and its labels, and clicking DEV's Sent opens DEV's Sent mail.
 - **REQ-WIN-23** When the current view is filtered to one or more accounts, the list segment of the toolbar shows each account's short label and colour dot in a token with a `×` button beside the view title, the window title includes the labels, and clicking `×` clears the filter.
@@ -235,10 +235,8 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
 
 | File | What 10 needs |
 |---|---|
-| 09 | Add `riffle.open_in_window` (Open Thread in New Window) with `Opt-Enter` in List and Reader, and run its conflict check (WIN review finding 5). Until it lands, the command is reachable by double-click, the palette and File › Open Thread in New Window, with no key. |
-| 09 | Register `riffle.window.new_viewer` (New Viewer Window) and `riffle.view.footer` (Show/Hide Shortcut Bar) as named commands; 10 needs no key for them. |
-| 09 | Go to commands for the inbox views 03 lists that have no chord yet (Inbox, Other › Notifications, Other › Marketing, Snoozed, Muted, Screened Out, All Mail), so the empty-state pointer can show a key for every view (REQ-TRI-44). |
-| 13 | Done in this revision: `toolbar.height` 52 pt in every density; `chip.critical`, `banner.critical`, `banner.warning`. |
+| 09 | Done in 09's final table: `riffle.open_in_window` (`Alt-Enter`), `riffle.window.new_viewer` (`Cmd-Alt-N`), `riffle.view.shortcut_bar` (`Cmd-Alt-/`), pane focus on `Ctrl-Tab` / `Ctrl-Shift-Tab`, and a go-to chord for every inbox view. Still open: 09 has no command for Screened Out (`riffle.go_to.screened_out`), so that view opens from the sidebar and the palette only. |
+| 13 | Done in this revision: `toolbar.height` 52 pt in every density (D96); `chip.critical`, `banner.critical`, `banner.warning`. |
 
 ## References
 

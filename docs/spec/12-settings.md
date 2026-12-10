@@ -17,7 +17,7 @@ Riffle adds two things a developer wants:
 
 - Opened by `riffle.settings` (`Cmd-,` in 09; Riffle › Settings…). It is a single window: opening it again focuses the existing one.
 - 680 pt fixed width, with the height fitted to the pane. A toolbar row holds the ten pane icons with labels. The last pane is remembered.
-- A search field (focused by clicking it, or `Cmd-F` while the Settings window is key) filters controls across all panes and highlights matches, as macOS System Settings does.
+- A search field at the top of the window (focused when Settings opens) filters controls across all panes and highlights matches, as macOS System Settings does.
 - Changes apply immediately and are written to `~/Library/Application Support/Riffle/settings.json` (Windows: `%APPDATA%\Riffle\settings.json`).
 - A **Restore Defaults** button at the bottom of each pane resets that pane only.
 - Controls use the macOS settings form layout: right-aligned labels in a 220 pt column, controls on the left of the right column, and help text in `text.secondary` below the control.
@@ -104,7 +104,7 @@ The left column is a Table of accounts (colour dot, short label, address, status
 
 ### 4. Agents & MCP
 
-Built from 08's model (clients made by a human, 08's nine scope names, per-client write budget, one global pause) and 15's transports (D30). Nothing here can grant a send capability; there is no send scope (D32).
+Built from 08's model (clients made by a human, 08's nine scope names, per-client write budget and read limits, one global pause) and 15's transports (D30). 08 owns every limit and scope name; this pane mirrors its values exactly (D56). Nothing here can grant a send capability; there is no send scope (D32).
 
 **Server and transports**
 
@@ -124,8 +124,9 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 | Scopes (per client) | Checkboxes: `read:meta`, `read:body`, `read:headers`, `read:raw`, `read:rules`, `write:labels`, `write:triage`, `write:drafts`, `write:summaries` | `read:meta`, `read:body`, `read:headers` | `mcp.clients[].scopes`; 08's names, so 15's `label` / `triage` / `draft` shorthand maps to `write:labels`, `write:triage` and `write:drafts` |
 | Allowed accounts (per client) | Checkbox per account | on for Mine and administered accounts; **off** for client accounts | `mcp.clients[].accounts`. A client account can be ticked only if its consent record allows agent access (15, D4) |
 | Regenerate token… | Button (per client) | | Reopening a client never shows its old token; this is the only token action. Confirms, then shows the new token once and invalidates the old one |
-| Write budget (per client) | Two steppers: write calls per minute 1–600; message changes per hour 10–6000 | 60 per minute (15 REQ-SEC-22); 600 per hour (REQ-AGT-17) | `mcp.clients[].budget_per_min`, `mcp.clients[].budget_per_hour`. Hitting either pauses that client's writes (`rate_limited`) until a human resumes it here |
-| Messages per call | Info | "100 per write call; list calls up to 100, events up to 500" | 08's fixed limits (REQ-AGT-14, the tool table); not configurable |
+| Write budget (per client) | Two steppers: write calls per minute 1–600; message changes per hour 10–6000 | 60 write calls per minute (15 REQ-SEC-22); 600 message changes per hour (REQ-AGT-17) | `mcp.clients[].budget_per_min`, `mcp.clients[].budget_per_hour`. Hitting either pauses that client's writes (`-32011` `rate_limited`) until a human resumes it here; its reads continue |
+| Read limits (per client) | Two steppers: read calls per minute 10–1200; message bodies per hour 100–20000 | 120 read calls per minute; 2,000 message bodies per hour (REQ-AGT-17, 15 REQ-SEC-33) | `mcp.clients[].read_calls_per_min`, `mcp.clients[].bodies_per_hour`. A read over either returns `-32012` `read_rate_limited` and is audited; writes are unaffected |
+| Max messages per tool call | Stepper 1–100 | 50 | `mcp.max_batch` (D56); 100 is 08's hard ceiling for write calls (REQ-AGT-14), so no value above 100 can be set |
 | Remove client… | Button (per client, destructive) | | revokes the token; audit entries stay |
 
 **Global controls**
@@ -158,9 +159,9 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Shortcut preset | Popup: Riffle / Superhuman | Riffle | `base_keymap` = `riffle` (09's two presets, D20) |
+| Shortcut preset | Popup: Riffle / Superhuman | Riffle | `keyboard.preset` = `riffle` \| `superhuman` (09's key name and its two presets, D20) |
 | Single-key shortcuts | Toggle | on | `keyboard.single_keys`; off leaves only ⌘ shortcuts |
-| Chord timeout (`G` then `I`) | Slider 1000–2500 ms, 100 ms steps | 1500 ms | `keyboard.chord_timeout_ms` (09's chord window; 09 D6 rejects 1000 ms as the default) |
+| Chord timeout (`G` then `I`) | Slider 1000–2500 ms, 100 ms steps | 1500 ms | `keyboard.chord_timeout_ms` (09's 1,500 ms chord window for `G` and `Shift-C`; 09 D6 rejects 1000 ms as the default, and the range keeps 1000 ms as the shortest choice) |
 | Show shortcut bar | Toggle | on | `view.footer` (mirrors View › Show Shortcut Bar, command `riffle.view.footer`) |
 | Show shortcuts in tooltips | Toggle | on | `keyboard.tooltips` |
 | Shortcuts | Table with search: command, binding, conflict marker; click a binding to record a new one | the preset's map | saved to `keymap.json` as overrides only |
@@ -337,6 +338,8 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: Choosing "Always from this domain" in the reader adds a Domain row; removing it blocks images again on the next open; opening a message with `Disposition-Notification-To` under the defaults shows no prompt and sends nothing.
 - **REQ-SET-23** General has a menu bar extra toggle (on while Keep running is on) and an attachment cache size (default 5 GB).
   Acceptance: On a fresh install the menu bar shows the Riffle status item and the cache popup reads 5 GB; turning Keep running off removes the status item and disables its toggle.
+- **REQ-SET-25** Agents & MCP shows 08's limits with 08's defaults: per client, write budget 60 write calls a minute and 600 message changes an hour, read limits 120 read calls a minute and 2,000 message bodies an hour; and Max messages per tool call 1–100, default 50; scope checkboxes use exactly 08's nine `read:*` / `write:*` names.
+  Acceptance: On a fresh install a new client shows 60, 600, 120 and 2,000, and Max messages per tool call shows 50 and cannot be set above 100; with defaults, `bob`'s 121st `get_thread` in one minute returns `-32012` `read_rate_limited` while a `mark_done` in the same minute succeeds, and its 601st message change in an hour pauses its writes with `-32011`; the scope checkboxes read `read:meta`, `read:body`, `read:headers`, `read:raw`, `read:rules`, `write:labels`, `write:triage`, `write:drafts`, `write:summaries`.
 - **REQ-SET-24** Undo history accepts 50–500 actions (default 50) and the undo toast defaults to five seconds.
   Acceptance: The Undo history stepper cannot go below 50 or above 500; with defaults, running Done shows the toast for 5 s.
 
@@ -346,7 +349,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 |---|---|
 | 14 | REQ-PLT-07 asks for notification permission "when the user first turns notifications on". With Critical banners on by default (D37), 12 asks once after the first account is added (D93); REQ-PLT-07's statement and Acceptance should say that. |
 | 15 | REQ-SEC-19 names scopes `label`, `triage` and `draft`; it should use 08's `write:labels`, `write:triage` and `write:drafts` (SET review finding 3). |
-| 09 | No new bindings. 12 uses `base_keymap`, the `riffle` and `superhuman` presets and the 1,500 ms chord window as 09 defines them. |
+| 09 | No new bindings. 12 uses `keyboard.preset`, the `riffle` and `superhuman` presets and the 1,500 ms chord window as 09 defines them. 09's "Changes other files must make" gives the slider range as 500–2000 ms; 12 uses 1000–2500 ms as the SET review requires (D6 rejects a 1000 ms default, so a 500 ms setting is not offered). 09 should restate the range to match. |
 
 ## References
 
