@@ -302,6 +302,7 @@ Shown between Message and Window, as in Apple Mail (D90). Compose writes Markdow
 | Keyboard Shortcuts | `riffle.shortcuts` | ⌘/ | `?` | always; opens the Keyboard Shortcuts Overlay |
 | Connect an Agent (MCP Guide) | `riffle.help.mcp` † | | | always |
 | What's New in Riffle | `riffle.help.whats_new` † | | | always |
+| Use Riffle with Your Phone | `riffle.help.phone` † | | | always; explains pairing with the Gmail mobile app, Riffle's mobile companion (REQ-USR-20, D125) |
 | — | | | | |
 | Report an Issue… | `riffle.report_issue` † | | | always; pre-fills app version and OS, never mail content |
 | Export Diagnostics… | `riffle.export_diagnostics` † | | | always; logs with addresses and subjects redacted (SEC) |
@@ -554,7 +555,7 @@ Every ⌘ shortcut, single key and chord in this file is a binding in 09's table
 | `riffle.compose.spellcheck_toggle`, `riffle.compose.quote_increase`, `riffle.compose.quote_decrease` | Edit › Spelling, Format › Quote Level |
 | `riffle.window.viewer` | Window › Message Viewer |
 | `riffle.forward_as_attachment`, `riffle.redirect`, `riffle.unsubscribe`, `riffle.rule_from_message`, `riffle.copy_sender` | Message, message row |
-| `riffle.about`, `riffle.check_updates`, `riffle.settings.accounts`, `riffle.make_default_mail_app`, `riffle.account.add`, `riffle.sync_account`, `riffle.toggle_offline`, `riffle.mark_all_read`, `riffle.done_all_in_view`, `riffle.search.save`, `riffle.search.edit_saved`, `riffle.rules`, `riffle.empty_trash`, `riffle.empty_spam`, `riffle.account.resync`, `riffle.account.toggle_sync`, `riffle.account.remove`, `riffle.sync_status`, `riffle.help`, `riffle.help.mcp`, `riffle.help.whats_new`, `riffle.report_issue`, `riffle.export_diagnostics` | App, File, Mailbox, Help |
+| `riffle.about`, `riffle.check_updates`, `riffle.settings.accounts`, `riffle.make_default_mail_app`, `riffle.account.add`, `riffle.sync_account`, `riffle.toggle_offline`, `riffle.mark_all_read`, `riffle.done_all_in_view`, `riffle.search.save`, `riffle.search.edit_saved`, `riffle.rules`, `riffle.empty_trash`, `riffle.empty_spam`, `riffle.account.resync`, `riffle.account.toggle_sync`, `riffle.account.remove`, `riffle.sync_status`, `riffle.help`, `riffle.help.mcp`, `riffle.help.whats_new`, `riffle.help.phone`, `riffle.report_issue`, `riffle.export_diagnostics` | App, File, Mailbox, Help |
 
 **For other files.**
 

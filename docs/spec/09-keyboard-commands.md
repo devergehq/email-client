@@ -350,6 +350,7 @@ Under D29 every command id lives in this file. The commands below have **no defa
 | `riffle.help` | Riffle Help | 11 › Help | |
 | `riffle.help.mcp` | Connect an Agent (MCP Guide) | 11 › Help | |
 | `riffle.help.whats_new` | What's New in Riffle | 11 › Help | |
+| `riffle.help.phone` | Use Riffle with Your Phone | 11 › Help | |
 | `riffle.make_default_mail_app` | Make Riffle the Default Mail App | 11 › App menu | |
 | `riffle.mark_all_read` | Mark All as Read in View | 11 › Mailbox | |
 | `riffle.redirect` | Redirect… | 11 › Message | |
