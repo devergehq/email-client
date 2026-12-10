@@ -6170,7 +6170,6 @@ dependencies = [
  "mail-parser",
  "pulldown-cmark",
  "riffle-core",
- "riffle-gmail",
  "riffle-mime",
  "riffle-platform",
  "riffle-provider",
