@@ -14,6 +14,7 @@
 //! - The **decrypt directory** for hand-offs ([`decrypt`], REQ-SEC-07/37).
 //! - **Account wipe** ([`wipe`], REQ-SEC-29/30).
 
+pub mod attachments;
 pub mod blob;
 pub mod decrypt;
 pub mod keys;
@@ -123,7 +124,8 @@ pub struct Store {
     writer: Writer,
     readers: Mutex<Vec<Connection>>,
     blobs: BlobCache,
-    _lock: WriterLock,
+    /// `None` when the caller holds the lock and lends it ([`Store::open_under_lock`]).
+    _lock: Option<WriterLock>,
 }
 
 impl Store {
@@ -145,6 +147,18 @@ impl Store {
     /// the lock first, then opens the queue). A second `flock` from the same
     /// process on a new descriptor would conflict with the first.
     pub fn open_with_lock(paths: StorePaths, secrets: &dyn SecretStore, lock: WriterLock) -> Result<Store, StoreError> {
+        Self::open_inner(paths, secrets, Some(lock))
+    }
+
+    /// Open while the caller holds `writer.lock` and keeps it: riffle-sendd's
+    /// `run` takes the lock, lends it to the queue opener, and drops the
+    /// queue before the lock. The borrow is the proof the lock is held; the
+    /// caller must drop the store before releasing the lock.
+    pub fn open_under_lock(paths: StorePaths, secrets: &dyn SecretStore, _held: &WriterLock) -> Result<Store, StoreError> {
+        Self::open_inner(paths, secrets, None)
+    }
+
+    fn open_inner(paths: StorePaths, secrets: &dyn SecretStore, lock: Option<WriterLock>) -> Result<Store, StoreError> {
         std::fs::create_dir_all(&paths.data_dir)?;
         blob::set_mode(&paths.data_dir, 0o700)?;
         std::fs::create_dir_all(&paths.cache_dir)?;
@@ -285,6 +299,48 @@ impl Store {
                 }
             }
             Ok(out)
+        })
+    }
+
+    /// Write a message as sync cached it (row and labels), without touching
+    /// a body already indexed: the FTS row is created from the headers and
+    /// snippet only when none exists, so a later full-body index is kept.
+    /// Creates a placeholder account row if the account is not registered
+    /// yet (the app's `upsert_account` fills it in), so a synced message
+    /// always has a row for its sync-time verdict (REQ-SEC-14).
+    pub fn upsert_synced_message(&self, m: &Message) -> Result<(), StoreError> {
+        let m = m.clone();
+        self.writer.transaction(move |tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO accounts (id,email,display_name,provider,ownership,state_storage,screener_on)
+                 VALUES (?1,'','','gmail','mine','on_account',0)",
+                params![m.account_id.as_str()],
+            )?;
+            write_message(tx, &m)?;
+            let indexed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM message_fts WHERE rowid=(SELECT rowid FROM messages WHERE account_id=?1 AND id=?2))",
+                params![m.account_id.as_str(), m.id.as_str()],
+                |r| r.get(0),
+            )?;
+            if !indexed {
+                search::index_message(tx, &m, &m.snippet, "")?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Delete one message, its labels, search entry and attachment rows
+    /// (sync saw it deleted at the provider).
+    pub fn delete_message(&self, account: &AccountId, id: &MessageId) -> Result<bool, StoreError> {
+        let (a, i) = (account.clone(), id.clone());
+        self.writer.transaction(move |tx| {
+            tx.execute(
+                "DELETE FROM message_fts WHERE rowid=(SELECT rowid FROM messages WHERE account_id=?1 AND id=?2)",
+                params![a.as_str(), i.as_str()],
+            )?;
+            tx.execute("DELETE FROM attachments WHERE account_id=?1 AND message_id=?2", params![a.as_str(), i.as_str()])?;
+            tx.execute("DELETE FROM message_labels WHERE account_id=?1 AND message_id=?2", params![a.as_str(), i.as_str()])?;
+            Ok(tx.execute("DELETE FROM messages WHERE account_id=?1 AND id=?2", params![a.as_str(), i.as_str()])? > 0)
         })
     }
 
