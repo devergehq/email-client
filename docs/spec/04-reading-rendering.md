@@ -16,9 +16,22 @@ The developer's view is the fourth property, and the one no other client offers:
 
 ## The thread view
 
-A thread is drawn as a vertical stack of message cards, oldest at the top, the newest expanded and in focus. Read messages above the newest are collapsed to a single line (sender, a snippet, date). Quoted history inside a message ("On Tue, X wrote:" blocks, Gmail's `gmail_quote` div, Outlook's `divRplyFwdMsg`) is collapsed behind a "…" control, because in a thread the quoted text repeats the card above it.
+A thread is drawn as a vertical stack of message cards, oldest at the top. Which cards open expanded, and where focus lands, follows one rule:
+
+- **No unread messages:** the newest message is expanded and focused; every earlier message is collapsed to a single line (sender, a snippet, date).
+- **One or more unread messages:** every unread message is expanded, the newest message is expanded whether read or not, and focus goes to the **oldest unread** message, so reading starts where Patrick left off. Read messages other than the newest are collapsed. Quoted history inside a message ("On Tue, X wrote:" blocks, Gmail's `gmail_quote` div, Outlook's `divRplyFwdMsg`) is collapsed behind a "…" control, because in a thread the quoted text repeats the card above it.
 
 Each card has a header (sender with account colour, recipients, date, labels as chips), the body, the attachment strip (see `06-attachments.md`), and, when an agent has produced one, a summary block above the body.
+
+### Read state
+
+Read state is Gmail's `UNREAD` label, so the Gmail iOS app agrees with Riffle (VISION: no local-only triage state). The rule is set by the Settings control `inbox.mark_read` (`12-settings.md`: "When opened", "After 2 s in reader", "Manually"; default **When opened**):
+
+- **When opened:** a message loses `UNREAD` when its card is expanded in the reader and the reader is showing that thread. Opening a thread therefore marks every expanded unread card read; collapsed cards keep their state.
+- **After 2 s in reader:** the same, but only once the thread has stayed open in the reader for 2,000 ms continuously. Moving to another thread before then leaves `UNREAD` in place.
+- **Manually:** opening never changes read state.
+
+Marking read is a label change like any other: it is pushed to the provider, recorded on the local undo stack, and `U` restores `UNREAD`. **Mark as unread** is `Shift-U` in the list and reader (`riffle.toggle_read`, `09-keyboard-commands.md`; menu item Mark as Unread `⇧⌘U`, `11-menus.md`). On a thread it adds `UNREAD` to the newest message, which is what Gmail does, so the thread counts as unread in the sidebar (REQ-TRI-28) and the Dock badge (REQ-TRI-29). After marking unread, the thread is not re-marked read until it is opened again.
 
 ## HTML rendering: the problem
 
@@ -41,7 +54,8 @@ Mitigations, to be proven in the spike:
 
 - **Overlay problem — snapshot swap.** When any GPUI overlay opens over the reading pane, Riffle calls `WKWebView.takeSnapshot`, paints the bitmap as a GPUI image at the same bounds, and hides the native view. When the overlay closes, the live view is shown again. The swap must complete within one frame budget so the user never sees a flash.
 - **Overlay problem — reserve the pane.** Overlays that do not need to cover the message (toasts, the undo bar) are positioned outside the reading pane's rectangle.
-- **Focus problem — keys back to Rust.** JavaScript is disabled for the email's own content, but Riffle injects one trusted user script in an isolated content world (`WKContentWorld`) that listens for `keydown` and posts every key that is not a text-selection or copy shortcut to Rust over a script message handler. Rust dispatches it through the same keymap as GPUI. The WebView is non-editable, so there is no text field in it that legitimately wants letter keys.
+- **Focus problem — keys back to Rust.** JavaScript is disabled for the email's own content, but Riffle injects one trusted user script in an isolated content world (`WKContentWorld`) that listens for `keydown` and posts every key that is not a text-selection or copy shortcut to Rust over a script message handler. Rust dispatches it through the same keymap as GPUI. The WebView is non-editable, so there is no text field in it that legitimately wants letter keys. Apple's WebKit headers confirm that app user scripts still run when `WKWebpagePreferences.allowsContentJavaScript` is `false`, so the design is sound in WebKit.
+- **How Riffle reaches those WebKit settings.** wry and gpui-component do not expose `WKContentWorld` or `allowsContentJavaScript`; wry's initialisation scripts and IPC handler run in the **page** world, where a hostile message could post to them. Riffle therefore does not use wry's script or IPC APIs at all. It takes the underlying `WKWebView` through wry's macOS extension (`WebViewExtMacOS`, which returns the objc2 `WKWebView`) and, through `objc2-web-kit`: sets `allowsContentJavaScript = false` on the configuration's default webpage preferences and again per navigation in the navigation delegate; adds the key script with `WKUserScript` `initWithSource:injectionTime:forMainFrameOnly:inContentWorld:` in a named world (`WKContentWorld.worldWithName("riffle")`); and registers the message handler with `addScriptMessageHandler:contentWorld:name:` for that world only, so the handler object does not exist in the page world. If a setting must be applied before the `WKWebView` is created and wry does not allow it, Riffle forks the thin gpui-component WebView element and constructs the `WKWebView` itself with objc2. The spike proves this with an explicit check (below).
 - **Focus problem — never keep focus.** After any click inside the message (to select text or follow a link), focus returns to the GPUI reader element on the next key that is not a selection shortcut.
 
 ### Option B — Blitz, an HTML/CSS renderer that draws in the GPUI scene
@@ -64,9 +78,19 @@ It is safe, fast and keyboard-native, and it renders a plain or lightly formatte
 
 ### Always: sanitise first, whichever engine draws
 
-All HTML passes through [ammonia](https://github.com/notriddle/ammonia), a whitelist sanitiser built on html5ever that guards against script injection, layout breaking and clickjacking ([ammonia README](https://docs.rs/crate/ammonia/4.1.2/source/README.md)), before any renderer sees it. The policy removes `script`, `iframe`, `object`, `embed`, `form`, `input`, `button`, `base`, `meta http-equiv=refresh`, event-handler attributes, and `javascript:` and `data:` URLs except `data:image/*`. Remote `src` and CSS `url()` references are rewritten to an internal `riffle-blocked:` scheme that only the remote-image policy can resolve. `cid:` references are rewritten to the local MIME part. MIME parsing uses [mail-parser](https://docs.rs/crate/mail-parser/latest), which flattens the MIME tree into text bodies, HTML bodies and attachments per RFC 8621.
+All HTML passes through [ammonia](https://github.com/notriddle/ammonia), a whitelist sanitiser built on html5ever that guards against script injection, layout breaking and clickjacking ([ammonia README](https://docs.rs/crate/ammonia/4.1.2/source/README.md)), before any renderer sees it. The policy removes `script`, `iframe`, `object`, `embed`, `form`, `input`, `button`, `base`, `meta http-equiv=refresh`, event-handler attributes, and `javascript:` URLs. `data:` URLs are removed except the raster image types `data:image/png`, `data:image/jpeg`, `data:image/gif` and `data:image/webp`; `data:image/svg+xml` is removed, because SVG can carry script, event handlers and external references, and Blitz, the fallback renderer and WebKit treat it differently. The same rule applies to `data:` URLs inside inline CSS. Remote `src` and CSS `url()` references are rewritten to an internal `riffle-blocked:` scheme that only the remote-image policy can resolve. `cid:` references are rewritten to the local MIME part. MIME parsing uses [mail-parser](https://docs.rs/crate/mail-parser/latest), which flattens the MIME tree into text bodies, HTML bodies and attachments per RFC 8621.
 
 In the WebView path, defence is layered: JavaScript is disabled for page content, a [WKContentRuleList](https://developer.apple.com/documentation/webkit/wkcontentrulelist.md) blocks every network load not on Riffle's allow list, and the navigation delegate cancels every navigation and hands the URL to the link handler.
+
+### The thread view with a WebView (Option A only)
+
+A native `NSView` is not clipped by GPUI's scroll containers or clip rectangles, so a thread of several HTML cards needs its own layout plan. Riffle uses **one `WKWebView` per expanded HTML card**, not one per thread. One WebView per thread was rejected because Riffle's card headers, attachment strips and agent summary blocks would then have to be drawn as HTML inside the email's rendering surface, which REQ-RDR-26 forbids.
+
+- **Clipping.** Every card WebView is a subview of a single container `NSView` that Riffle places exactly over the reader pane's rectangle, with `wantsLayer = true` and `masksToBounds = true`. AppKit clips the WebViews at the pane edges, so no email pixel draws over the sidebar, list, toolbar or footer.
+- **Card height.** The trusted script in the isolated world reports `document.documentElement.scrollHeight` on load and on every `ResizeObserver` change. Riffle sizes the WebView to that height (it never scrolls internally) and lays out the GPUI card around it; GPUI's scroll offset moves the WebViews' frames on each frame.
+- **WebView count.** WebViews are pooled. At most 8 are live: those intersecting the visible pane plus one screen above and below. A card leaving that window is replaced by its `takeSnapshot` bitmap drawn as a GPUI image, and its WebView returns to the pool. A collapsed card never holds a WebView.
+
+The week-one spike measures this with the 30-message thread (below).
 
 ### Week-one spike plan
 
@@ -75,7 +99,7 @@ Goal: pick the primary renderer with evidence, in five working days.
 **Corpus (day 1).** Export 20 real messages from Patrick's accounts as `.eml`, chosen to cover: a Stripe or Xero invoice; a GitHub review request; a GitHub Actions failure; a Google Workspace security alert; a DocuSign or contract notice; two marketing emails from different ESPs (Mailchimp, Customer.io); an Outlook-authored reply with `divRplyFwdMsg`; a newsletter with a dark-mode `prefers-color-scheme` block; a plain-text-only message; a `format=flowed` message; a message with `cid:` inline images; a right-to-left language message; a message over 1 MB of HTML; an AWS or Linear notification; a Superhuman-sent message; a calendar invite; a phishing sample from a public corpus; a message with a hidden prompt-injection span; a 30-message thread.
 
 **Harnesses (days 1–2).**
-- `spike-webview`: GPUI window, gpui-component WebView, the snapshot swap, the key-forwarding user script, the content rule list.
+- `spike-webview`: GPUI window, gpui-component WebView, the snapshot swap, the key-forwarding user script in an isolated content world (set through objc2 as above), the content rule list, and the pooled one-WebView-per-card thread layout.
 - `spike-blitz`: GPUI window, Blitz document rasterised to a texture drawn as a GPUI image, links hit-tested by Riffle.
 - Both read the same sanitised HTML from the same pipeline.
 
@@ -90,20 +114,32 @@ Goal: pick the primary renderer with evidence, in five working days.
 | Open time | Thread with 1 MB HTML from cache to first paint | ≤ 150 ms on an M1 |
 | Memory | 30 threads opened in sequence | Resident growth ≤ 150 MB, returns on close |
 | Accessibility | VoiceOver reads the body | Text reachable and in reading order |
+| Thread scroll | The 30-message thread with every card expanded, scrolled top to bottom and back at 120 Hz in a screen recording | No email pixel drawn outside the reader pane in any frame; each card's height within 1 px of its content height (no inner scroll bar, no cut-off text); live WebView count never above 8 (WebView only); resident growth ≤ 300 MB |
+| Script isolation | (WebView only) A corpus message whose inline script would set `document.title` and call `window.webkit.messageHandlers.riffle.postMessage` | Title unchanged (page JS off); the page-world call throws because the handler does not exist there; the isolated-world key script still posts `J` to Rust |
 | Windows | Builds and renders on Windows 11 | Builds; fidelity checked on 5 of the 20 |
 
+**Hard and waivable bars.** A candidate must meet every **hard** bar to be chosen: Fidelity, Overlay, Keys, Text selection, Accessibility, Thread scroll and (for WebView) Script isolation. These protect REQ-RDR-06, REQ-RDR-07, REQ-RDR-28 and REQ-RDR-30 to REQ-RDR-31; a renderer that fails one would break a requirement on day one. **Open time**, **Memory** and **Windows** are waivable: a candidate that misses one can still be chosen, but the spike document records the measured value, the reason for the waiver, and the follow-up that brings it under the bar (REQ-RDR-09 still applies to the shipped build).
+
 **Decision rule (day 5).**
-1. If Blitz meets the fidelity bar, choose Blitz. It removes the overlay and focus problems by construction and gives identical rendering on macOS and Windows.
-2. Otherwise, if WebView meets the overlay and key bars with the mitigations, choose WebView, and keep the Blitz harness in the repo to re-run against each Blitz release.
-3. Otherwise, ship Option C (Riffle's own renderer) as the only renderer for MVP with an "Open in browser" action for the full original, and escalate.
+1. If Blitz meets every hard bar, choose Blitz (this is also the tie-break when both pass, D10). It removes the overlay and focus problems by construction and gives identical rendering on macOS and Windows.
+2. Otherwise, if WebView meets every hard bar with the mitigations, choose WebView, and keep the Blitz harness in the repo to re-run against each Blitz release.
+3. Otherwise, ship Option C (Riffle's own renderer) as the only renderer for MVP with an "Open in browser" action for the full original (REQ-RDR-32), and escalate.
 
 The result, the scores and the screenshots go in `docs/spikes/html-rendering.md`.
 
 ## Remote content
 
-Remote images and stylesheets are blocked by default. A banner above the body says how many remote resources were blocked and offers: load once, always load from this sender, always load from this domain. A per-account setting can allow remote content from contacts Patrick has written to.
+Every remote resource a message references is blocked by default: the full list in REQ-SEC-08 (`img`, CSS `url()`, `@import`, `@font-face`, `link rel=prefetch|preload|dns-prefetch`, `iframe`, `video`, `audio`, `object`), not only images and stylesheets. A banner above the body says how many remote resources were blocked and offers: load once, always load from this sender, always load from this domain. The banner also says, in one line, what loading costs (SEC D3): "Loading remote content tells the sender's servers your IP address and when you read this." A per-account setting can allow remote content from contacts Patrick has written to.
 
-When remote content is allowed, it is fetched by Riffle's Rust HTTP client (not by the renderer), with no cookies, no `Referer`, and a generic user agent, then handed to the renderer as local bytes. Images of 1×1 or 2×2 pixels, and images from known tracking hosts, are never fetched even when the sender is allowed; the banner counts them separately as "trackers blocked".
+When remote content is allowed, it is fetched by Riffle's Rust HTTP client (not by the renderer), with no cookies, no `Referer`, and a generic user agent, then handed to the renderer as local bytes.
+
+**Tracker rule.** Size is known only from what the HTML declares, because measuring an image would mean fetching it. Even when the sender is allowed, Riffle never fetches:
+
+1. an `img` whose declared `width` or `height` (HTML attribute, or inline `style` `width`/`height` in `px`) is **2 px or less**;
+2. an `img` hidden by inline CSS (`display:none`, `visibility:hidden`, `opacity:0`, or a declared `max-height`/`max-width` of 0) or inside an element hidden the same way;
+3. any URL whose host matches the bundled tracker list.
+
+An image with no declared size, from an allowed sender, on a host not on the list, **is fetched**. The banner counts the three blocked groups together as "trackers blocked". This rule is identical to REQ-SEC-10.
 
 ## Dark mode for HTML mail
 
@@ -119,6 +155,15 @@ A per-message toggle (and a setting for the default) switches between "Original"
 
 Plain-text parts are drawn natively in GPUI, with `format=flowed` (RFC 3676) reflowed, URLs linkified, and quoted lines (`>`) drawn as indented quote blocks. A per-message toggle shows the plain-text alternative of a multipart message instead of its HTML. If the HTML renderer fails or times out, the message falls back to Option C automatically and shows a small "simplified view" chip.
 
+## Open in browser
+
+"Open in browser" (message menu, and the fallback action when Option C is the only renderer) gives the full original a second engine. It is constrained because it leaves Riffle's protections behind:
+
+- **Location.** The file is written to the REQ-SEC-07 per-session temporary directory (mode `0700`), never beside the cache or in `/tmp`. It is plaintext by necessity, so it is deleted when Riffle quits and again at the next launch.
+- **Remote references stay blocked.** The exported file is the sanitised HTML with `riffle-blocked:` references left in place (a browser cannot resolve them), `cid:` images inlined as raster `data:` URLs, and a `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">` as the first element of `<head>`, so any remote reference the rewrite missed is refused by the browser too. If Patrick has already allowed remote content for this message, the export still blocks it; the browser is for layout, not for loading.
+- **Warning.** Before the first export of a session Riffle shows one line: "Links clicked in the browser skip Riffle's lookalike-link checks." with Open and Cancel.
+- The exported file carries the quarantine attribute like every file Riffle writes outside its cache (REQ-ATT-10).
+
 ## Links
 
 Every link click goes through Riffle's link handler. If the visible link text looks like a URL or domain and differs from the real target's domain, Riffle shows the real target and asks before opening. Hovering a link shows the full target in the footer. `mailto:` links open a Riffle compose window.
@@ -127,7 +172,8 @@ Every link click goes through Riffle's link handler. If the visible link text lo
 
 `H` opens a panel beside (or below, at narrow widths) the focused message. It is the developer's view:
 
-- **Authentication.** The `Authentication-Results` header (RFC 8601, [RFC Editor](https://www.rfc-editor.org/rfc/rfc8601)) written by the receiving provider, parsed into SPF, DKIM (one row per signature, with `d=` and `s=`), DMARC (with policy and alignment), and ARC. Each result shows pass, fail, softfail, neutral or none, with colour plus text. Gmail's own result is shown first, as VISION.md says; Riffle's local re-verification with `mail-auth` is shown beside it, and a disagreement is highlighted. Results from `Authentication-Results` headers whose `authserv-id` is not the account's own provider are shown as "claimed by sender", because RFC 8601 warns that these can be forged.
+- **Authentication.** The `Authentication-Results` header (RFC 8601, [RFC Editor](https://www.rfc-editor.org/rfc/rfc8601)) written by the receiving provider, parsed into SPF, DKIM (one row per signature, with `d=` and `s=`), DMARC (with policy and alignment), and ARC. Each result shows pass, fail, softfail, neutral or none, with colour plus text. Gmail's own result is shown first, as VISION.md says. Riffle's local re-verification with `mail-auth` covers **DKIM and DMARC alignment only** and is shown beside the provider's result, with a disagreement highlighted. SPF is not re-checked locally: it depends on the connecting IP and on DNS at delivery time, which only the receiving server saw, and DNS has often changed by the time the message is read (SEC D4). The SPF row shows the provider's verdict and the label "provider only".
+- **Which `Authentication-Results` header is trusted.** Matching on `authserv-id` alone is not enough, because a sender can put `Authentication-Results: mx.google.com; dkim=pass; dmarc=pass` into the message it sends. Riffle finds the **trust boundary**: the lowest (oldest) `Received` header added by the account's provider, identified by its `by` host matching the provider's receiving hosts (the per-provider host and `authserv-id` sets live in `02-accounts-providers.md`). Headers above that boundary were added by the provider; headers below it arrived with the message. The trusted result is the **topmost** `Authentication-Results` whose `authserv-id` is the provider's and which sits above the boundary. Every other `Authentication-Results` (a provider-id header below the boundary, a second provider-id header, or any foreign `authserv-id`) is shown in a collapsed "claimed by sender" group and never as the message's result. If no header qualifies, the panel says "No provider verdict" and shows only the local DKIM/DMARC result.
 - **Received chain.** One row per `Received` header, bottom-up (origin first), with host, IP, TLS version where stated, timestamp, and the delay from the previous hop. Hops of over 60 seconds are highlighted.
 - **Identity.** `Message-ID`, `In-Reply-To`, `References`, `Return-Path`, `Reply-To` (highlighted when its domain differs from `From`), `Sender`.
 - **Lists.** `List-Id`, `List-Unsubscribe` and `List-Unsubscribe-Post` (one-click unsubscribe), `Precedence`, `Auto-Submitted`, `Feedback-ID`.
@@ -138,7 +184,10 @@ Every value has a copy button.
 
 ## Raw source
 
-`⌥⌘U` (Apple Mail's shortcut for raw source) opens the raw RFC 5322 source, fetched with Gmail's `format=raw` on demand and cached. It is shown in a monospaced, read-only, searchable view with a toggle for "decoded" (quoted-printable and base64 text parts decoded) and "exact". "Save as .eml" writes the raw bytes.
+`⌥⌘U` (Apple Mail's shortcut for raw source) opens the raw RFC 5322 source, fetched with Gmail's `format=raw` on demand. Gmail returns it base64url-encoded in the `raw` field of the response; Riffle decodes it and the exact view shows those decoded bytes. It is shown in a monospaced, read-only, searchable view with a toggle for "decoded" (quoted-printable and base64 text parts decoded) and "exact".
+
+- **At rest.** The fetched raw source is cached encrypted under the SEC cache key (AES-256-GCM, the same protection as cached HTML and attachments, REQ-SEC-06). No plaintext copy is written to disk.
+- **Save as .eml** writes the decoded bytes to the location the user picks. The file carries the `com.apple.quarantine` attribute (and the Mark of the Web on Windows), like every file Riffle writes outside its cache (REQ-ATT-10), because a `.eml` can contain attachments.
 
 ## Agent summaries
 
@@ -153,16 +202,48 @@ An agent registered through MCP can attach a summary to a message or thread (`08
 | Remote content | Blocked by default; fetched by Riffle, never by the renderer | Load by default (Gmail web behaviour): leaks reading time and IP to trackers. A remote image proxy service: needs infrastructure Riffle does not run, and breaks the no-cloud principle. |
 | Dark mode | Three cases, no inverter | Always invert: breaks logos and branded colours. Always white: glaring in dark mode. |
 | Agent summaries | Plain text in a separate, labelled block | Inline rich text in the message: an agent summary could be mistaken for the sender's words, or carry a phishing link. |
-| Raw source | Fetched on demand | Storing raw source for every message: doubles the cache for a rarely used view. |
+| Raw source | Fetched on demand, cached encrypted | Storing raw source for every message: doubles the cache for a rarely used view. Caching it in plaintext: leaves full messages outside SEC D2's protection. |
+| Spike gating | Every hard bar must pass; open time, memory and Windows waivable with a recorded reason | Fidelity alone decides: a renderer could pass fidelity and break selection or VoiceOver. |
+| WebView thread layout (D63) | One WebView per expanded card, clipped by one container view, pooled to 8 | One WebView per thread: Riffle's card chrome and agent summaries would have to live inside the email's rendering surface. One WebView per card, unpooled: a 30-message thread holds 30 WebKit processes' worth of memory. |
+| Which Authentication-Results to trust (D62) | Topmost provider-id header above the provider's first `Received` hop; all others shown as "claimed by sender" | Match on `authserv-id` alone: a forged `mx.google.com` header passes. Ignore foreign headers entirely: hides evidence a developer wants to see. |
+| Local SPF (D61) | Not re-checked; provider verdict only, labelled | Local SPF against the first-hop IP: DNS has changed by read time, so a local "fail" would mostly be noise. |
+| Mark as read | Follows `inbox.mark_read` (default When opened), writes Gmail `UNREAD`, undoable | Local read state: breaks "Gmail is the source of truth". Never mark read: sidebar counts and the Dock badge would never fall. |
+| Tracker size (D67) | Declared `width` or `height` ≤ 2 px, CSS-hidden, or tracker-list host | Measuring real size: requires the fetch the rule exists to avoid. |
 
 ## Limitations and how they are overcome
 
-- **No renderer is perfect for Outlook-authored HTML.** Messages built for Word's engine use conditional comments and VML. Mitigation: the sanitiser keeps the non-MSO branch of conditional comments, and "Open in browser" writes the sanitised HTML to a temporary file and opens it in the default browser.
+- **No renderer is perfect for Outlook-authored HTML.** Messages built for Word's engine use conditional comments and VML. Mitigation: the sanitiser keeps the non-MSO branch of conditional comments, and "Open in browser" exports the message to the default browser under the rules in [Open in browser](#open-in-browser) below.
 - **WebView overlays (if WebView wins).** Mitigated by the snapshot swap; anything the swap cannot cover is placed outside the pane.
 - **Blitz maturity (if Blitz wins).** Mitigated by keeping the fallback renderer and the WebView harness, and by re-running the spike corpus against each Blitz release in CI.
 - **Remote images reveal the IP address once allowed.** Riffle has no proxy. Mitigation: the per-sender allow list keeps that exposure to chosen senders, and tracking pixels stay blocked.
-- **Authentication-Results can be forged by the sender.** Mitigation: only headers from the account's own provider's `authserv-id` are trusted; the local `mail-auth` check is shown beside it.
+- **Authentication-Results can be forged by the sender.** Mitigation: only the topmost provider-id header above the provider's first `Received` hop is trusted; everything else is shown as "claimed by sender"; the local `mail-auth` DKIM/DMARC check is shown beside it.
+- **Trackers with no declared size are fetched once remote content is allowed.** Size cannot be known without fetching. Mitigation: the bundled tracker host list, and the per-sender allow list that keeps the exposure to chosen senders.
+- **"Open in browser" leaves Riffle's link checks behind.** Mitigation: the CSP-locked export in a `0700` directory, deleted on quit, with a one-line warning.
 - **Windows rendering differs.** If WebView wins, Windows uses WebView2 (Chromium). Mitigation: the spike checks five messages on Windows; Blitz would remove the difference entirely.
+
+## Cross-file dependencies
+
+This file depends on statements in files being revised elsewhere. They must say exactly the following, or the two files disagree.
+
+**15-security-privacy.md (SEC)**
+
+1. **REQ-SEC-10 and D3 (tracker rule):** "Even when remote content is allowed, Riffle never fetches: an `img` whose declared `width` or `height` (HTML attribute or inline `px` style) is 2 px or less; an `img` hidden by inline CSS (`display:none`, `visibility:hidden`, `opacity:0`, or a declared zero `max-height`/`max-width`) or inside an element hidden that way; and any URL whose host is on the bundled tracker list. An image with no declared size from an allowed sender on a non-listed host is fetched." Replaces "1×1 or smaller".
+2. **REQ-SEC-13 and D4 (which header is trusted):** "The result comes only from the topmost `Authentication-Results` whose `authserv-id` belongs to the account's provider and which sits above the provider's first (lowest) `Received` hop. Every other `Authentication-Results`, including a same-id header below that hop and any foreign `authserv-id`, is shown under 'claimed by sender' and never as the result." Replaces "ignores any others present"; RDR-21 and SEC-13 then state the same behaviour.
+3. **D4 and REQ-SEC-14 (local re-verification):** DKIM and DMARC alignment only; SPF is never re-checked locally and shows the provider's verdict labelled "provider only". SEC already says this; it must not add local SPF.
+4. **REQ-SEC-06 and D2 (at rest):** the list of encrypted cache contents includes "cached raw RFC 5322 source" beside attachments and rendered HTML.
+5. **REQ-SEC-07 (decrypt directory):** the `0700` per-session directory also holds "Open in browser" exports; those files are deleted when Riffle quits and at the next launch (there is no viewer-close event for a browser).
+6. **REQ-SEC-08:** keeps its full resource list; REQ-RDR-10 cites it by ID, so any change to the list changes RDR-10.
+7. **D3 (IP disclosure):** the remote-content control's wording is "Loading remote content tells the sender's servers your IP address and when you read this.", as used in REQ-RDR-11.
+
+**02-accounts-providers.md (PRV)**
+
+1. For each provider, the set of `authserv-id` values its receiving servers write, and the host pattern of its receiving `Received` hops (Gmail: `authserv-id` `mx.google.com`, `by` hosts under `mx.google.com` / `google.com`), so REQ-RDR-21 can find the trust boundary. Where a provider writes no `authserv-id` (Microsoft 365 often omits it), PRV states how its header is recognised.
+
+**Other files (not under revision now)**
+
+- `12-settings.md`: `inbox.mark_read` already defines the three options and the "When opened" default used by REQ-RDR-29; no change.
+- `16-roadmap.md`: the week-one rendering spike includes the Thread scroll and Script isolation bars and the hard/waivable rule.
+- `09-keyboard-commands.md` / `11-menus.md`: `Shift-U` / `⇧⌘U` mark unread already exist; REQ-RDR-29 relies on them.
 
 ## References
 
@@ -176,21 +257,24 @@ An agent registered through MCP can attach a summary to a message or thread (`08
 - ammonia sanitiser: https://github.com/notriddle/ammonia
 - mail-parser: https://docs.rs/crate/mail-parser/latest
 - RFC 8601, Authentication-Results: https://www.rfc-editor.org/rfc/rfc8601
+- WKContentWorld: https://developer.apple.com/documentation/webkit/wkcontentworld — WKWebpagePreferences.allowsContentJavaScript: https://developer.apple.com/documentation/webkit/wkwebpagepreferences/allowscontentjavascript
+- objc2-web-kit `WKWebView`: https://docs.rs/objc2-web-kit/0.3.2/objc2_web_kit/struct.WKWebView.html — wry macOS backend on objc2: https://docs.rs/crate/wry/latest/source/src/wkwebview/mod.rs
+- Gmail `users.messages.get` (`format=raw`, base64url `raw` field): https://developers.google.com/gmail/api/reference/rest/v1/users.messages/get
 - Dark mode in HTML email: https://www.litmus.com/blog/the-ultimate-guide-to-dark-mode-for-email-marketers and https://www.freecodecamp.org/news/dark-mode-in-html-email-everything-you-need-to-know/
 - Native views above GL layers in other frameworks: https://forums.fusetools.com/t/render-fuse-element-on-top-of-webview/6301
 
 ## Requirements
 
-- **REQ-RDR-01** A thread opens as a stack of message cards with the newest expanded and focused, and earlier read messages collapsed to one line each.
-  Acceptance: Opening a 10-message thread with all read shows 9 one-line cards and 1 expanded card, with keyboard focus on the expanded card.
+- **REQ-RDR-01** A thread opens as a stack of message cards in which every unread message and the newest message are expanded, other read messages are collapsed to one line each, and focus goes to the oldest unread message, or to the newest message when none is unread.
+  Acceptance: Opening a 10-message thread with all read shows 9 one-line cards and 1 expanded card with focus on it; opening a 10-message thread with messages 7–10 unread shows 6 collapsed and 4 expanded cards with focus on message 7.
 - **REQ-RDR-02** Quoted history inside a message body (Gmail `gmail_quote`, Outlook `divRplyFwdMsg`, and `>`-prefixed plain text) is collapsed behind an expand control by default.
   Acceptance: For each of the three quote styles in the spike corpus, the quoted block is hidden on open and appears in full after activating the control.
 - **REQ-RDR-03** Every HTML body is sanitised with an allow-list policy before any renderer receives it, removing scripts, frames, forms, embeds, event-handler attributes and `javascript:` URLs.
-  Acceptance: A test message containing each of those constructs renders with none of them present in the HTML passed to the renderer, verified by a unit test on the sanitiser output.
+  Acceptance: A test message containing each of those constructs renders with none of them present in the HTML passed to the renderer, and an `img src="data:image/svg+xml,…"` (and the same URL in an inline CSS `background`) is removed while `data:image/png` is kept, verified by a unit test on the sanitiser output.
 - **REQ-RDR-04** No script contained in an email executes in any renderer.
   Acceptance: A message whose script would change the page title or post a network request produces no title change and no request in a network capture.
-- **REQ-RDR-05** The primary HTML renderer is chosen by the week-one spike using the corpus, criteria and decision rule in this file, and the result is recorded in `docs/spikes/html-rendering.md`.
-  Acceptance: The spike document exists with per-message fidelity scores for both harnesses, the overlay, key, timing and memory results, and the chosen renderer.
+- **REQ-RDR-05** The primary HTML renderer is chosen by the week-one spike using the corpus, criteria, hard and waivable bars, and decision rule in this file, and the result is recorded in `docs/spikes/html-rendering.md`.
+  Acceptance: The spike document exists with per-message fidelity scores and every table measurement for both harnesses, shows the chosen renderer meeting every hard bar (fidelity, overlay, keys, text selection, accessibility, thread scroll, and script isolation for WebView), and gives a recorded reason for any waived open-time, memory or Windows bar.
 - **REQ-RDR-06** While a message is displayed, `J`, `K`, `E`, `H` and `⌘K` reach Riffle's keymap on the first press, including immediately after the user clicks inside the message body.
   Acceptance: An automated UI test clicks inside the body then sends each key; each produces its Riffle action with no extra key press.
 - **REQ-RDR-07** The command palette, shortcut overlay and context menus are fully visible when they overlap the reading pane, with no flash on open or close.
@@ -199,12 +283,12 @@ An agent registered through MCP can attach a summary to a message or thread (`08
   Acceptance: Injecting a renderer error for one message shows its text in the simplified renderer with the chip visible, and other messages are unaffected.
 - **REQ-RDR-09** A thread whose HTML body is 1 MB or smaller reaches first paint within 150 ms from the local cache on an Apple M1.
   Acceptance: A benchmark over the spike corpus reports a p95 time to first paint of 150 ms or less on an M1 machine.
-- **REQ-RDR-10** Remote images and remote stylesheets are not requested when a message is opened, unless the sender or the sender's domain is on the allow list.
-  Acceptance: Opening a message with 10 remote images from a sender not on the allow list produces zero outbound requests in a network capture, and the banner reports 10 blocked.
-- **REQ-RDR-11** The remote-content banner offers "load once", "always from this sender" and "always from this domain", and each choice takes effect without reopening the message.
-  Acceptance: Choosing each option on a test message loads its images in place; reopening a second message from the same sender or domain loads images only for the persistent choices.
-- **REQ-RDR-12** Allowed remote resources are fetched by Riffle's own HTTP client with no cookies and no `Referer` header, and images of 2×2 pixels or smaller are never fetched.
-  Acceptance: A capture of an allowed message's image requests shows no `Cookie` or `Referer` header, and a 1×1 tracking image in the same message is not requested.
+- **REQ-RDR-10** No remote resource of any kind listed in REQ-SEC-08 (`img`, CSS `url()`, `@import`, `@font-face`, `link rel=prefetch|preload|dns-prefetch`, `iframe`, `video`, `audio`, `object`) is requested when a message is opened, unless the user loads it once or the sender or the sender's domain is on the allow list.
+  Acceptance: Opening a fixture from a sender not on the allow list that references 10 remote images plus one of each other listed resource type produces zero outbound requests in a network capture, and the banner reports every blocked resource.
+- **REQ-RDR-11** The remote-content banner offers "load once", "always from this sender" and "always from this domain", states that loading reveals the user's IP address and reading time to the sender's servers, and each choice takes effect without reopening the message.
+  Acceptance: The banner text contains the IP-address note; choosing each option on a test message loads its images in place; reopening a second message from the same sender or domain loads images only for the persistent choices.
+- **REQ-RDR-12** Allowed remote resources are fetched by Riffle's own HTTP client with no cookies and no `Referer` header, and the tracker rule is applied even for allowed senders: images with a declared `width` or `height` of 2 px or less, images hidden by inline CSS, and URLs on the bundled tracker list are never fetched, while images with no declared size from non-listed hosts are fetched.
+  Acceptance: On an allowed sender's fixture, a capture shows no `Cookie` or `Referer` header; an `img` with `width="1" height="1"`, one with `style="width:2px;height:2px"`, one with `style="display:none"` and one on a tracker-list host are not requested; an image with no declared size on another host is requested; and the banner reads "4 trackers blocked".
 - **REQ-RDR-13** In dark mode, a message that declares dark-mode support renders with its dark styles; a message with no colours renders in theme colours; any other message renders unchanged on a light card.
   Acceptance: The three corresponding corpus messages, opened in dark mode, render in their respective styles, checked against reference screenshots.
 - **REQ-RDR-14** Each message has an Original/Adapted toggle for dark-mode rendering, and a setting chooses the default.
@@ -219,10 +303,10 @@ An agent registered through MCP can attach a summary to a message or thread (`08
   Acceptance: Clicking any link in the corpus leaves the message displayed, and the default browser (or Riffle compose for `mailto:`) receives the URL.
 - **REQ-RDR-19** `H` toggles a metadata panel for the focused message showing parsed SPF, DKIM (one row per signature), DMARC and ARC results from the provider's `Authentication-Results` header.
   Acceptance: For a Gmail message with two DKIM signatures, the panel shows one SPF row, two DKIM rows with their `d=` and `s=` values, one DMARC row and the ARC result, matching the raw header.
-- **REQ-RDR-20** The metadata panel shows Riffle's local DKIM/SPF/DMARC re-verification beside the provider's result and highlights any disagreement.
-  Acceptance: A message whose body was altered after signing shows provider `dkim=pass` with a local "fail" result, highlighted.
-- **REQ-RDR-21** `Authentication-Results` headers whose `authserv-id` does not belong to the account's provider are shown under "claimed by sender" and never as the message's result.
-  Acceptance: A test message carrying a forged `Authentication-Results: evil.example; dkim=pass` shows it only under "claimed by sender".
+- **REQ-RDR-20** The metadata panel shows Riffle's local DKIM and DMARC-alignment re-verification beside the provider's result and highlights any disagreement; SPF shows the provider's verdict only, labelled "provider only", and is not re-checked locally.
+  Acceptance: A message whose body was altered after signing shows provider `dkim=pass` with a local "fail" result, highlighted; the SPF row of any message shows the "provider only" label and no local SPF result.
+- **REQ-RDR-21** The message's authentication result comes only from the topmost `Authentication-Results` header whose `authserv-id` belongs to the account's provider and which sits above the provider's first (lowest) `Received` hop; every other `Authentication-Results` header, same-id or foreign, is shown under "claimed by sender" and never as the result.
+  Acceptance: A fixture with Google's real `Authentication-Results: mx.google.com; dkim=fail; dmarc=fail` above Google's first `Received` hop, a forged `Authentication-Results: mx.google.com; dkim=pass; dmarc=pass` below it, and a forged `Authentication-Results: evil.example; dkim=pass` shows fail as the result and lists both forged headers only under "claimed by sender".
 - **REQ-RDR-22** The metadata panel lists the Received chain origin-first, with host, IP, timestamp and the delay from the previous hop, and highlights hops slower than 60 seconds.
   Acceptance: For a message with 5 Received headers, the panel shows 5 rows in origin-first order with delays that sum to the total transit time, and a 90-second hop is highlighted.
 - **REQ-RDR-23** The metadata panel shows `Message-ID`, `In-Reply-To`, `References`, `Return-Path`, `Reply-To`, `List-Id`, `List-Unsubscribe`, the provider labels, size and internal date, each with a copy button.
@@ -230,10 +314,20 @@ An agent registered through MCP can attach a summary to a message or thread (`08
 - **REQ-RDR-24** A `Reply-To` whose domain differs from the `From` domain is highlighted in the card header and the metadata panel.
   Acceptance: A message from `billing@vendor.com` with `Reply-To: pay@other.net` shows the highlight in both places.
 - **REQ-RDR-25** `⌥⌘U` opens the raw source of the focused message in a read-only, searchable, monospaced view, fetched on demand, with a decoded/exact toggle and "Save as .eml".
-  Acceptance: The view's exact mode is byte-identical to Gmail's `format=raw` response for the message, and the saved `.eml` has the same SHA-256.
+  Acceptance: The view's exact mode is byte-identical to the base64url-decoded `raw` field of Gmail's `format=raw` response for the message, and the saved `.eml` has the same SHA-256 as those decoded bytes.
 - **REQ-RDR-26** An agent summary appears in a separate block above the message body, labelled with the agent's name and time, styled distinctly from mail content, as plain text with non-clickable URLs.
   Acceptance: A summary posted by a test MCP client shows the label "Summary · <client name> via MCP · <time>", a URL in it is not a link, and the block sits outside the email's rendering surface.
 - **REQ-RDR-27** Agent summaries can be collapsed per message, hidden per agent, and turned off globally.
   Acceptance: Each of the three controls removes the summary block from view, and the per-agent and global choices persist across restarts.
 - **REQ-RDR-28** VoiceOver can read the body text of a displayed message in reading order.
   Acceptance: With VoiceOver on, reading the focused message of the invoice and newsletter corpus messages speaks their text in document order.
+- **REQ-RDR-29** Opening a message marks it read according to the `inbox.mark_read` setting (default "When opened"; "After 2 s in reader" and "Manually" also offered) by removing Gmail's `UNREAD` label; the change is undoable with `U`, and `Shift-U` marks the thread unread by adding `UNREAD` to its newest message.
+  Acceptance: With the default, opening an unread message makes `messages.get` return no `UNREAD` label; with "After 2 s in reader", leaving the thread after 1 s leaves `UNREAD` present and staying 2.5 s removes it; `U` after marking read restores `UNREAD`; `Shift-U` on a read thread adds `UNREAD` to its newest message only.
+- **REQ-RDR-30** If the WebView renderer is chosen, each expanded HTML card uses its own pooled `WKWebView`, sized to its content height and clipped at the reader pane edges by one container view, with at most 8 WebViews live at once.
+  Acceptance: Scrolling the corpus 30-message thread with every card expanded, recorded at 120 Hz, shows no email pixel outside the reader pane in any frame, no inner scroll bar or cut-off text in any card, and a live WebView count of 8 or fewer throughout.
+- **REQ-RDR-31** If the WebView renderer is chosen, page JavaScript is disabled through `WKWebpagePreferences.allowsContentJavaScript`, the key-forwarding script runs only in an isolated `WKContentWorld`, and its message handler exists only in that world, all set on the underlying `WKWebView` through objc2 rather than through wry's page-world script or IPC APIs.
+  Acceptance: A fixture whose inline script sets `document.title` and calls `window.webkit.messageHandlers.riffle.postMessage` leaves the title unchanged and delivers no message to Rust, while pressing `J` after clicking in the body still reaches Riffle through the isolated-world script.
+- **REQ-RDR-32** "Open in browser" writes the sanitised message to the REQ-SEC-07 `0700` per-session temporary directory with a `default-src 'none'` Content-Security-Policy and all remote references still blocked, deletes it on quit and at the next launch, and first warns that links opened there skip Riffle's checks.
+  Acceptance: Exporting a fixture with remote images shows the warning line, writes the file under the per-session directory with mode `0700` on the directory, makes zero remote requests in a network capture while the browser displays it, and the file is gone after quitting Riffle.
+- **REQ-RDR-33** Fetched raw source is cached only encrypted under the SEC cache key, and "Save as .eml" writes a file carrying the quarantine attribute.
+  Acceptance: After opening the raw source of a fixture with a unique subject, `strings -a` over Riffle's whole cache directory does not find that subject, and `xattr -p com.apple.quarantine` on the saved `.eml` returns a value naming Riffle.
