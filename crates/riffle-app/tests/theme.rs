@@ -321,3 +321,32 @@ fn app_19_new_tokens_and_composites_resolve() {
         assert_eq!((fg[0], *bg), ("critical.text", "bg.critical.tint"));
     }
 }
+
+fn hex(c: Rgba) -> String {
+    if c.a == 255 {
+        format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
+    } else {
+        format!("#{:02X}{:02X}{:02X}{:02X}", c.r, c.g, c.b, c.a)
+    }
+}
+
+#[test]
+fn app_16_design_frame_export_matches_tokens() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/design-tokens.txt");
+    let text = std::fs::read_to_string(&path).expect("docs/design/design-tokens.txt (exported from the design frame)");
+    let rows: Vec<Vec<&str>> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split_whitespace().collect()).collect();
+    let mut names: Vec<&str> = rows.iter().map(|r| r[0]).collect();
+    names.sort();
+    assert_eq!(names, all_token_names(), "token names in the frame differ from tokens.rs: redraw and re-export the frame");
+    let light = Theme { appearance: Appearance::Light, ..Theme::default() };
+    let dark = Theme { appearance: Appearance::Dark, ..Theme::default() };
+    let mut diffs = Vec::new();
+    for r in &rows {
+        assert_eq!(r.len(), 3, "{r:?}");
+        let (l, d) = (hex(light.any(r[0]).unwrap()), hex(dark.any(r[0]).unwrap()));
+        if !r[1].eq_ignore_ascii_case(&l) || !r[2].eq_ignore_ascii_case(&d) {
+            diffs.push(format!("{}: frame {} {} vs tokens.rs {l} {d}", r[0], r[1], r[2]));
+        }
+    }
+    assert!(diffs.is_empty(), "{diffs:#?}");
+}

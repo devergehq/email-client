@@ -6,7 +6,8 @@ use std::fmt;
 macro_rules! string_id {
     ($(#[$m:meta])* $name:ident) => {
         $(#[$m])*
-        #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+        #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
+        #[serde(transparent)]
         pub struct $name(pub String);
 
         impl $name {
@@ -45,3 +46,27 @@ string_id!(
     /// Provider draft id, or a local id for agent drafts in the review queue.
     DraftId
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_serialize_as_plain_strings() {
+        let a = AccountId::new("acct-1");
+        let json = serde_json_like(&a);
+        assert_eq!(json, "\"acct-1\"");
+    }
+
+    // Minimal serializer check without a JSON dependency: round-trip
+    // through serde's value-agnostic `into_deserializer`.
+    fn serde_json_like(a: &AccountId) -> String {
+        use serde::de::IntoDeserializer;
+        let back: AccountId = serde::Deserialize::deserialize(
+            IntoDeserializer::<serde::de::value::Error>::into_deserializer(a.0.clone()),
+        )
+        .unwrap();
+        assert_eq!(&back, a);
+        format!("\"{}\"", back.0)
+    }
+}

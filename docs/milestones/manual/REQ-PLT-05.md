@@ -14,4 +14,4 @@ Every control and message-list row must expose an AccessKit role and label, and 
 
 ### Tests covering the testable part
 
-The row-label and role tests belong to the app wave (riffle-app owns the views). This file covers only the listening part.
+`cargo test -p riffle-app plt_05_controls_and_rows_expose_roles_and_labels` renders the main window headlessly and asserts every interactive AccessKit node has a role and a non-empty label, including the row label above. `cargo test -p riffle-app plt_05_row_label` checks the row label format. This file covers only the listening part.

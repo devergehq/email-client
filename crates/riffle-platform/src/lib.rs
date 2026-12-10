@@ -135,6 +135,11 @@ impl ActivityGuard {
 pub trait IpcStream: Read + Write + Send {
     /// The peer's user id (macOS) or a stable hash of its SID (Windows).
     fn peer_uid(&self) -> u32;
+    /// Bounds how long a read may block; `None` blocks forever. Clients that must never
+    /// hang (such as `riffle doctor`) set one before reading.
+    fn set_read_timeout(&self, _timeout: Option<std::time::Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A listening local-IPC endpoint: the MCP socket or named pipe (15 D6).

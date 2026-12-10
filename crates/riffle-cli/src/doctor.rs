@@ -44,7 +44,11 @@ pub fn run(env: &Env, platform: &dyn PlatformServices) -> String {
 
     let report = riffle_mcp::connect(platform, &env.socket)
         .map_err(|e| e.to_string())
-        .and_then(|mut s| status::query(s.as_mut()).map_err(|e| e.to_string()));
+        .and_then(|mut s| {
+            // A wedged app must not hang doctor: give up after 3 s and report "not answering".
+            s.set_read_timeout(Some(std::time::Duration::from_secs(3))).map_err(|e| e.to_string())?;
+            status::query(s.as_mut()).map_err(|e| e.to_string())
+        });
     match report {
         Ok(report) => {
             let _ = writeln!(out, "socket {} (answering, app {})", env.socket.display(), report.version);

@@ -1,0 +1,28 @@
+Delivered-To: user@gmail.com
+Received: by 2002:a05:7300:1:1 with SMTP id 1;  Tue, 8 Dec 2026 09:14:03 -0800 (PST)
+X-Google-Smtp-Source: AGHT+IE
+X-Received: by 2002:a17:90b:1:1 with SMTP id 2;  Tue, 08 Dec 2026 09:14:03 -0800 (PST)
+ARC-Seal: i=1; a=rsa-sha256; t=1; cv=none; d=google.com; s=arc-20240605; b=AAAA
+ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20240605; h=from; bh=AAAA; b=AAAA
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=fail header.i=@example.com header.s=s1 header.b=AAAA;
+       spf=fail (google.com: domain of bounce@example.com does not designate 198.51.100.7 as permitted sender) smtp.mailfrom=bounce@example.com;
+       dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=example.com
+Return-Path: <bounce@example.com>
+Received: from mail.sender.example (mail.sender.example. [198.51.100.7])
+        by mx.google.com with ESMTPS id 3
+        for <user@gmail.com>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 08 Dec 2026 09:14:03 -0800 (PST)
+Received-SPF: fail (google.com: domain of bounce@example.com does not designate 198.51.100.7 as permitted sender) client-ip=198.51.100.7;
+Authentication-Results: mx.google.com;
+       dkim=fail header.i=@example.com header.s=s1 header.b=AAAA;
+       spf=fail (google.com: domain of bounce@example.com does not designate 198.51.100.7 as permitted sender) smtp.mailfrom=bounce@example.com;
+       dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=example.com
+@@FORGED@@
+Received: from [192.0.2.10] by mail.sender.example with ESMTP id 4; Tue, 08 Dec 2026 09:14:02 -0800
+DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=s1; h=from; bh=AAAA; b=AAAA
+From: Example Bank <alerts@example.com>
+Subject: Your account is locked
+
+Body.
