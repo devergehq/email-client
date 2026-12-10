@@ -1,0 +1,21 @@
+# Bundled tracker host list (REQ-SEC-10, D67). One host per line; a host matches
+# itself and its subdomains. Seed list of open-tracking hosts used by e-mail
+# service providers; to be replaced by a maintained source before release.
+tracker.test
+open.mailchimp.com
+list-manage.com
+ct.sendgrid.net
+email.mg.mailgun.org
+mandrillapp.com
+clicks.mailchimp.com
+t.hubspotemail.net
+track.customer.io
+e.customeriomail.com
+pixel.mailerlite.com
+trk.klclick.com
+mailtrack.io
+r.superhuman.com
+pixel.watch
+open.convertkit-mail.com
+trk.mailstat.us
+mltrk.io

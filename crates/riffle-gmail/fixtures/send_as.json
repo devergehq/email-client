@@ -1,0 +1,28 @@
+{
+  "sendAs": [
+    {
+      "sendAsEmail": "pat@example.com",
+      "displayName": "Pat Example",
+      "replyToAddress": "",
+      "signature": "<div>Pat</div>",
+      "isPrimary": true,
+      "isDefault": true
+    },
+    {
+      "sendAsEmail": "alias@example.com",
+      "displayName": "Pat (Alias)",
+      "replyToAddress": "",
+      "signature": "<div>Pat \u2014 alias desk</div>",
+      "isDefault": false,
+      "treatAsAlias": true,
+      "verificationStatus": "accepted"
+    },
+    {
+      "sendAsEmail": "pending@example.com",
+      "displayName": "Pending",
+      "signature": "",
+      "treatAsAlias": true,
+      "verificationStatus": "pending"
+    }
+  ]
+}

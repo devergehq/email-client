@@ -10,3 +10,6 @@ license = "Proprietary"
 [workspace.dependencies]
 gpui = "0.3"
 gpui_platform = "0.3"
+
+[profile.dev.package."*"]
+opt-level = 2
