@@ -50,14 +50,13 @@ struct Open {
 pub struct ReadTracker {
     pub setting: MarkRead,
     open: Option<Open>,
-    undo: Vec<Vec<LabelChange>>,
     /// Threads marked unread with Shift-U: not re-marked read until opened again.
     held_unread: HashSet<String>,
 }
 
 impl ReadTracker {
     pub fn new(setting: MarkRead) -> Self {
-        Self { setting, open: None, undo: vec![], held_unread: HashSet::new() }
+        Self { setting, open: None, held_unread: HashSet::new() }
     }
 
     /// The reader shows `thread`, with these unread messages expanded.
@@ -92,16 +91,9 @@ impl ReadTracker {
             return vec![];
         }
         o.done = true;
-        let changes: Vec<LabelChange> = o.expanded_unread.iter().map(|id| LabelChange::mark_read(id)).collect();
-        if !changes.is_empty() {
-            self.undo.push(changes.clone());
-        }
-        changes
-    }
-
-    /// `U`: undo the last change (restores `UNREAD` after a mark-read).
-    pub fn undo(&mut self) -> Option<Vec<LabelChange>> {
-        self.undo.pop().map(|v| v.iter().map(LabelChange::inverse).collect())
+        // Automatic: not an undo entry, so `U`/`Cmd-Z` after Done undoes the
+        // Done (REQ-RDR-29, D127). `Shift-U` restores `UNREAD`.
+        o.expanded_unread.iter().map(|id| LabelChange::mark_read(id)).collect()
     }
 
     /// `Shift-U` on a thread: add `UNREAD` to its newest message only.
@@ -112,8 +104,6 @@ impl ReadTracker {
                 o.done = true;
             }
         }
-        let c = LabelChange::mark_unread(newest_message);
-        self.undo.push(vec![c.clone()]);
-        c
+        LabelChange::mark_unread(newest_message)
     }
 }

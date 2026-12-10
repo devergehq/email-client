@@ -561,6 +561,28 @@ impl Mailbox {
         true
     }
 
+    /// Mark threads read because the reader opened them (REQ-RDR-29, D127):
+    /// the labels change like any triage, but no undo entry is pushed and the
+    /// redo stack is kept, so `Cmd-Z` after Done undoes the Done rather than
+    /// the next thread's automatic mark-read. `U` still restores `UNREAD`.
+    pub fn mark_read_quietly(&mut self, threads: &[ThreadId]) -> bool {
+        self.touch();
+        let mut deltas: Vec<(AccountId, LabelDelta)> = Vec::new();
+        for id in threads {
+            let Some(t) = self.thread(id) else { continue };
+            let account = t.account_id.clone();
+            let msgs: Vec<Message> = self.thread_messages(id).into_iter().cloned().collect();
+            for d in TriageAction::MarkRead.plan(&msgs) {
+                deltas.push((account.clone(), d));
+            }
+        }
+        if deltas.is_empty() {
+            return false;
+        }
+        self.apply_deltas(&deltas);
+        true
+    }
+
     fn apply_deltas(&mut self, deltas: &[(AccountId, LabelDelta)]) {
         self.touch();
         for (account, d) in deltas {

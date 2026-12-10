@@ -81,8 +81,8 @@ fn rdr_29_mark_read_settings_undo_and_shift_u() {
     let mut r = ReadTracker::new(MarkRead::default());
     g.apply(&r.thread_opened("t1", &["m1".into()], t0));
     assert!(!g.unread("m1"));
-    // U restores UNREAD.
-    g.apply(&r.undo().unwrap());
+    // Shift-U restores UNREAD (the automatic mark-read is not an undo entry; D127).
+    g.apply(&[r.mark_thread_unread("t1", "m1")]);
     assert!(g.unread("m1"));
 
     // After 2 s: leaving after 1 s keeps UNREAD; staying 2.5 s removes it.

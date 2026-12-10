@@ -17,7 +17,6 @@ use accesskit::Role;
 use gpui::prelude::*;
 use gpui::{canvas, div, img, px, AnyElement, Bounds, ClickEvent, Context, ImageSource, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, RenderImage, SharedString, Window};
 use riffle_core::ids::MessageId;
-use riffle_core::triage::TriageAction;
 use riffle_mime::metadata::Method;
 use riffle_mime::raw::RawMode;
 use riffle_render::darkmode::DarkToggle;
@@ -80,14 +79,15 @@ fn apply(this: &mut MainView, e: Effect, window: &mut Window, cx: &mut Context<M
     }
 }
 
-/// Mark messages read through the mailbox, so `U` undoes it (REQ-RDR-29).
+/// Mark messages read through the mailbox, off the undo stack so `Cmd-Z`
+/// after Done undoes the Done; `U` restores `UNREAD` (REQ-RDR-29, D127).
 fn mark_read(w: &WindowModel, ids: &[String]) -> bool {
     let Some(t) = w.focused_thread() else { return false };
     if ids.is_empty() {
         return false;
     }
     match w.shared.try_borrow_mut() {
-        Ok(mut s) => s.mailbox.triage(TriageAction::MarkRead, &[t]),
+        Ok(mut s) => s.mailbox.mark_read_quietly(&[t]),
         Err(_) => false,
     }
 }

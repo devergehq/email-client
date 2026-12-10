@@ -501,14 +501,37 @@ fn rdr_25_raw_source_view_exact_mode_is_the_raw_bytes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn rdr_29_opening_marks_read_and_u_restores_unread(cx: &mut TestAppContext) {
+fn rdr_29_opening_marks_read_off_the_undo_stack_and_shift_u_restores_unread(cx: &mut TestAppContext) {
     let raws = vec![html("Vendor <billing@vendor.com>", "Unread", "", "<p>Hi</p>")];
     let mut o = open(cx, &raws, "rdr29");
     let t = ThreadId::new("t1");
     assert!(!o.shared.borrow().mailbox.is_unread(&t), "opened → read");
+    assert!(o.shared.borrow().mailbox.undo.is_empty(), "the automatic mark-read is not an undo entry (D127)");
     o.vcx.simulate_keystrokes("u");
     redraw(&mut o);
-    assert!(o.shared.borrow().mailbox.is_unread(&t), "U restores UNREAD");
+    assert!(!o.shared.borrow().mailbox.is_unread(&t), "U (Undo) has nothing to undo");
+    o.vcx.simulate_keystrokes("shift-u");
+    redraw(&mut o);
+    assert!(o.shared.borrow().mailbox.is_unread(&t), "Shift-U restores UNREAD");
+}
+
+#[gpui::test]
+fn rdr_29_cmd_z_after_done_undoes_the_done_not_the_next_mark_read(cx: &mut TestAppContext) {
+    let a = html("Vendor <billing@vendor.com>", "First", "", "<p>One</p>");
+    let b = html("Vendor <billing@vendor.com>", "Second", "", "<p>Two</p>");
+    let mut o = open(cx, &[a, b], "rdr29c");
+    let (t1, t2) = (ThreadId::new("t1"), ThreadId::new("t2"));
+    let undo_before = o.shared.borrow().mailbox.undo.len();
+    o.vcx.simulate_keystrokes("e");
+    redraw(&mut o);
+    assert!(!o.shared.borrow().mailbox.is_unread(&t2), "Done opened the next thread and marked it read");
+    assert_eq!(o.shared.borrow().mailbox.undo.len(), undo_before + 1, "only the Done is on the undo stack");
+    assert_eq!(o.shared.borrow().mailbox.undo_title(), "Undo Done");
+    o.vcx.simulate_keystrokes("cmd-z");
+    redraw(&mut o);
+    let s = o.shared.borrow();
+    assert!(s.mailbox.in_inbox(&t1), "Cmd-Z restored the Done thread");
+    assert!(!s.mailbox.is_unread(&t2), "the automatic mark-read was not undone");
 }
 
 #[gpui::test]
