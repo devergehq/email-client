@@ -1,0 +1,534 @@
+//! `GmailProvider`: the Gmail REST implementation of `riffle_provider::Provider`.
+//! Reads, `history.list` incremental sync, `batchModify` label operations, drafts, send-as
+//! and the hidden `riffle/state` record. No send code (D32).
+
+use crate::credentials::GoogleCredentials;
+use crate::oauth::{GoogleEndpoints, TokenError};
+use crate::wire::*;
+use async_trait::async_trait;
+use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
+use base64::Engine;
+use futures::stream::{self, StreamExt, TryStreamExt};
+use reqwest::{Method, StatusCode};
+use riffle_provider::model::{self as m, MailboxShape};
+use riffle_provider::{AuthFailure, Provider, ProviderError, ProviderResult};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::sync::Arc;
+
+/// Gmail's `batchModify` limit (REQ-PRV-28).
+pub const BATCH_MODIFY_MAX_IDS: usize = 1000;
+/// Concurrent `messages.get` calls when fetching metadata.
+pub const METADATA_CONCURRENCY: usize = 8;
+/// Page size for `messages.list` during full sync.
+pub const LIST_PAGE_SIZE: u32 = 500;
+
+/// The hidden label that marks the triage state record (03 Limitations, 02 D6).
+pub const STATE_LABEL_NAME: &str = "riffle/state";
+
+pub struct GmailProvider {
+    http: reqwest::Client,
+    endpoints: GoogleEndpoints,
+    creds: Arc<GoogleCredentials>,
+    /// The account's primary address (for building the state record).
+    address: String,
+}
+
+impl GmailProvider {
+    pub fn new(http: reqwest::Client, endpoints: GoogleEndpoints, creds: Arc<GoogleCredentials>, address: impl Into<String>) -> Self {
+        Self { http, endpoints, creds, address: address.into() }
+    }
+
+    pub fn credentials(&self) -> &Arc<GoogleCredentials> {
+        &self.creds
+    }
+
+    pub fn endpoints(&self) -> &GoogleEndpoints {
+        &self.endpoints
+    }
+
+    fn url(&self, path: &str) -> reqwest::Url {
+        self.endpoints.api.join(&format!("/gmail/v1/users/me/{path}")).expect("api url")
+    }
+
+    async fn token(&self) -> ProviderResult<String> {
+        self.creds.access_token(&self.http, &self.endpoints).await.map_err(token_err)
+    }
+
+    /// Sends one request, refreshing once on `401`.
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<serde_json::Value>,
+    ) -> ProviderResult<(StatusCode, String)> {
+        let mut retried = false;
+        loop {
+            let token = self.token().await?;
+            let mut req = self.http.request(method.clone(), self.url(path)).bearer_auth(&token).query(query);
+            if let Some(b) = &body {
+                req = req.json(b);
+            }
+            let resp = req.send().await.map_err(|e| ProviderError::Offline(e.to_string()))?;
+            let status = resp.status();
+            let retry_after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .map(|s| s * 1000);
+            let text = resp.text().await.map_err(|e| ProviderError::Offline(e.to_string()))?;
+            if status.is_success() {
+                return Ok((status, text));
+            }
+            if status == StatusCode::UNAUTHORIZED {
+                self.creds.invalidate().await;
+                if !retried {
+                    retried = true;
+                    continue;
+                }
+                return Err(ProviderError::Auth(AuthFailure::InvalidGrant { code: "401".into() }));
+            }
+            return Err(map_api_error(status, &text, retry_after));
+        }
+    }
+
+    async fn get_json<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> ProviderResult<T> {
+        let (_, text) = self.call(Method::GET, path, query, None).await?;
+        serde_json::from_str(&text).map_err(|e| ProviderError::Protocol(format!("{path}: {e}")))
+    }
+
+    async fn send_json<B: Serialize, T: DeserializeOwned>(&self, method: Method, path: &str, body: &B) -> ProviderResult<T> {
+        let (_, text) = self.call(method, path, &[], Some(serde_json::to_value(body).expect("json"))).await?;
+        if text.trim().is_empty() {
+            return serde_json::from_str("{}").map_err(|e| ProviderError::Protocol(e.to_string()));
+        }
+        serde_json::from_str(&text).map_err(|e| ProviderError::Protocol(format!("{path}: {e}")))
+    }
+
+    async fn labels(&self) -> ProviderResult<Vec<Label>> {
+        Ok(self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels)
+    }
+
+    async fn state_label_id(&self, create: bool) -> ProviderResult<Option<String>> {
+        if let Some(l) = self.labels().await?.into_iter().find(|l| l.name == STATE_LABEL_NAME) {
+            return Ok(Some(l.id));
+        }
+        if !create {
+            return Ok(None);
+        }
+        let created: Label = self
+            .send_json(
+                Method::POST,
+                "labels",
+                &Label {
+                    id: String::new(),
+                    name: STATE_LABEL_NAME.into(),
+                    label_type: None,
+                    message_list_visibility: Some("hide".into()),
+                    label_list_visibility: Some("labelHide".into()),
+                },
+            )
+            .await?;
+        Ok(Some(created.id))
+    }
+
+    async fn state_record_ids(&self, label_id: &str) -> ProviderResult<Vec<String>> {
+        let r: ListMessagesResponse =
+            self.get_json("messages", &[("labelIds", label_id.to_string()), ("maxResults", "10".into())]).await?;
+        Ok(r.messages.into_iter().map(|m| m.id).collect())
+    }
+}
+
+fn token_err(e: TokenError) -> ProviderError {
+    match e {
+        TokenError::Auth(f) => ProviderError::Auth(f),
+        TokenError::Offline(s) => ProviderError::Offline(s),
+        TokenError::Other { status, body } => ProviderError::Http { status, message: body },
+    }
+}
+
+/// Maps a Gmail API error response (REQ-PRV-28: 429 and 403 `rateLimitExceeded`).
+pub fn map_api_error(status: StatusCode, body: &str, retry_after_ms: Option<u64>) -> ProviderError {
+    let env = serde_json::from_str::<ApiErrorEnvelope>(body).ok();
+    let reasons: Vec<String> = env
+        .as_ref()
+        .map(|e| e.error.errors.iter().filter_map(|i| i.reason.clone()).collect())
+        .unwrap_or_default();
+    let rate = reasons.iter().any(|r| r == "rateLimitExceeded" || r == "userRateLimitExceeded");
+    if status == StatusCode::TOO_MANY_REQUESTS || (status == StatusCode::FORBIDDEN && rate) {
+        return ProviderError::RateLimited { retry_after_ms };
+    }
+    if status == StatusCode::NOT_FOUND {
+        return ProviderError::NotFound;
+    }
+    ProviderError::Http {
+        status: status.as_u16(),
+        message: env.map(|e| e.error.message).unwrap_or_else(|| body.chars().take(200).collect()),
+    }
+}
+
+fn role_for(id: &str) -> Option<m::MailboxRole> {
+    use m::MailboxRole::*;
+    Some(match id {
+        "INBOX" => Inbox,
+        "SENT" => Sent,
+        "DRAFT" => Drafts,
+        "TRASH" => Trash,
+        "SPAM" => Spam,
+        "STARRED" => Starred,
+        "IMPORTANT" => Important,
+        _ => return None,
+    })
+}
+
+/// Parses an address-list header value into addresses.
+pub fn parse_addresses(v: &str) -> Vec<m::Address> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut in_quote, mut in_angle) = (false, false);
+    for ch in v.chars() {
+        match ch {
+            '"' => in_quote = !in_quote,
+            '<' if !in_quote => in_angle = true,
+            '>' if !in_quote => in_angle = false,
+            ',' if !in_quote && !in_angle => {
+                out.extend(parse_one(&cur));
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    out.extend(parse_one(&cur));
+    out
+}
+
+fn parse_one(s: &str) -> Option<m::Address> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let (Some(a), Some(b)) = (s.rfind('<'), s.rfind('>')) {
+        if a < b {
+            let email = s[a + 1..b].trim().to_string();
+            let name = s[..a].trim().trim_matches('"').trim().to_string();
+            return Some(m::Address { name: (!name.is_empty()).then_some(name), email });
+        }
+    }
+    Some(m::Address { name: None, email: s.to_string() })
+}
+
+/// Converts a Gmail `format=metadata` message into the unified model (REQ-PRV-19:
+/// one membership per label id).
+pub fn message_meta(msg: &Message) -> ProviderResult<m::MessageMeta> {
+    let headers = msg.payload.as_ref().map(|p| p.headers.as_slice()).unwrap_or(&[]);
+    let h = |name: &str| headers.iter().find(|x| x.name.eq_ignore_ascii_case(name)).map(|x| x.value.clone());
+    let all = |name: &str| -> Vec<String> {
+        headers.iter().filter(|x| x.name.eq_ignore_ascii_case(name)).map(|x| x.value.clone()).collect()
+    };
+    let mailboxes = m::Memberships::from_ids(MailboxShape::Label, msg.label_ids.iter().cloned())
+        .map_err(|e| ProviderError::Protocol(e.to_string()))?;
+    Ok(m::MessageMeta {
+        provider_message_id: msg.id.clone(),
+        provider_thread_id: msg.thread_id.clone(),
+        rfc822_message_id: h("Message-ID"),
+        mailboxes,
+        from: h("From").and_then(|v| parse_addresses(&v).into_iter().next()),
+        to: h("To").map(|v| parse_addresses(&v)).unwrap_or_default(),
+        cc: h("Cc").map(|v| parse_addresses(&v)).unwrap_or_default(),
+        delivered_to: all("Delivered-To"),
+        subject: h("Subject"),
+        snippet: msg.snippet.clone().unwrap_or_default(),
+        internal_date_ms: msg.internal_date.as_deref().and_then(|d| d.parse().ok()).unwrap_or(0),
+    })
+}
+
+fn decode_b64url(s: &str) -> ProviderResult<Vec<u8>> {
+    let t = s.trim_end_matches('=');
+    URL_SAFE_NO_PAD
+        .decode(t)
+        .or_else(|_| URL_SAFE.decode(s))
+        .map_err(|e| ProviderError::Protocol(format!("base64url: {e}")))
+}
+
+fn draft_model(d: &Draft) -> m::Draft {
+    m::Draft {
+        provider_draft_id: d.id.clone(),
+        provider_message_id: d.message.id.clone(),
+        thread_id: (!d.message.thread_id.is_empty()).then(|| d.message.thread_id.clone()),
+    }
+}
+
+/// Groups label ops by their (add, remove) sets, merging ids, and splits each group into
+/// `batchModify` calls of at most 1,000 ids. Order of first appearance is kept.
+pub fn plan_batch_modify(ops: &[m::LabelOp]) -> Vec<BatchModifyRequest> {
+    let mut groups: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
+    for op in ops {
+        let mut add = op.add.clone();
+        add.sort();
+        let mut remove = op.remove.clone();
+        remove.sort();
+        match groups.iter_mut().find(|g| g.0 == add && g.1 == remove) {
+            Some(g) => {
+                for id in &op.message_ids {
+                    if !g.2.contains(id) {
+                        g.2.push(id.clone());
+                    }
+                }
+            }
+            None => groups.push((add, remove, op.message_ids.clone())),
+        }
+    }
+    let mut out = Vec::new();
+    for (add, remove, ids) in groups {
+        for chunk in ids.chunks(BATCH_MODIFY_MAX_IDS) {
+            out.push(BatchModifyRequest { ids: chunk.to_vec(), add_label_ids: add.clone(), remove_label_ids: remove.clone() });
+        }
+    }
+    out
+}
+
+#[async_trait]
+impl Provider for GmailProvider {
+    fn kind(&self) -> m::ProviderKind {
+        m::ProviderKind::Gmail
+    }
+
+    async fn list_mailboxes(&self) -> ProviderResult<Vec<m::Mailbox>> {
+        Ok(self
+            .labels()
+            .await?
+            .into_iter()
+            .filter(|l| l.name != STATE_LABEL_NAME)
+            .map(|l| m::Mailbox {
+                role: role_for(&l.id),
+                kind: if l.label_type.as_deref() == Some("system") { m::MailboxKind::System } else { m::MailboxKind::User },
+                provider_mailbox_id: l.id,
+                name: l.name,
+                shape: MailboxShape::Label,
+            })
+            .collect())
+    }
+
+    async fn list_messages(&self, page_token: Option<&str>) -> ProviderResult<m::Page<m::MessageRef>> {
+        let mut q = vec![("maxResults", LIST_PAGE_SIZE.to_string())];
+        if let Some(t) = page_token {
+            q.push(("pageToken", t.to_string()));
+        }
+        let r: ListMessagesResponse = self.get_json("messages", &q).await?;
+        Ok(m::Page {
+            items: r
+                .messages
+                .into_iter()
+                .map(|x| m::MessageRef { provider_message_id: x.id, provider_thread_id: x.thread_id })
+                .collect(),
+            next_page_token: r.next_page_token,
+        })
+    }
+
+    async fn get_messages(&self, ids: &[String]) -> ProviderResult<Vec<m::MessageMeta>> {
+        let results: Vec<Option<m::MessageMeta>> = stream::iter(ids.iter().cloned())
+            .map(|id| async move {
+                let q = [
+                    ("format", "metadata".to_string()),
+                    ("metadataHeaders", "From".into()),
+                    ("metadataHeaders", "To".into()),
+                    ("metadataHeaders", "Cc".into()),
+                    ("metadataHeaders", "Subject".into()),
+                    ("metadataHeaders", "Message-ID".into()),
+                    ("metadataHeaders", "Delivered-To".into()),
+                ];
+                match self.get_json::<Message>(&format!("messages/{id}"), &q).await {
+                    Ok(msg) => message_meta(&msg).map(Some),
+                    // Deleted between listing and fetching: skip.
+                    Err(ProviderError::NotFound) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            })
+            .buffered(METADATA_CONCURRENCY)
+            .try_collect()
+            .await?;
+        Ok(results.into_iter().flatten().collect())
+    }
+
+    async fn get_raw(&self, id: &str) -> ProviderResult<Vec<u8>> {
+        let msg: Message = self.get_json(&format!("messages/{id}"), &[("format", "raw".into())]).await?;
+        decode_b64url(msg.raw.as_deref().ok_or_else(|| ProviderError::Protocol("no raw".into()))?)
+    }
+
+    async fn current_cursor(&self) -> ProviderResult<m::SyncCursor> {
+        let p: Profile = self.get_json("profile", &[]).await?;
+        Ok(m::SyncCursor(p.history_id))
+    }
+
+    async fn changes_since(&self, cursor: &m::SyncCursor) -> ProviderResult<m::ChangeSet> {
+        let mut changes = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut q = vec![("startHistoryId", cursor.0.clone())];
+            if let Some(p) = &page {
+                q.push(("pageToken", p.clone()));
+            }
+            let r: ListHistoryResponse = match self.get_json("history", &q).await {
+                Err(ProviderError::NotFound) => return Err(ProviderError::CursorExpired),
+                other => other?,
+            };
+            for h in r.history {
+                for a in h.messages_added {
+                    changes.push(m::Change::MessageAdded(m::MessageRef {
+                        provider_message_id: a.message.id,
+                        provider_thread_id: a.message.thread_id,
+                    }));
+                }
+                for d in h.messages_deleted {
+                    changes.push(m::Change::MessageDeleted { provider_message_id: d.message.id });
+                }
+                for l in h.labels_added {
+                    changes.push(m::Change::LabelsAdded { provider_message_id: l.message.id, mailbox_ids: l.label_ids });
+                }
+                for l in h.labels_removed {
+                    changes.push(m::Change::LabelsRemoved { provider_message_id: l.message.id, mailbox_ids: l.label_ids });
+                }
+            }
+            match r.next_page_token {
+                Some(p) => page = Some(p),
+                None => return Ok(m::ChangeSet { changes, new_cursor: m::SyncCursor(r.history_id) }),
+            }
+        }
+    }
+
+    fn translate(&self, message_id: &str, verb: &m::TriageVerb) -> m::LabelOp {
+        use m::TriageVerb::*;
+        let (add, remove): (Vec<String>, Vec<String>) = match verb {
+            Done => (vec![], vec!["INBOX".into()]),
+            Undone => (vec!["INBOX".into()], vec![]),
+            Star => (vec!["STARRED".into()], vec![]),
+            Unstar => (vec![], vec!["STARRED".into()]),
+            AddLabel(l) => (vec![l.clone()], vec![]),
+            RemoveLabel(l) => (vec![], vec![l.clone()]),
+        };
+        m::LabelOp { message_ids: vec![message_id.to_string()], add, remove }
+    }
+
+    async fn apply_label_ops(&self, ops: &[m::LabelOp]) -> ProviderResult<()> {
+        for req in plan_batch_modify(ops) {
+            let _: serde_json::Value = self.send_json(Method::POST, "messages/batchModify", &req).await?;
+        }
+        Ok(())
+    }
+
+    async fn ensure_label(&self, name: &str) -> ProviderResult<String> {
+        if let Some(l) = self.labels().await?.into_iter().find(|l| l.name == name) {
+            return Ok(l.id);
+        }
+        let created: Label = self
+            .send_json(
+                Method::POST,
+                "labels",
+                &Label {
+                    id: String::new(),
+                    name: name.into(),
+                    label_type: None,
+                    message_list_visibility: Some("show".into()),
+                    label_list_visibility: Some("labelShow".into()),
+                },
+            )
+            .await?;
+        Ok(created.id)
+    }
+
+    async fn list_drafts(&self) -> ProviderResult<Vec<m::Draft>> {
+        let mut out = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut q = vec![("maxResults", "500".to_string())];
+            if let Some(p) = &page {
+                q.push(("pageToken", p.clone()));
+            }
+            let r: ListDraftsResponse = self.get_json("drafts", &q).await?;
+            out.extend(r.drafts.iter().map(draft_model));
+            match r.next_page_token {
+                Some(p) => page = Some(p),
+                None => return Ok(out),
+            }
+        }
+    }
+
+    async fn create_draft(&self, content: &m::DraftContent) -> ProviderResult<m::Draft> {
+        let body = Draft {
+            id: String::new(),
+            message: Message {
+                raw: Some(URL_SAFE_NO_PAD.encode(&content.rfc822)),
+                thread_id: content.thread_id.clone().unwrap_or_default(),
+                ..Default::default()
+            },
+        };
+        let d: Draft = self.send_json(Method::POST, "drafts", &body).await?;
+        Ok(draft_model(&d))
+    }
+
+    async fn update_draft(&self, draft_id: &str, content: &m::DraftContent) -> ProviderResult<m::Draft> {
+        let body = Draft {
+            id: draft_id.to_string(),
+            message: Message {
+                raw: Some(URL_SAFE_NO_PAD.encode(&content.rfc822)),
+                thread_id: content.thread_id.clone().unwrap_or_default(),
+                ..Default::default()
+            },
+        };
+        let d: Draft = self.send_json(Method::PUT, &format!("drafts/{draft_id}"), &body).await?;
+        Ok(draft_model(&d))
+    }
+
+    async fn delete_draft(&self, draft_id: &str) -> ProviderResult<()> {
+        self.call(Method::DELETE, &format!("drafts/{draft_id}"), &[], None).await?;
+        Ok(())
+    }
+
+    async fn list_send_as(&self) -> ProviderResult<Vec<m::SendAsAlias>> {
+        let r: ListSendAsResponse = self.get_json("settings/sendAs", &[]).await?;
+        Ok(r.send_as
+            .into_iter()
+            .filter(|s| s.is_primary || s.verification_status.as_deref() == Some("accepted"))
+            .map(|s| m::SendAsAlias {
+                verified: s.is_primary || s.verification_status.as_deref() == Some("accepted"),
+                email: s.send_as_email,
+                display_name: s.display_name.filter(|d| !d.is_empty()),
+                reply_to: s.reply_to_address.filter(|d| !d.is_empty()),
+                signature_html: s.signature.filter(|d| !d.is_empty()),
+                is_primary: s.is_primary,
+                is_default: s.is_default,
+            })
+            .collect())
+    }
+
+    async fn read_state_record(&self) -> ProviderResult<Option<serde_json::Value>> {
+        let Some(label) = self.state_label_id(false).await? else { return Ok(None) };
+        let Some(id) = self.state_record_ids(&label).await?.into_iter().next() else { return Ok(None) };
+        let raw = self.get_raw(&id).await?;
+        let text = String::from_utf8_lossy(&raw);
+        let body = text.split_once("\r\n\r\n").map(|x| x.1).unwrap_or(&text);
+        serde_json::from_str(body.trim()).map(Some).map_err(|e| ProviderError::Protocol(format!("state record: {e}")))
+    }
+
+    async fn write_state_record(&self, body: &serde_json::Value) -> ProviderResult<()> {
+        let label = self.state_label_id(true).await?.expect("created");
+        let old = self.state_record_ids(&label).await?;
+        let rfc822 = format!(
+            "From: {a}\r\nTo: {a}\r\nSubject: Riffle state\r\nX-Riffle-State: 1\r\nContent-Type: application/json; charset=utf-8\r\n\r\n{}",
+            serde_json::to_string(body).expect("json"),
+            a = self.address
+        );
+        // messages.insert files a message without sending it (gmail.modify scope).
+        let msg = Message { raw: Some(URL_SAFE_NO_PAD.encode(rfc822.as_bytes())), label_ids: vec![label], ..Default::default() };
+        let _: Message = self.send_json(Method::POST, "messages", &msg).await?;
+        // Replace: trash the previous copies (gmail.modify cannot delete permanently).
+        for id in old {
+            let _: serde_json::Value = self.send_json(Method::POST, &format!("messages/{id}/trash"), &serde_json::json!({})).await?;
+        }
+        Ok(())
+    }
+}
