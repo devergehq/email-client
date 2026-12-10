@@ -1,6 +1,6 @@
-Reviewer-session: 2525689a-e941-4927-bf9d-f3262136a8ce
-Reviewed: f33128fc10522d73fb019b8eba63c6f2b7036ffe
-Previous reviewer: c49959ac-6ba5-4fe1-ba09-70e5f1697374 (review 1, at 74a27a1)
+Reviewer-session: 3a2ac403-f693-4ba6-a4b0-2d6b0d8dd624
+Reviewed: c5bbb537014628c30fd78aeb3e82cacb1c500a5b
+Previous reviewer: 2525689a-e941-4927-bf9d-f3262136a8ce (review 2, at f33128f); c49959ac-6ba5-4fe1-ba09-70e5f1697374 (review 1, at 74a27a1)
 
 ## Method
 
@@ -19,6 +19,10 @@ Re-review 2, against GOAL-BRIEF.md, VISION.md and `decisions.md` (D35, D36, D37,
 
 **Views.** The view and class names are 03's: the line 5 vocabulary, Inbox & Triage › Views, View at launch = Inbox, and the Notifications rows.
 
+## Re-review 3
+
+I checked each review-2 open finding against the spec at this commit. `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` returns `CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS`. A spec-wide grep finds no stale `riffle.view.footer`, `dark_html_toggle`, `label`/`triage`/`draft` scope, "accent colour" Critical count, or ⌘W card dismissal. I found no new defects.
+
 ## Findings
 
 - Status: closed — The Screener scope is resolved by D35, which supersedes D2 and D53:
@@ -30,7 +34,7 @@ Re-review 2, against GOAL-BRIEF.md, VISION.md and `decisions.md` (D35, D36, D37,
   - Views in the sidebar lists Inbox … Screened Out with no Critical or Feed row.
   - View at launch defaults to Inbox (REQ-TRI-01).
   - Notifications has exactly one row per 03 class: Critical, Important, Notifications, Marketing (REQ-SET-15). Its Acceptance asserts there is no "Other mail" or "Feed" row.
-- Status: open — The Agents & MCP pane itself is now fixed:
+- Status: closed — Re-review 3: 15 REQ-SEC-19 now uses 08 REQ-AGT-06's nine `read:*`/`write:*` names (D56), with defaults `read:meta`/`read:body`/`read:headers` and every `write:*` off. Its Acceptance (default-scope client calling `set_labels` gets `-32003` `scope_not_granted`) is the "client without `write:labels`" case. A grep of the spec finds no `label`/`triage`/`draft` scope wording. Original finding follows. — The Agents & MCP pane itself is now fixed:
   - clients are made by a human, the token is shown once, and Regenerate is the only token action (REQ-SET-10);
   - the scopes are 08's nine;
   - the limits are 08's (REQ-SET-25);
@@ -66,7 +70,7 @@ Re-review 2, against GOAL-BRIEF.md, VISION.md and `decisions.md` (D35, D36, D37,
   - The permission prompt appears once, after the first account connects (D93). 14's REQ-PLT-07 is aligned: it requests at the end of onboarding.
   - REQ-SET-21's Acceptance asserts a Critical banner within 60 s while Riffle is hidden.
 - Status: closed — The Snippet lines control is removed (Decisions: "Snippet lines — fixed by density"). 13's density table fixes them at 0, 1 and 2 per density, and every height scales with the text-size factor (D99).
-- Status: open — **New (command name vs 09).** Keyboard › Show shortcut bar says it "mirrors View › Show Shortcut Bar, command `riffle.view.footer`". 09 has no `riffle.view.footer`. 09's command, the one 10 and 11 use, is `riffle.view.shortcut_bar` (`cmd-alt-/`). REQ-SET-03's snapshot and the palette test would therefore look for a command that does not exist, and the setting and the menu would not be bound to the same action. Fix: name the command `riffle.view.shortcut_bar`, and optionally rename the key to `view.shortcut_bar` for consistency.
+- Status: closed — Re-review 3: 12 Keyboard › Show shortcut bar (REQ-SET-03) now names command `riffle.view.shortcut_bar`, key per 09 (`cmd-alt-/`, Global). That matches 10 and 11. The setting key `view.footer` stays, as 09's change list records. No `riffle.view.footer` remains in the spec. Original finding follows. — Keyboard › Show shortcut bar says it "mirrors View › Show Shortcut Bar, command `riffle.view.footer`". 09 has no `riffle.view.footer`. 09's command, the one 10 and 11 use, is `riffle.view.shortcut_bar` (`cmd-alt-/`). REQ-SET-03's snapshot and the palette test would therefore look for a command that does not exist, and the setting and the menu would not be bound to the same action. Fix: name the command `riffle.view.shortcut_bar`, and optionally rename the key to `view.shortcut_bar` for consistency.
 
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS
