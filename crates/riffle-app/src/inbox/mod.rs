@@ -82,7 +82,11 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
         return Some(true);
     }
     let toast = match cmd {
-        "riffle.done" => Some(t.act(TriageAction::Done, &keys, now)),
+        // E follows Settings › Inbox › Done does (REQ-SET-09).
+        "riffle.done" => {
+            let action = w.shared.borrow().settings.done_action();
+            Some(t.act(action, &keys, now))
+        }
         "riffle.undone" => Some(t.act(TriageAction::MoveToInbox, &keys, now)),
         "riffle.star" => Some(t.act(TriageAction::ToggleStar, &keys, now)),
         "riffle.mute" => Some(t.act(TriageAction::Mute, &keys, now)),

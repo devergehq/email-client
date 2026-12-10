@@ -742,6 +742,22 @@ impl WindowModel {
         }
     }
 
+    fn text_buffer_mut(&mut self) -> Option<&mut TextBuffer> {
+        match &mut self.overlay {
+            Some(Overlay::Palette(p)) => return Some(&mut p.query),
+            Some(Overlay::Shortcuts(o)) => return Some(&mut o.filter),
+            None => {}
+        }
+        match self.focus {
+            Pane::Search => Some(&mut self.search),
+            Pane::Compose => self.compose.as_mut().map(|c| match c.draft.focus {
+                ComposeFocus::Recipients => &mut c.draft.recipients,
+                _ => &mut c.draft.body,
+            }),
+            _ => None,
+        }
+    }
+
     // ---- keys ----------------------------------------------------------
 
     /// Feed one keystroke. Returns whether Riffle consumed it.
@@ -781,6 +797,16 @@ impl WindowModel {
                 }
             }
             return false;
+        }
+        if matches!(s.key.as_str(), "left" | "right") {
+            let d = if s.key == "left" { -1 } else { 1 };
+            return match self.text_buffer_mut() {
+                Some(b) => {
+                    b.move_cursor(d, s.shift);
+                    true
+                }
+                None => false,
+            };
         }
         let text = match s.key.as_str() {
             "backspace" => None,

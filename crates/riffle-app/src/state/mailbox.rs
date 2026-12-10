@@ -622,7 +622,7 @@ impl Mailbox {
 /// The menu verb for a triage action ("Undo Done", "Undo Star").
 pub fn action_name(a: &TriageAction) -> String {
     match a {
-        TriageAction::Done => "Done".into(),
+        TriageAction::Done | TriageAction::DoneLabel => "Done".into(),
         TriageAction::MoveToInbox => "Move to Inbox".into(),
         TriageAction::ToggleStar => "Star".into(),
         TriageAction::MarkRead => "Mark as Read".into(),

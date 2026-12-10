@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 pub enum TriageAction {
     /// Remove `INBOX` (Gmail archive). The `E` key (decisions D1).
     Done,
+    /// `E` under Settings › Done does › "Add the riffle/done label, keep in
+    /// Inbox" (REQ-SET-09): add [`DONE_LABEL`], leave `INBOX` in place.
+    DoneLabel,
     /// Restore `INBOX` (Move to Inbox).
     MoveToInbox,
     /// Toggle `STARRED` on the latest message.
@@ -38,11 +41,14 @@ pub enum TriageAction {
     ScreenOut,
 }
 
+/// The label [`TriageAction::DoneLabel`] adds.
+pub const DONE_LABEL: &str = "riffle/done";
+
 impl TriageAction {
     /// Name used in the undo toast ("Done · U to undo").
     pub fn toast_name(&self) -> String {
         match self {
-            TriageAction::Done => "Done".into(),
+            TriageAction::Done | TriageAction::DoneLabel => "Done".into(),
             TriageAction::MoveToInbox => "Moved to Inbox".into(),
             TriageAction::ToggleStar => "Star".into(),
             TriageAction::MarkRead => "Marked read".into(),
@@ -69,6 +75,7 @@ impl TriageAction {
         };
         match self {
             TriageAction::Done => messages.iter().for_each(|m| each(m, &[], &[Label::Inbox])),
+            TriageAction::DoneLabel => messages.iter().for_each(|m| each(m, &[Label::User(DONE_LABEL.into())], &[])),
             TriageAction::MoveToInbox => messages.iter().for_each(|m| each(m, &[Label::Inbox], &[])),
             TriageAction::ToggleStar => {
                 let any_starred = messages.iter().any(Message::is_starred);

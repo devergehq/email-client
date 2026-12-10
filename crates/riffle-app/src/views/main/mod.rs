@@ -66,6 +66,9 @@ impl MainView {
     /// Called after every state change: run requests, retitle, refresh menus.
     pub fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         app::handle_requests(self, window, cx);
+        if crate::compose::take_file_picker_request(&self.model) {
+            crate::views::compose::pick_files(window, cx);
+        }
         window.set_window_title(&self.model.title());
         self.list_scroll.scroll_to_item(self.model.cursor, gpui::ScrollStrategy::Top);
         if self.model.chord.is_pending() {

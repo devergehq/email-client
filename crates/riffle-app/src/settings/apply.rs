@@ -11,7 +11,7 @@ use riffle_triage::notify::{Alert, NotifyPolicy};
 use riffle_triage::TriageSettings;
 
 /// The label "Add the riffle/done label, keep in Inbox" adds.
-pub const DONE_LABEL: &str = "riffle/done";
+pub use riffle_core::triage::DONE_LABEL;
 
 fn alert(s: &str) -> Alert {
     match s {
@@ -29,11 +29,16 @@ impl Settings {
     /// (REQ-SET-09): Archive removes `INBOX`; the label option adds
     /// `riffle/done` and leaves `INBOX` in place.
     pub fn done_plan(&self, messages: &[Message]) -> Vec<LabelDelta> {
+        self.done_action().plan(messages)
+    }
+
+    /// The triage action `E` runs under `inbox.done_action` (REQ-SET-09):
+    /// the live triage engine and the shell's own list both use it.
+    pub fn done_action(&self) -> TriageAction {
         if self.inbox.done_action == "label" {
-            let add = [Label::User(DONE_LABEL.into())];
-            messages.iter().map(|m| LabelDelta::effective(m, &add, &[])).filter(|d| !d.is_empty()).collect()
+            TriageAction::DoneLabel
         } else {
-            TriageAction::Done.plan(messages)
+            TriageAction::Done
         }
     }
 

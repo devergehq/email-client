@@ -1632,3 +1632,40 @@ fn cmp_09_drafts_save_through_spawned_executor() {
     assert_eq!(d.len(), 1);
     assert!(text_part(&d[0].1).starts_with("Via the executor"));
 }
+
+/// ⌘B / ⌘I / ⌘⇧K wrap what the user selected in the body with shift+arrows,
+/// driven only by key events (REQ-CMP-19).
+#[test]
+fn cmp_19_shift_arrow_selection_then_bold_italic_link_by_keys() {
+    use riffle_app::keymap::Stroke;
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_body(&mut cw, "make it bold");
+    let key = |cw: &mut WindowModel, k: &str| assert!(cw.key(Stroke::parse(k).unwrap(), std::time::Instant::now()), "{k} consumed");
+    for _ in 0..4 {
+        key(&mut cw, "shift-left");
+    }
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.selection(), Some(8..12), "\"bold\" selected");
+    key(&mut cw, "cmd-b");
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "make it **bold**");
+    // A plain arrow collapses; shift+arrows select "make"; ⌘I wraps it.
+    for _ in 0..16 {
+        key(&mut cw, "left");
+    }
+    for _ in 0..4 {
+        key(&mut cw, "shift-right");
+    }
+    key(&mut cw, "cmd-i");
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "*make* it **bold**");
+    // Insert Link (⌘⇧K; ⌘K is the palette) wraps the selection as a link.
+    // The cursor is after "*make*"; three rights reach the end of "it".
+    for _ in 0..3 {
+        key(&mut cw, "right");
+    }
+    key(&mut cw, "shift-left");
+    key(&mut cw, "shift-left");
+    key(&mut cw, "cmd-shift-k");
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "*make* [it]() **bold**");
+}

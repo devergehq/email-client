@@ -584,3 +584,39 @@ fn rdr_08_failed_render_draws_simplified_view_chip(cx: &mut TestAppContext) {
     assert_eq!(state().borrow().cards[0].state, CardState::Expanded);
 }
 
+
+/// Dragging across paragraphs of a text body selects them; R then quotes only
+/// the selection, through `engine.reader_selection` (REQ-CMP-21).
+#[gpui::test]
+fn cmp_21_drag_selection_in_reader_limits_the_reply_quote(cx: &mut TestAppContext) {
+    let raw = b"From: Kate <kate@client.example>\r\nTo: me@example.com\r\nSubject: Plan\r\nMessage-ID: <plan@client.example>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHi there.\r\n\r\nFirst point to quote.\r\n\r\nSecond point to quote.\r\n\r\nRegards, Kate\r\n".to_vec();
+    let mut o = open(cx, std::slice::from_ref(&raw), "cmp21");
+    let eng = riffle_app::compose::engine(&o.shared);
+    eng.borrow_mut().originals.insert(MessageId::new("t1-m1"), raw);
+    redraw(&mut o);
+    let ps = state().borrow_mut().paragraphs(0);
+    let idx = |s: &str| ps.iter().position(|p| p.trim() == s).expect(s);
+    let p1 = o.vcx.debug_bounds(Box::leak(format!("reader-para-0-{}", idx("First point to quote.")).into_boxed_str())).expect("paragraphs are drawn");
+    let p2 = o.vcx.debug_bounds(Box::leak(format!("reader-para-0-{}", idx("Second point to quote.")).into_boxed_str())).expect("paragraph 2");
+    o.vcx.simulate_mouse_down(p1.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.simulate_mouse_up(p2.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.run_until_parked();
+    assert_eq!(state().borrow().selection.as_deref(), Some("First point to quote.\n\nSecond point to quote."));
+    assert!(state().borrow().is_selected(0, idx("Second point to quote.")) && !state().borrow().is_selected(0, idx("Hi there.")), "drawn highlighted");
+    // A click without a drag clears it; a fresh drag selects again.
+    o.vcx.simulate_click(p1.center(), Modifiers::none());
+    o.vcx.run_until_parked();
+    assert_eq!(state().borrow().selection, None);
+    o.vcx.simulate_mouse_down(p1.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.simulate_mouse_up(p2.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.run_until_parked();
+    o.view.update(o.vcx, |v, _| {
+        v.model.run("riffle.reply");
+    });
+    o.vcx.run_until_parked();
+    let e = eng.borrow();
+    let q = e.composers.values().last().and_then(|c| c.quote.as_ref()).expect("a reply with a quote");
+    assert!(q.text.contains("First point to quote.") && q.text.contains("Second point to quote."), "{}", q.text);
+    assert!(!q.text.contains("Hi there") && !q.text.contains("Regards"), "only the selection: {}", q.text);
+    assert_eq!(state().borrow().selection, None, "taken by the reply");
+}

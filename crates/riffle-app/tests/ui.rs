@@ -267,3 +267,51 @@ fn usr_20_help_menu_use_riffle_with_your_phone_opens_gmail_app_pairing_help(cx: 
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("help-phone").is_none());
 }
+
+/// ⌘V in a composer body: an image on the pasteboard becomes an inline
+/// `cid:` part (REQ-CMP-22) and text is typed in; Attach with no paths shows
+/// the file picker and attaches what it returns.
+#[gpui::test]
+fn cmp_22_cmd_v_pastes_image_inline_and_attach_uses_file_picker(cx: &mut TestAppContext) {
+    use riffle_app::state::compose::ComposeFocus;
+    let (view, vcx, shared) = open(cx, fixture::demo());
+    vcx.simulate_keystrokes("cmd-r");
+    view.update(vcx, |v, _| {
+        v.model.compose.as_mut().expect("reply open").draft.focus = ComposeFocus::Body;
+        v.model.focus = riffle_app::views::main::model::Pane::Compose;
+    });
+    let eng = riffle_app::compose::engine(&shared);
+    let composer = || eng.borrow().composers.values().last().map(|c| (c.body.clone(), c.attachments.iter().map(|a| (a.name.clone(), a.inline_cid.clone())).collect::<Vec<_>>())).unwrap();
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_string("Thanks ".into()));
+    vcx.simulate_keystrokes("cmd-v");
+    vcx.write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0x89, b'P', b'N', b'G'])));
+    vcx.simulate_keystrokes("cmd-v");
+    vcx.run_until_parked();
+    view.update(vcx, |v, _| {
+        v.model.run("riffle.compose.tick");
+    });
+    let (body, atts) = composer();
+    assert!(body.starts_with("Thanks ![image](cid:"), "{body}");
+    assert_eq!(atts.len(), 1, "{atts:?}");
+    assert!(atts[0].1.is_some() && atts[0].0 == "image.png", "inline part: {atts:?}");
+    // Attach… with no paths asks the picker; the chosen file is attached.
+    let file = std::env::temp_dir().join(format!("riffle-cmp22-{}.txt", std::process::id()));
+    std::fs::write(&file, b"notes").unwrap();
+    let (f2, asked) = (file.clone(), Rc::new(std::cell::Cell::new(0)));
+    let a2 = asked.clone();
+    riffle_app::views::compose::set_file_picker(Rc::new(move |window, cx, done| {
+        a2.set(a2.get() + 1);
+        let p = f2.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |v, w, cx| done(vec![p], v, w, cx));
+        })
+        .detach();
+    }));
+    view.update_in(vcx, |v, w, cx| v.run("riffle.compose.attach", None, w, cx));
+    vcx.run_until_parked();
+    assert_eq!(asked.get(), 1, "the picker was shown once");
+    let (_, atts) = composer();
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(atts.iter().any(|(n, cid)| *n == name && cid.is_none()), "{atts:?}");
+    let _ = std::fs::remove_file(file);
+}

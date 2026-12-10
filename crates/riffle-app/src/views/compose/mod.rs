@@ -38,6 +38,39 @@ thread_local! {
 /// The app's async executor runs compose's provider calls: it is handed the
 /// engine whenever jobs are queued and should run `compose::pump` on it
 /// (the one place a later executor swap touches).
+/// Shows the file picker and calls back with the chosen paths. The default
+/// is the system open panel (`cx.prompt_for_paths`); tests replace it.
+pub type FilePicker = Rc<dyn Fn(&mut gpui::Window, &mut Context<MainView>, Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut MainView, &mut gpui::Window, &mut Context<MainView>)>)>;
+
+thread_local! {
+    static PICKER: std::cell::RefCell<Option<FilePicker>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_file_picker(f: FilePicker) {
+    PICKER.with(|p| *p.borrow_mut() = Some(f));
+}
+
+/// Show the picker for `riffle.compose.attach` and attach what is chosen.
+pub fn pick_files(window: &mut gpui::Window, cx: &mut Context<MainView>) {
+    let done: Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut MainView, &mut gpui::Window, &mut Context<MainView>)> = Box::new(|paths, v, w, cx| {
+        if paths.is_empty() {
+            return;
+        }
+        let arg = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
+        v.run("riffle.compose.attach", Some(&arg), w, cx);
+    });
+    if let Some(p) = PICKER.with(|p| p.borrow().clone()) {
+        return p(window, cx, done);
+    }
+    let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
+    cx.spawn_in(window, async move |this, cx| {
+        if let Ok(Ok(Some(paths))) = rx.await {
+            let _ = this.update_in(cx, |v, w, cx| done(paths, v, w, cx));
+        }
+    })
+    .detach();
+}
+
 pub fn set_driver(f: Rc<dyn Fn(&EngineRef)>) {
     DRIVER.with(|d| *d.borrow_mut() = Some(f));
 }

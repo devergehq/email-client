@@ -143,6 +143,11 @@ pub struct ReaderState {
     /// Number of bitmap paints (each a full Blitz paint): a redraw that reuses
     /// the cached image does not add one.
     pub paints: u64,
+    /// Where a drag over a text body started: (card, paragraph).
+    pub drag: Option<(usize, usize)>,
+    /// Text selected in the reader; R/A/F quote only it (REQ-CMP-21).
+    pub selection: Option<String>,
+    selected: Option<(usize, std::ops::RangeInclusive<usize>)>,
 }
 
 fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
@@ -242,6 +247,46 @@ pub fn plain_paragraphs(blocks: &[riffle_mime::text::TextBlock]) -> Vec<(usize, 
 }
 
 impl ReaderState {
+    /// The selectable paragraphs of a text card (plain or simplified); an
+    /// HTML bitmap has none.
+    pub fn paragraphs(&mut self, card: usize) -> Vec<String> {
+        let Some(c) = self.cards.get_mut(card) else { return vec![] };
+        match c.body.as_mut().map(|b| &mut b.body) {
+            Some(Body::Plain(blocks)) => plain_paragraphs(blocks).into_iter().map(|(_, t)| t).collect(),
+            Some(Body::Simplified(d)) => d.text().split("\n\n").map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Mouse down on a paragraph: start a selection there.
+    pub fn press_paragraph(&mut self, card: usize, para: usize) {
+        self.drag = Some((card, para));
+        self.selection = None;
+    }
+
+    /// Mouse up on a paragraph: select from where the drag started to here,
+    /// within one card. A click without a drag selects nothing.
+    pub fn release_paragraph(&mut self, card: usize, para: usize) {
+        let Some((c, from)) = self.drag.take() else { return };
+        if c != card || from == para {
+            return;
+        }
+        self.select_paragraphs(card, from.min(para)..=from.max(para));
+    }
+
+    /// Select whole paragraphs (double-click selects one).
+    pub fn select_paragraphs(&mut self, card: usize, r: std::ops::RangeInclusive<usize>) {
+        let ps = self.paragraphs(card);
+        let picked: Vec<String> = ps.into_iter().enumerate().filter(|(i, p)| r.contains(i) && !p.trim().is_empty()).map(|(_, p)| p).collect();
+        self.selection = (!picked.is_empty()).then(|| picked.join("\n\n"));
+        self.selected = Some((card, r));
+    }
+
+    /// Whether a paragraph is inside the current selection (drawn highlighted).
+    pub fn is_selected(&self, card: usize, para: usize) -> bool {
+        self.selection.is_some() && self.selected.as_ref().is_some_and(|(c, r)| *c == card && r.contains(&para))
+    }
+
     /// Show `thread` (no-op when it is already shown). Returns the ids of
     /// the messages the read tracker marks read now.
     pub fn show(&mut self, thread: Option<ThreadId>, messages: Vec<riffle_core::mail::Message>, dark: bool, now: Instant) -> Vec<String> {

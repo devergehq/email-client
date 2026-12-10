@@ -15,7 +15,7 @@ use crate::views::main::model::{Placement, WindowModel};
 use crate::views::main::MainView;
 use accesskit::Role;
 use gpui::prelude::*;
-use gpui::{canvas, div, img, px, AnyElement, Bounds, ClickEvent, Context, ImageSource, MouseButton, MouseDownEvent, Pixels, RenderImage, SharedString, Window};
+use gpui::{canvas, div, img, px, AnyElement, Bounds, ClickEvent, Context, ImageSource, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, RenderImage, SharedString, Window};
 use riffle_core::ids::MessageId;
 use riffle_core::triage::TriageAction;
 use riffle_mime::metadata::Method;
@@ -375,14 +375,48 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
         Some(Body::Simplified(_)) => base.child(text(t, body_text, "text.primary", "font.reader.body")).into_any_element(),
         Some(Body::Plain(blocks)) => {
             let mut d = base.flex().flex_col().gap(px(SPACING[2]));
-            for (depth, p) in plain_paragraphs(blocks) {
+            for (j, (depth, p)) in plain_paragraphs(blocks).into_iter().enumerate() {
                 let para = text(t, p, if depth > 0 { "text.secondary" } else { "text.primary" }, "font.reader.body");
-                d = d.child(if depth > 0 { para.pl(px(SPACING[3] * depth as f32)).border_l_2().border_color(t.hsla("border.subtle")) } else { para });
+                let para = if depth > 0 { para.pl(px(SPACING[3] * depth as f32)).border_l_2().border_color(t.hsla("border.subtle")) } else { para };
+                d = d.child(selectable(&*s, area, i, j, para.into_any_element(), t, cx));
             }
             d.into_any_element()
         }
         None => base.into_any_element(),
     }
+}
+
+/// One paragraph of a text body: drag across paragraphs (or double-click
+/// one) to select text that R/A/F then quote (REQ-CMP-21). Never takes key focus.
+fn selectable(s: &ReaderState, area: &ReaderArea, card: usize, para: usize, child: AnyElement, t: &Theme, cx: &mut Context<MainView>) -> AnyElement {
+    let (down, up) = (area.state.clone(), area.state.clone());
+    let mut d = div()
+        .id(("reader-para", card * 10_000 + para))
+        .debug_selector(move || format!("reader-para-{card}-{para}"))
+        .child(child)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                let mut st = down.borrow_mut();
+                if e.click_count >= 2 {
+                    st.select_paragraphs(card, para..=para);
+                } else {
+                    st.press_paragraph(card, para);
+                }
+                cx.notify();
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |_, _: &MouseUpEvent, _, cx| {
+                up.borrow_mut().release_paragraph(card, para);
+                cx.notify();
+            }),
+        );
+    if s.is_selected(card, para) {
+        d = d.bg(t.accent_hsla(crate::theme::AccentRole::Selection)).rounded(px(RADIUS_CHIP));
+    }
+    d.into_any_element()
 }
 
 fn metadata_panel(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElement {

@@ -65,7 +65,7 @@ pub fn init(cx: &mut App, shared: SharedRef) {
         let Some(Some(view)) = window.root::<MainView>() else { return };
         let stroke = Stroke::from_gpui(&ev.keystroke);
         let handled = view.update(cx, |v, cx| {
-            let h = v.model.key(stroke, Instant::now());
+            let h = paste(v, &stroke, cx) || v.model.key(stroke, Instant::now());
             v.after_change(window, cx);
             h
         });
@@ -74,6 +74,32 @@ pub fn init(cx: &mut App, shared: SharedRef) {
         }
     })
     .detach();
+}
+
+/// ⌘V in a text field: an image on the pasteboard becomes an inline part of
+/// the composer (REQ-CMP-22); text is typed into the field.
+fn paste(v: &mut MainView, s: &Stroke, cx: &mut gpui::Context<MainView>) -> bool {
+    if s.key != "v" || !(s.cmd || s.ctrl) || s.shift || s.alt {
+        return false;
+    }
+    let ctx = v.model.context();
+    if !crate::keymap::Contexts::get().in_text(&ctx) {
+        return false;
+    }
+    let Some(item) = cx.read_from_clipboard() else { return false };
+    for e in item.entries() {
+        match e {
+            gpui::ClipboardEntry::Image(img) if ctx == "ComposeText" => {
+                return crate::compose::paste_image(&mut v.model, img.format.mime_type(), img.bytes.clone()).is_some();
+            }
+            gpui::ClipboardEntry::String(t) => {
+                v.model.edit(Some(t.text()));
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Options for a window of `kind` (REQ-WIN-01, REQ-WIN-07, REQ-WIN-11).

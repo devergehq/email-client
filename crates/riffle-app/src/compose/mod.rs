@@ -99,6 +99,26 @@ pub struct ComposeArea {
     was_focused: Cell<bool>,
 }
 
+/// ⌘V with an image on the pasteboard: an inline `cid:` part at the cursor of
+/// the window's active composer (REQ-CMP-22). Returns the cid.
+pub fn paste_image(w: &mut WindowModel, mime: &str, bytes: Vec<u8>) -> Option<String> {
+    let eng = engine(&w.shared);
+    crate::areas::with_area(w, |a: &mut ComposeArea, w| {
+        a.link(w, &eng);
+        let id = a.active.get()?;
+        let cid = eng.borrow_mut().paste_image(id, mime, bytes);
+        a.push(w, &eng);
+        cid
+    })
+    .flatten()
+}
+
+/// Take the composer's request for the system file picker
+/// (`riffle.compose.attach` with no paths).
+pub fn take_file_picker_request(w: &WindowModel) -> bool {
+    std::mem::take(&mut engine(&w.shared).borrow_mut().want_file_picker)
+}
+
 fn host_draft(c: &composer::Composer) -> HostDraft {
     let mut d = HostDraft::new(c.account.clone(), c.reply_thread.clone());
     d.body = TextBuffer::new(&c.body);
@@ -299,6 +319,14 @@ impl ComposeArea {
         }
         let msg = w.shared.borrow().mailbox.latest(&t).cloned();
         let Some(msg) = msg else { return false };
+        // Text selected in this thread's reader becomes the quote (REQ-CMP-21).
+        let picked = crate::reader::states().into_iter().find_map(|s| {
+            let mut s = s.borrow_mut();
+            if s.thread.as_ref() == Some(&t) { s.selection.take() } else { None }
+        });
+        if picked.is_some() {
+            eng.borrow_mut().reader_selection = picked;
+        }
         let id = {
             let mut e = eng.borrow_mut();
             let o = e.original(&msg);
@@ -554,6 +582,10 @@ impl Area for ComposeArea {
         "compose"
     }
 
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn run(&mut self, w: &mut WindowModel, cmd: &str, arg: Option<&str>) -> bool {
         let eng = engine(&w.shared);
         let handled = self.run_cmd(w, &eng, cmd, arg);
@@ -741,8 +773,10 @@ impl ComposeArea {
                     _ => markdown::Wrap::Link,
                 };
                 let arg_sel = arg.and_then(|a| a.split_once("..")).and_then(|(a, b)| Some(a.parse().ok()?..b.parse().ok()?));
+                // The body field's own selection (shift+arrows), when the host shows it.
+                let host_sel = w.compose.as_ref().filter(|h| h.draft.focus == ComposeFocus::Body).and_then(|h| h.draft.body.selection());
                 let ok = self.with_composer(&eng, |c, _| {
-                    let sel = arg_sel.or(c.selection.take()).unwrap_or(c.cursor..c.cursor);
+                    let sel = arg_sel.or(host_sel).or(c.selection.take()).unwrap_or(c.cursor..c.cursor);
                     let (t, cur) = markdown::wrap(&c.body, sel, how);
                     c.body = t;
                     c.cursor = cur;

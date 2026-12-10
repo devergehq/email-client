@@ -1213,3 +1213,32 @@ fn tri_42_platform_notification_names_mail_and_click_opens_thread(cx: &mut TestA
     vcx.run_until_parked();
     integration::runtime::uninstall();
 }
+
+/// Settings › Inbox › Done does › "Add the riffle/done label, keep in Inbox":
+/// the live triage path (not only the shell's list) follows `done_plan`, so
+/// E adds `riffle/done` in Gmail and leaves INBOX (REQ-SET-09).
+#[test]
+fn set_09_live_done_with_label_action_adds_riffle_done_and_keeps_inbox() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    w.shared.borrow_mut().settings.inbox.done_action = "label".into();
+    let at = |w: &WindowModel, t: &str| row_ids(w).iter().position(|x| x == t).unwrap();
+    w.cursor = at(&w, "th-a");
+    w.run("riffle.done");
+    // Archive stays the default for everyone else.
+    w.shared.borrow_mut().settings.inbox.done_action = "archive".into();
+    w.cursor = at(&w, "th-b");
+    w.run("riffle.done");
+    world.tick();
+    let g = world.gmail("dev");
+    let a = g.label_names("a");
+    assert!(a.contains("riffle/done"), "{a:?}");
+    assert!(a.contains("INBOX"), "INBOX stays: {a:?}");
+    let b = g.label_names("b");
+    assert!(!b.contains("INBOX") && !b.contains("riffle/done"), "{b:?}");
+    integration::runtime::uninstall();
+}
