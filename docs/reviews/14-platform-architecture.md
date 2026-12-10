@@ -1,6 +1,6 @@
-Reviewer-session: 01d9cdd4-26f9-45bd-b8b3-53797ff440f2
-Reviewed: 6deb71239a80c53886acefed933fb81fb79173fc
-Previous reviewer-session: 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
+Reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2
+Reviewed: 2aff9548e2dbd8eddd3927269eeb58b28940e373
+Previous reviewer-session: 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
 
 Re-review of the revised 14 against GOAL-BRIEF, VISION and decisions D29–D39 and D80–D86.
 
@@ -43,7 +43,8 @@ One inaccuracy turned up. Line 41 says authorisation is requested "on the first 
 - Status: closed — The performance Acceptance lines could not run where specified:
   - cold start is defined as `pkill`, then `sudo purge`, then launch;
   - D86 splits the budgets into CI-gated ones (REQ-PLT-19, REQ-PLT-21, REQ-PLT-22) on the named runner `riffle-bench-m1`, and a per-milestone manual run for REQ-PLT-20 on a named 14-inch MacBook Pro, recorded in `bench/manual/<milestone>.json`.
-- Status: open — REQ-PLT-07 contradicts the notification defaults (against D37, D54, 03 REQ-TRI-42, and 12 §8 `notify.enabled` default **on**).
+- Status: closed — REQ-PLT-07 now keeps notifications on by default (D37, D54, 12 `notify.enabled`). It registers `on_system_notification_response` at launch and requests authorisation through `PlatformServices` at the end of onboarding. Its Acceptance has the prompt appear once after the first account is added, and then a Critical banner with sound and an Important banner with default settings. Line 41 is corrected. Verified with `gh api` at gpui `v0.3.0` (531fd5df): in `gpui_platform_macos/src/system_notifications.rs`, `request_authorization()` is called only from `show()` (line 206). It is guarded by `authorization_requested` and uses Alert|Sound, the same options as REQ-PLT-07, so it does not prompt again. `on_response` → `initialize` only sets the delegate.
+  - Original finding: REQ-PLT-07 contradicts the notification defaults (against D37, D54, 03 REQ-TRI-42, and 12 §8 `notify.enabled` default **on**).
   - REQ-PLT-07 says "Riffle neither posts nor registers the response callback until the user first turns notifications on", and its Acceptance expects the permission prompt only "after notifications are enabled in Settings". That makes notifications effectively off on a fresh install.
   - The decisions and the other spec files make Critical Banner + sound and Important Banner the out-of-box defaults. REQ-TRI-42's Acceptance requires a Critical fixture to post a banner "with default settings".
   - With 14 as written, a fresh install posts nothing for Critical mail until the user visits Settings, which breaks the "impossible to miss" principle for group 1.
@@ -54,11 +55,12 @@ One inaccuracy turned up. Line 41 says authorisation is requested "on the first 
   - Register `on_system_notification_response` at launch. This is safe, because it does not prompt.
   - Rewrite the Acceptance so that, with default settings, the first Critical fixture after onboarding produces the prompt and then a banner.
   - Correct line 41.
-- Status: open — The Keychain Acceptance lines cannot observe the data-protection keychain that 15 REQ-SEC-01 requires (REQ-PLT-06, REQ-PLT-27).
+- Status: closed — REQ-PLT-06's Acceptance uses a signed, access-group-entitled test binary that calls `SecItemCopyMatching` with `kSecUseDataProtectionKeychain = true` and `kSecAttrAccessGroup`, and it drops `security find-generic-password`. REQ-PLT-27's Acceptance runs the same binary over all access groups, a second test group (`errSecItemNotFound`) and the file-based keychain (`errSecItemNotFound`), and it drops `security dump-keychain`. Both match 15 REQ-SEC-01's approach.
+  - Original finding: The Keychain Acceptance lines cannot observe the data-protection keychain that 15 REQ-SEC-01 requires (REQ-PLT-06, REQ-PLT-27).
   - REQ-PLT-06 checks storage with `security find-generic-password -s "Riffle"`, and REQ-PLT-27 asserts that "`security dump-keychain` shows no Riffle item outside that access group".
   - The `security` command-line tool works only on file-based keychains. Items written with `kSecUseDataProtectionKeychain` (or an access group under REQ-SEC-01) are not returned by `find-generic-password` and are not listed by `dump-keychain`.
   - As a result, REQ-PLT-06's positive check fails against a correct implementation, and REQ-PLT-27's negative check passes vacuously.
 
   Fix in **14**: replace both with a signed test binary that has Riffle's access-group entitlement. It runs `SecItemCopyMatching` with `kSecUseDataProtectionKeychain = true` and `kSecAttrAccessGroup` to find the item, and runs it again without the access group (or with `kSecAttrAccessGroup` set to another group) to show that no Riffle item exists elsewhere. This is the approach 15 REQ-SEC-01's Acceptance already takes.
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS

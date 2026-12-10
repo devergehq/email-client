@@ -1,38 +1,24 @@
-Reviewer-session: 81759493-72a4-4695-ae2d-e2bd26e4186d
-Reviewed: 95a36707062c392939853f8b6abb593edb5c2540
+Reviewer-session: bdca3825-81bf-479f-96b2-a5a39ec55ecd
+Reviewed: 2aff9548e2dbd8eddd3927269eeb58b28940e373
+Prior review: 81759493-72a4-4695-ae2d-e2bd26e4186d at 95a36707062c392939853f8b6abb593edb5c2540 (9 findings, all re-checked below)
 ## Findings
-- Status: open — Undo-send hold is not durable (D5, REQ-CMP-28, REQ-CMP-29). The hold is held in memory, and the spec does not say what happens to a held message in three cases: Riffle quits during the hold, the app crashes, or the Mac sleeps. Each case either silently drops the message, which breaks REQ-CMP-31's "never silently dropped", or sends it without the user knowing. `U` is also both triage Undo and undo-send. If the user presses `E` on another thread during the hold, it is not defined which action `U` reverses. Required changes:
-  - Persist held messages in the local store, as part of the Outbox.
-  - On quit during a hold, either send at once or keep the hold and finish it on the next launch, with the choice stated.
-  - After a crash or wake, apply the overdue rule (L2) to a held message.
-  - Specify that send is an entry on the one undo stack (REQ-TRI-25), so `U` reverses the most recent action whatever its kind.
-  - Add Acceptance lines: Cmd-Q 2 s after Send, then relaunch, shows the documented outcome; Send, then `E` on another thread, then `U` restores that thread and leaves the send pending.
-- Status: open — Signature placement and representation are undefined (D3, REQ-CMP-14, REQ-CMP-15, REQ-CMP-18). The Gmail `sendAs.signature` is HTML, but the body is Markdown and the `text/plain` part carries the Markdown source. The spec does not say:
-  - how the signature appears in the `text/plain` part, and under *Plain text only*;
-  - where it sits in a reply or forward (above the quote, as Gmail does, or below it);
-  - whether the signature block is editable or removable per message;
-  - what happens when the alias's signature is empty.
-
-  Specify each point. Add an Acceptance line: a reply from an alias with an HTML signature, sent with Plain text only, has the signature as readable text above the quoted text and no HTML tags in the plain part.
-- Status: open — Quoting breaks inline images and is undefined for plain-text originals (D7, REQ-CMP-08, REQ-CMP-20, REQ-CMP-21). The quoted HTML is passed through byte for byte, so it still refers to the original's `cid:` parts. Unless those parts are carried into the reply or forward, the recipient sees broken images. The spec also does not say what is quoted when the original has no HTML part. Nor does it say that remote images inside the quote stay blocked in Riffle's preview, as RDR and SEC require. Required changes:
-  - Specify that every `cid:` part referenced by the quoted HTML is attached as an inline related part.
-  - Specify that a `text/plain`-only original is quoted as escaped `<pre>` or `<blockquote>`, and as `> ` lines in the plain part.
-  - Specify that the editor and preview render the quote under the same remote-content blocking as the reader.
-  - Add an Acceptance line: replying to a message with an inline logo delivers the logo inline in the quote.
-- Status: open — The draft lifecycle is incomplete (D4, REQ-CMP-09, REQ-CMP-10, REQ-CMP-13). Required changes:
-  - Discard is bound in 09 (`Cmd-Shift-Delete`) but has no CMP requirement. Specify that it deletes the provider draft and that the deletion is undoable.
-  - Specify opening an existing draft (from Drafts, from a thread row's draft marker, or one created in Gmail web) so it resumes in the correct surface.
-  - REQ-CMP-13 moves a reply draft to another account, where the original thread does not exist. State that the draft keeps `In-Reply-To` and `References` but loses the provider `threadId`, and show a warning.
-  - REQ-CMP-10's Acceptance ("edit it in both at once") cannot be reproduced. Give the sequence instead: edit in Riffle while offline, edit the same draft in Gmail iOS, then reconnect Riffle; the banner appears.
-- Status: open — Replying to your own sent message is wrong under the rules as written (REQ-CMP-06, REQ-CMP-11). `R` on a message the user sent addresses the reply to themselves. From inference also matches nothing, because the user is the sender. Specify Gmail's behaviour: when `From` is a connected address, a reply goes to the original `To`, and From is that same address. Add an Acceptance line: following up from Sent addresses the original recipient.
-- Status: open — Provider equivalents are missing for draft and send (Context promises them; D4, D5, REQ-CMP-09, REQ-CMP-31 are Gmail only). The behaviour differs by provider:
-  - IMAP/SMTP: a draft is an `APPEND` to the Drafts mailbox, and a message sent over SMTP must also be appended to Sent, or it never appears in Sent.
-  - Graph: `createReply` / `createForward`, then `send`.
-  - JMAP: `EmailSubmission`.
-
-  These differences shape the `Provider` trait now. Add a provider table and a REQ whose Acceptance line is: a message sent from an IMAP account appears in that account's Sent folder.
-- Status: open — No compose from mailto (missing must-have). The brief requires a mailto default handler (PLT), and compose is where it lands. Add a REQ: a `mailto:` URL (RFC 6068) opens a compose window with To, Cc, Bcc, Subject and Body prefilled, using the *Default account for new mail*. Unknown header fields are ignored, and a `body` is never auto-sent. Acceptance: `open "mailto:a@x.com?subject=Hi&body=Test"` opens a prefilled window, and nothing is sent.
-- Status: open — Spell checking is an unstated limitation. GPUI's text input has no spell checking. That is a normal compose function every macOS mail client has, and the absence of misspelling marks is a visible regression from Apple Mail and Superhuman. Add a Limitations entry with a plan (for example `NSSpellChecker` through `objc2` on macOS, with an equivalent such as Windows `ISpellChecker` or a Rust dictionary), and a REQ with Acceptance: a misspelt word in the body is underlined and offers corrections.
-- Status: open — Agent Drafts are not keyboard operable, and `G A` collides with another view (REQ-CMP-34, REQ-CMP-35, behaviour table). Approve, Edit and Discard have no keys, which breaks VISION's "every action has a key". `G A` is also claimed by `06-attachments.md` for the attachment library. Assign keys to the queue actions, and agree a single owner for `G A` with 06 and 09. Approve must never be `Cmd-Enter`, per REQ-CMP-35. Add an Acceptance line that approves a draft using only the keyboard.
+- Status: closed — Undo-send durability: D5 now persists the hold as a `held` Outbox entry, defines Cmd-Q, crash, force quit and sleep, and puts sends on the one undo stack (D76). Acceptance covers each case in REQ-CMP-38, REQ-CMP-39 and REQ-CMP-40.
+- Status: closed — Signature placement and representation: D3 now specifies the HTML part, the plain part and *Plain text only*, placement in replies, remove and convert, and the empty-signature case. Tested by REQ-CMP-41 and REQ-CMP-42. The placement still has a defect, raised as a new finding below.
+- Status: closed — Quoting: D7 carries `cid:` parts as `multipart/related`, quotes plain-text originals as escaped `pre-wrap` with `> ` lines, and blocks remote content in the editor and preview. Tested by REQ-CMP-43, REQ-CMP-44 and REQ-CMP-45.
+- Status: closed — Draft lifecycle: D4 adds Open, Discard with undo, and Move between accounts (keeps `In-Reply-To` and `References`, drops `threadId`, shows a warning). Tested by REQ-CMP-46, REQ-CMP-47 and REQ-CMP-13. REQ-CMP-10's Acceptance now gives a reproducible offline-edit sequence.
+- Status: closed — Replying to your own message: D6 and REQ-CMP-48 address the original `To` (plus `Cc` for Reply all) from the same address. This matches Gmail.
+- Status: closed — Provider equivalents: D9 adds a `Provider` trait with `sent_copy: ServerSaves | ClientAppends`, and a table for Gmail, Graph (`createReply`/`createForward`, then `send`), IMAP (`APPEND` to `\Drafts`, `APPEND` to `\Sent`) and JMAP (`EmailSubmission/set`). REQ-CMP-49's Acceptance is the IMAP Sent-folder test.
+- Status: closed — mailto: D10 and REQ-CMP-50 cover RFC 6068 To, Cc, Bcc, Subject and Body. Other headers are ignored (RFC 6068 §7 cautions against honouring them) and nothing is ever sent automatically. The Acceptance includes a `from=` injection case.
+- Status: closed — Spell checking: L5 adds `NSSpellChecker` via `objc2`, Windows `ISpellChecker` and a Hunspell fallback, with skipped ranges. REQ-CMP-51 tests underline and correction.
+- Status: closed — Agent Drafts by keyboard: D8 and the behaviour table give `Enter` Approve, `I` Edit, `Delete`/`#` Discard, `Shift-Delete` Reject, never `Cmd-Enter`. `G A` belongs to Agent Drafts alone and the library moves to `G F` (D73, D66). REQ-CMP-52 approves using only the keyboard.
+- Status: open — A `-- ` delimiter above the quote makes recipients' clients treat the quoted text as signature (D3 "Representation and placement", REQ-CMP-41).
+  - D3 places the signature above the quote "as Gmail's default does" and puts the RFC 3676 `-- ` line before it "as Gmail does". Both claims are wrong. Gmail's default puts the signature *below* the quoted text. Its opt-in setting moves the signature above the quote and removes the `--` line at the same time ("Insert this signature before quoted text in replies and remove the '--' line that precedes it").
+  - Gmail removes the line for a reason. RFC 3676-aware readers treat everything after `-- ` as signature. Thunderbird dims that text and drops it when the recipient replies (Mozilla bugs 142439, 216678 and 498326). REQ-CMP-41's Acceptance requires `-- ` above the `> ` quoted lines, so it would make every Riffle reply lose its quoted history in those clients.
+  - Fix: when the signature sits above a quote, omit the `-- ` line, or keep the delimiter only when no quote follows. Correct the two Gmail claims, and change REQ-CMP-41's Acceptance to match. For example: in a reply, the plain part has the signature text above the `> ` lines and no `-- ` line; a new message with no quote has the `-- ` line.
+- Status: open — When `draft_reviewed` fires is undefined, so `edited` cannot be told apart reliably (D8 "Outcomes", REQ-CMP-53 against 08 REQ-AGT-19).
+  - 08 says each review ends with exactly one outcome, and that `edited` means "Approved after a human edit".
+  - 05 also reports `edited` when the draft "was changed in compose before it was saved or sent". But Approve already writes the provider draft (D34), so "before it was saved" never happens after Approve. The spec also never says whether the event is emitted at Approve or later, at the first save or at send.
+  - If it is emitted at Approve, edits made in compose can never be reported. If it is emitted later, a draft that is approved and then left alone has no defined point at which `approved` is final.
+  - Fix: state the emission point. Either (a) at Approve, with `edited` meaning edited in the queue only, or (b) at the first send or discard of the approved provider draft, with a stated rule for a draft that is never sent. Make REQ-CMP-53's Acceptance follow that rule, and keep it consistent with REQ-AGT-19.
 ## Verdict
 Verdict: CHANGES
