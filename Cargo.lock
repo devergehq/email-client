@@ -6256,6 +6256,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -6379,13 +6380,20 @@ name = "riffle-sync"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
+ "mail-auth",
  "reqwest",
  "riffle-core",
  "riffle-gmail",
+ "riffle-mime",
  "riffle-provider",
  "riffle-store",
+ "riffle-sync",
+ "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tracing",
  "url",
 ]
 

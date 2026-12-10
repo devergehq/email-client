@@ -209,3 +209,70 @@ pub fn verify_at_sync(raw: &[u8], src: &dyn TxtSource) -> LocalAuthResult {
         dmarc_domain: from_domain,
     }
 }
+
+/// The production [`TxtSource`]: DNS TXT queries through the **system resolver**
+/// (`/etc/resolv.conf`, or the macOS SystemConfiguration store, via hickory), the only
+/// sender-naming DNS traffic REQ-USR-10 (c) and REQ-SEC-27 (c) allow. It is called only from
+/// [`verify_at_sync`], which runs when a message is synced, never when it is opened.
+///
+/// Each lookup runs on its own short-lived thread with a current-thread tokio runtime, so
+/// it is safe to call from synchronous code, from `spawn_blocking`, or from a thread that is
+/// already inside another runtime (a nested `block_on` would panic).
+pub struct SystemTxtSource {
+    timeout: Duration,
+    queries: std::sync::atomic::AtomicU64,
+}
+
+impl Default for SystemTxtSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SystemTxtSource {
+    pub fn new() -> Self {
+        Self::with_timeout(Duration::from_secs(5))
+    }
+
+    /// As [`SystemTxtSource::new`], giving up on a lookup after `timeout` (it then reads as
+    /// "no record", so the signature verifies as `TempError`/`None`, never `Pass`).
+    pub fn with_timeout(timeout: Duration) -> Self {
+        SystemTxtSource { timeout, queries: std::sync::atomic::AtomicU64::new(0) }
+    }
+
+    /// TXT queries made so far (diagnostics and tests).
+    pub fn queries(&self) -> u64 {
+        self.queries.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl TxtSource for SystemTxtSource {
+    fn txt(&self, name: &str) -> Option<Vec<String>> {
+        use mail_auth::hickory_resolver::proto::rr::RData;
+        use mail_auth::hickory_resolver::TokioResolver;
+        self.queries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let fq = format!("{}.", name.trim_end_matches('.'));
+        let timeout = self.timeout;
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+                rt.block_on(async move {
+                    let resolver = TokioResolver::builder_tokio().ok()?.build().ok()?;
+                    let lookup = tokio::time::timeout(timeout, resolver.txt_lookup(fq)).await.ok()?.ok()?;
+                    let out: Vec<String> = lookup
+                        .answers()
+                        .iter()
+                        .filter_map(|r| match &r.data {
+                            RData::TXT(t) => Some(t.txt_data.iter().map(|p| String::from_utf8_lossy(p)).collect::<String>()),
+                            _ => None,
+                        })
+                        .collect();
+                    if out.is_empty() { None } else { Some(out) }
+                })
+            })
+            .join()
+            .ok()
+            .flatten()
+        })
+    }
+}

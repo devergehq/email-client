@@ -152,3 +152,37 @@ fn prv_38_trust_boundary_hosts_live_only_in_the_data_file() {
         }
     }
 }
+
+/// REQ-PRV-38 / REQ-SEC-13: the parser's `TrustRule` is built from the table, and with it
+/// the D4 parser rejects a forged `Authentication-Results` placed below Google's real one
+/// (G1), and reports no provider verdict for an IMAP account with no configured host.
+#[test]
+fn prv_38_sec_13_trust_rule_built_from_trust_boundary_table() {
+    use riffle_core::security::auth::*;
+    use riffle_provider::trust_boundary::trust_rule;
+    let g = trust_rule(ProviderKind::Gmail, None).unwrap();
+    assert_eq!(g.boundary, BoundaryMatch::Exact("mx.google.com".into()));
+    assert_eq!(g.position, ResultsPosition::BelowBoundary);
+    assert_eq!(g.authserv_id.as_deref(), Some("mx.google.com"));
+    assert_eq!(g.arc_authserv_id.as_deref(), Some("mx.google.com"));
+    let m = trust_rule(ProviderKind::Microsoft, None).unwrap();
+    assert_eq!(m.boundary, BoundaryMatch::Suffix(".mail.protection.outlook.com".into()));
+    assert_eq!(m.position, ResultsPosition::AboveBoundary);
+    assert_eq!(m.authserv_id, None);
+    assert_eq!(m.arc_authserv_id.as_deref(), Some("mx.microsoft.com"));
+    assert!(trust_rule(ProviderKind::Imap, None).is_none());
+    let i = trust_rule(ProviderKind::Imap, Some(" MX.Example.org ")).unwrap();
+    assert_eq!(i.boundary, BoundaryMatch::Exact("mx.example.org".into()));
+    assert_eq!(i.position, ResultsPosition::TopmostWithAuthservId);
+
+    // G1 through the built rule: Google's real verdict (dmarc=fail) wins over a forged pass below it.
+    let raw = "Received: from mail.sender.example (mail.sender.example [198.51.100.7]) by mx.google.com with ESMTPS id z; Tue, 08 Dec 2026 09:14:03 -0800\n\
+Received-SPF: fail (google.com: domain of a@example.com does not designate 198.51.100.7) client-ip=198.51.100.7;\n\
+Authentication-Results: mx.google.com; dkim=fail header.i=@example.com; spf=fail smtp.mailfrom=example.com; dmarc=fail (p=REJECT) header.from=example.com\n\
+Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass header.from=example.com\n\
+From: a@example.com\n\
+Subject: x\n\n";
+    let v = provider_verdict(&parse_headers(raw), &g);
+    assert_eq!(v.results().expect("a provider verdict").dmarc, Some(AuthResult::Fail));
+    assert_eq!(v.claimed.len(), 1, "the forged header is claimed by sender");
+}
