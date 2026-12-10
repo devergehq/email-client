@@ -1,6 +1,6 @@
-Reviewer-session: e330ac53-fdb7-45d0-95d2-412c0d3e1f16
-Reviewed: 69dfa7e990b6f5651feb532e80669eb9416e1a5e
-Previous reviewer-session: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253 at 0c1eef03bd393b9e7bbb8edf65d591b907311001. Before that: 7fc73fc1-2382-4c46-b211-527e58a23182 at a863e724823827f6de91d83d77d5c390b98e6644. Earlier review: 37065375-df1e-4bba-b6fc-a1a4a19ed880 at 1d4eca050ffe200b6238f6491d2763de6f21f542 (15 findings). This is a re-review. Facts were checked against Microsoft's EOP anti-spam header and trusted-ARC-sealer docs, RFC 8601 and RFC 8617, Google's ARC note, and Apple DTS threads on SMAppService helpers, embedded provisioning profiles and per-helper App IDs.
+Reviewer-session: 976ecaf6-d7a9-46a2-ae5a-f77e4c483c97
+Reviewed: 3531fb1576bb41f55c4e0eb180d3801ed3de3438
+Previous reviewer-session: e330ac53-fdb7-45d0-95d2-412c0d3e1f16 at 69dfa7e990b6f5651feb532e80669eb9416e1a5e. Before that: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253 at 0c1eef03bd393b9e7bbb8edf65d591b907311001. Before that: 7fc73fc1-2382-4c46-b211-527e58a23182 at a863e724823827f6de91d83d77d5c390b98e6644. Earlier review: 37065375-df1e-4bba-b6fc-a1a4a19ed880 at 1d4eca050ffe200b6238f6491d2763de6f21f542 (15 findings). This is a re-review. Facts were checked against Microsoft's EOP anti-spam header and trusted-ARC-sealer docs, RFC 8601 and RFC 8617, Google's ARC note, and Apple DTS threads on SMAppService helpers, embedded provisioning profiles and per-helper App IDs.
 ## Findings
 - Status: closed — Honest worst case for prompt injection. The Limitations row now says disclosure of the whole read scope. REQ-SEC-31 (read audit), REQ-SEC-32 (network-tools warning) and REQ-SEC-33 (read rate limits) each have a testable Acceptance.
 - Status: closed — Riffle cannot know an MCP client's model. D7 states the limitation. REQ-SEC-25 requires a named model provider per allowed client before the consent record saves, and its Acceptance covers the refusal message and the "A → Anthropic" record.
@@ -28,7 +28,8 @@ Previous reviewer-session: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253 at 0c1eef03bd393
   - Original finding: REQ-SEC-19 still uses the old scope names. It says a client "gets read-only scope unless the user grants `label`, `triage` or `draft` scope". D56 makes 08 the owner of the scope names, `read:*` / `write:*` (08 REQ-AGT-06: `read:meta`, `read:body`, `read:headers`, `read:raw`, `read:rules`, `write:labels`, `write:triage`, `write:drafts`, `write:summaries`). 08's cross-file table asks 15 to make exactly this change.
   - The two lists do not match. `write:summaries` has no 15 name, and "read-only" does not say that `read:raw` and `read:rules` are off by default while `read:meta`, `read:body` and `read:headers` are on.
   - Fix: use 08's names in REQ-SEC-19 and state the default set from REQ-AGT-06. Make the Acceptance error the `-32003` `scope_not_granted` from REQ-AGT-06.
-- Status: open — NEW. 15's cross-file list for 08 (line 300) still says "Batch size is 100 IDs per call (REQ-AGT-14 and REQ-SEC-22 agree)". Under D56 and the revised REQ-AGT-14, the batch size is `mcp.max_batch`, default 50, and 100 is only the ceiling that no setting can raise. With default settings a 60-ID call is refused with `batch_too_large`. Read as written, 15 records an agreed batch size that contradicts D56 and 12 REQ-SET-25, in the file that owns the MCP threat model.
+- Status: closed — 15's cross-file bullet for 08 (line 300) now reads: batch size is `mcp.max_batch` (1–100, default 50) under 08's fixed 100-ID ceiling (D56), and REQ-SEC-22's 100 is that ceiling. This matches 08 REQ-AGT-14, 12 REQ-SET-25 and the `mcp.max_batch` stepper. REQ-SEC-22's "at most 100 messages a call" is still true as the ceiling, so it does not contradict them.
+  - Original finding: 15's cross-file list for 08 (line 300) said "Batch size is 100 IDs per call (REQ-AGT-14 and REQ-SEC-22 agree)". Under D56 and the revised REQ-AGT-14, the batch size is `mcp.max_batch`, default 50, and 100 is only the ceiling that no setting can raise. With default settings a 60-ID call is refused with `batch_too_large`. Read as written, 15 records an agreed batch size that contradicts D56 and 12 REQ-SET-25, in the file that owns the MCP threat model.
   - Fix in **15**: reword the bullet as "Batch size is 08's `mcp.max_batch` (1–100, default 50, D56) under a fixed 100-ID ceiling (REQ-AGT-14); REQ-SEC-22's 100 is that ceiling". Optionally, say the same in REQ-SEC-22's parenthesis.
 
 Other checks found no contradiction:
@@ -36,5 +37,9 @@ Other checks found no contradiction:
 - REQ-SEC-07 matches 06 REQ-ATT-30: Reveal is not a hand-off and creates no decrypted copy.
 - Re-review at 69dfa7e: the error codes in REQ-SEC-19 (`-32003`), REQ-SEC-24 (`-32010`, `-32011`) and REQ-SEC-33 (`read_rate_limited`) match 08's Errors table and 12 REQ-SET-11/25.
 - REQ-SEC-22, REQ-SEC-24 and REQ-SEC-33 match 08 and D56 (60 write calls/min, 100 IDs as the ceiling, 120 calls/min, 2,000 bodies/hr) and D80.
+- Re-review at 3531fb1: final scan of 15 against decisions D29–D57 and D80–D85, 05, 12 and 14 found no new defect.
+  - REQ-SEC-24 matches D80, 08 REQ-AGT-35 and 08's new error precedence (`agents_paused` before `rate_limited`).
+  - REQ-SEC-27 matches D95 and 12 REQ-SET-17 (crash reports off).
+  - D1, REQ-SEC-40 and the 14 bullet match D85 (`SMAppService.agent`).
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS

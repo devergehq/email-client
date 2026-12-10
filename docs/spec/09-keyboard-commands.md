@@ -324,6 +324,51 @@ An inner context may rebind a key its parent also binds only if the pair is list
 | AttachmentStrip | `cmd-y` | macOS | `riffle.attachment.quick_look` | `riffle.attachment.quick_look_all` | ATT: ⌘Y on a chip previews that chip |
 <!-- shadows:end -->
 
+## Command registry: unbound commands
+
+Under D29 every command id lives in this file. The commands below have **no default key**: they are reached from the menus, the palette (REQ-KEY-01) or Settings only, so the Key column is blank. A user can still bind any of them in `keymap.json` (REQ-KEY-15). `scripts/keymap-check.py --crossref` reads this block. It fails if any row has a key, if a row also appears in the binding table, if a row's *Appears in* files differ from where the id is actually used, or if a row's id is used by no other spec file.
+
+<!-- registry:begin -->
+| Command | Title | Appears in | Key |
+|---|---|---|---|
+| `riffle.about` | About Riffle | 11 › App menu | |
+| `riffle.account.add` | Add Account… | 11 › File | |
+| `riffle.account.remove` | Account ▸ Revoke Access and Remove… | 11 › Mailbox | |
+| `riffle.account.resync` | Account ▸ Full Resync… | 11 › Mailbox | |
+| `riffle.account.toggle_sync` | Account ▸ Pause Sync / Resume Sync | 11 › Mailbox | |
+| `riffle.check_updates` | Check for Updates… | 11 › App menu | |
+| `riffle.compose.quote_decrease` | Quote Level ▸ Decrease | 11 › Format | |
+| `riffle.compose.quote_increase` | Quote Level ▸ Increase | 11 › Format | |
+| `riffle.compose.spellcheck_toggle` | Spelling ▸ Check Spelling While Typing | 11 › Edit | |
+| `riffle.copy_sender` | Copy Sender Address | 11 › Message row (list) | |
+| `riffle.done_all_in_view` | Mark All in View Done… | 11 › Mailbox | |
+| `riffle.empty_spam` | Empty Spam | 11 › Mailbox | |
+| `riffle.empty_trash` | Empty Trash | 11 › Mailbox | |
+| `riffle.export_diagnostics` | Export Diagnostics… | 11 › Help | |
+| `riffle.forward_as_attachment` | Forward as Attachment | 11 › Message | |
+| `riffle.go_to.screened_out` | Screened Out | 10; 11 › Go | |
+| `riffle.help` | Riffle Help | 11 › Help | |
+| `riffle.help.mcp` | Connect an Agent (MCP Guide) | 11 › Help | |
+| `riffle.help.whats_new` | What's New in Riffle | 11 › Help | |
+| `riffle.make_default_mail_app` | Make Riffle the Default Mail App | 11 › App menu | |
+| `riffle.mark_all_read` | Mark All as Read in View | 11 › Mailbox | |
+| `riffle.redirect` | Redirect… | 11 › Message | |
+| `riffle.report_issue` | Report an Issue… | 11 › Help | |
+| `riffle.rule_from_message` | Create Rule from Message… | 11 › Message | |
+| `riffle.rules` | Rules… | 11 › Mailbox | |
+| `riffle.search.edit_saved` | Edit Saved Searches… | 11 › Mailbox | |
+| `riffle.search.save` | New Saved Search… | 11 › Mailbox | |
+| `riffle.settings.accounts` | Accounts… | 11 › App menu | |
+| `riffle.sync_account` | Sync Account | 11 › Mailbox | |
+| `riffle.sync_status` | Sync Status… | 11 › Mailbox | |
+| `riffle.toggle_offline` | Go Offline / Go Online | 11 › Mailbox | |
+| `riffle.unsubscribe` | Unsubscribe… | 11 › Message | |
+| `riffle.view.density` | Density ▸ Compact / Comfortable / Roomy | 11 › View | |
+| `riffle.view.reader_position` | Reader ▸ Right / Below / Off | 11 › View | |
+| `riffle.view.theme` | Appearance ▸ System / Light / Dark | 11 › View | |
+| `riffle.window.viewer` | Message Viewer | 11 › Window | |
+<!-- registry:end -->
+
 ## Command coverage by source file
 
 Every key named in another spec file, and where it lands in the table. Rows marked **changes** are listed again under *Changes other files must make*.
@@ -424,6 +469,7 @@ Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the 
 | `cmd-b` | Bold | `riffle.compose.bold` |
 | `cmd-i` | Italic | `riffle.compose.italic` |
 | `cmd-p` | Print | `riffle.print` |
+| `cmd-shift-p` | Page Setup (File menu, system item; why HTML preview is `Cmd-Opt-P`) | (unbound) |
 | `cmd-s` | Save | `riffle.compose.save`, `riffle.attachment.save` |
 | `cmd-n` | New | `riffle.compose` |
 | `ctrl-cmd-f` | Full screen | `window.full_screen` |
@@ -546,7 +592,7 @@ bindings mac/riffle=209
 bindings mac/superhuman=209
 bindings win/riffle=195
 bindings win/superhuman=195
-reserved_mac=49 reserved_win_rules=11 kept_mac=25 kept_win=13 declared_overrides=52
+reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=52
 win_exceptions=44 win_mechanical_mismatch=0
 preset_diff=5 keys h i shift-u u z (expected h i shift-u u z)
 send_without_modifier=0
@@ -557,17 +603,27 @@ KEYMAP-CHECK collisions=0 undeclared_shadows=0 chord_conflicts=0 text_leaks=0 re
 
 **Cross-file check (REQ-KEY-32).** `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` checks the other spec files against this one:
 
-- **A.** Every backticked `riffle.*` command id in `docs/spec/*.md` is a command in this file's binding table. File names such as `riffle.db` are not command ids.
-- **B.** Every key in a menu table of 11 (tables headed *Item | ⌘ shortcut | Key*) is converted from glyphs to keystroke syntax and resolved on macOS. It passes when a binding in this table for that key has an action or command name that shares a title word with the menu item, after stop-words and a short synonym list (Top → first, Bottom → last, Delete → trash). It also passes when the key is a Kept or reserved system shortcut with that meaning. A key in a row marked "in Agent Drafts" is resolved in `AgentDrafts`.
-- A mismatch is **listed** when the item's title words all appear in the *11-menus.md* change list below, and **unlisted** otherwise. `RESULT=PASS` requires `unknown_ids=0` and `unlisted=0`. A listed mismatch means 11 still has to apply an edit that this file already names.
+- **A. Command ids.** Every backticked `riffle.*` command id in `docs/spec/*.md` is a command in the binding table or in the *Command registry: unbound commands*. File names such as `riffle.db` are not command ids.
+- **R. Registry.** Every registry row has a blank Key and is absent from the binding table. Its *Appears in* names exactly the files that use the id, and at least one other file uses it.
+- **B. 11's keys.** This covers every table in 11 that has a *Command* column: menu bar, Dock and context menus. Each key 11 shows in its *⌘ shortcut* or *Key* cell is converted from glyphs and must be a macOS binding of that same command here. Rows naming several commands (`riffle.reply` / `reply_all` / `forward` with `R` / `A` / `F`) are matched by position. `riffle.classify.*` matches every command with that prefix. A `system` item's key must be on the Kept or reserved macOS lists; the check does not test which system action it names.
+- **Blank cells.** 11 defines a blank cell as "09 has no binding". So for each command in a menu-bar table, each kind of key bound here must be shown on at least one of its 11 rows: a modifier shortcut, and a single key or chord.
+- `RESULT=PASS` requires `unknown_ids=0`, `registry_errors=0`, `menu_mismatch=0` and at least one menu key checked.
 
-The check was itself tested against three seeded faults: an unknown command id (riffle.bogus_cmd) added to 05, Reply moved to `⌘T` in 11, and a stray `Q` on Print in 11. Each made it report `RESULT=FAIL` with the offending row.
+The check was tested against seeded faults. These made it report `RESULT=FAIL`, each naming its row:
+- an unknown id in 05;
+- Reply on `⌘T`;
+- New Message with its `⌘N` cell blanked;
+- Classify ▸ Important on `⇧C 5`;
+- the message-row `R` / `A` / `F` reordered;
+- a registry row given a key.
+
+With 12's and 13's renames (*Changes other files must make*) applied to a copy, it reports `unknown_ids=0` and `RESULT=PASS`.
 
 Output on this revision:
 
 <!-- crossref-summary:begin -->
 ```
-CROSSREF ids=137 unknown_ids=0 menu_keys=134 menu_mismatch=32 listed=32 unlisted=0 RESULT=PASS
+CROSSREF ids=175 unknown_ids=2 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=FAIL
 ```
 <!-- crossref-summary:end -->
 
@@ -621,8 +677,13 @@ Under D29 these files defer to this one. Each item is an exact edit; none is mad
 
 1. **Keyboard › Shortcut preset:** "Riffle (Superhuman-style) / Gmail / Apple Mail" → "Riffle / Superhuman" (`keyboard.preset` = `riffle` | `superhuman`; KEY defines two presets).
 2. **Keyboard › Sequence timeout:** default 1000 ms → 1500 ms (range 500–2000 ms unchanged).
+3. **Show shortcut bar row:** command `riffle.view.footer` → `riffle.view.shortcut_bar`. That is the name in the binding table above (`Cmd-Alt-/`), in 10 and in 11's View menu. The setting key `view.footer` can stay.
 
-No change is needed in 04, 07, 08, 14 or 15: their keys already match this table.
+### 13-appearance.md
+
+1. **The per-message toggle:** command `riffle.view.dark_html_toggle` → `riffle.view.original_colours`, the name in the binding table and in 11's View menu. Replace "it has no key in 09" with "`Cmd-Alt-Shift-D` in 09; no Windows key".
+
+No change is needed in 04, 07, 08, 14 or 15: their keys already match this table. The two renames above are the only command ids in another file that this file does not define (`--crossref` reports them as `unknown_ids`).
 
 ## Decisions
 
@@ -724,8 +785,8 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
   Acceptance: With the Acme account in `needs_reauth`, pressing `Shift-R` in the inbox opens the Acme OAuth flow, and pressing `R` on a focused thread opens a reply.
 - **REQ-KEY-31** `Cmd-Shift-.` (Windows `Ctrl+Shift+.`) toggles Pause all agents from any context (REQ-SEC-24).
   Acceptance: Pressing `Cmd-Shift-.` while typing in a reply pauses agents, the toolbar shows the paused indicator, and pressing it again resumes them.
-- **REQ-KEY-32** Every `riffle.*` command id named in any spec file is a command in this file's binding table. Every key in a menu table of 11 maps to a binding in this table for the same action, or the item has a pending edit under *Changes other files must make* (*11-menus.md*). Keys in other files' prose are not checked mechanically, because prose does not tie a key to a command. Those files name commands instead (D29).
-  Acceptance: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` exits 0 and prints a `CROSSREF` line with `unknown_ids=0`, `unlisted=0` and `RESULT=PASS`, matching the *crossref-summary* block under *Verification script*.
+- **REQ-KEY-32** Every `riffle.*` command id named in any spec file is a command in this file's binding table or in its *Command registry: unbound commands*. Every key shown in a table of 11 is a binding in this table of the command that row names, and every kind of key bound here for a menu command is shown in 11. Keys in other files' prose are not checked mechanically, because prose does not tie a key to a command. Those files name commands instead (D29).
+  Acceptance: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` exits 0. It prints a `CROSSREF` line with `unknown_ids=0`, `registry_errors=0`, `menu_mismatch=0`, `menu_keys` above 0 and `RESULT=PASS`, matching the *crossref-summary* block under *Verification script*.
 - **REQ-KEY-33** Editing an agent draft in place (`I` in Agent Drafts) uses the `AgentDraftEdit` text context, whose parent is `Global`. No Send command is reachable from it. `Cmd-Enter` (Windows `Ctrl+Enter`) runs `riffle.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns to the queue, where Approve (`Enter`) is the only way forward (decisions.md D34, CMP REQ-CMP-35).
   Acceptance: In Agent Drafts, press `I`, type "thanks", then press `Cmd-Enter`. Nothing is sent and no provider draft is created, the "Approve first" hint shows, and the draft stays pending in the queue with "thanks" in its body. Typing `e`, `#` and `j` in the editor inserts those characters. `Esc` then `Enter` opens the edited draft in compose as a provider draft. `scripts/keymap-check.py` reports `agent_draft_send_reachable=0`.
 

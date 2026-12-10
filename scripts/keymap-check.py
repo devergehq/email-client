@@ -113,36 +113,37 @@ def is_printable_unmodified(ks):
 
 
 # ---------------------------------------------------------------- --crossref
-# REQ-KEY-32. Two checks, both mechanical:
+# REQ-KEY-32. Mechanical checks of the other spec files against 09:
 #  A. every backticked `riffle.*` command id in docs/spec/*.md is a command in
-#     09's binding table (file names such as `riffle.db` are not command ids);
-#  B. every key in a menu table of 11 (tables headed "| Item | ⌘ shortcut | Key |")
-#     resolves, on macOS, to a 09 binding whose action names the same thing as
-#     the menu item (shared title word), or is a Kept/reserved system shortcut
-#     with that meaning. A mismatch is "listed" when the item's title appears in
-#     09's "### 11-menus.md" change list, and "unlisted" otherwise.
-# RESULT=PASS when unknown_ids=0 and menu_mismatch_unlisted=0.
+#     09's binding table or in its registry of unbound commands (file names such
+#     as `riffle.db` are not command ids);
+#  R. every registry row has no key, is not also in the binding table, names the
+#     files the id is actually used in, and is used by at least one other file;
+#  B. every table in 11 with a Command column: each key 11 shows for a command
+#     (⌘ shortcut and Key cells) is a macOS binding of that same command in 09;
+#     a `system` item's key is in 09's Kept or reserved macOS lists; and in the
+#     menu-bar tables (those with a ⌘ shortcut column) a blank cell means 09 has
+#     no binding of that kind for the command (modifier vs single key / chord).
+# RESULT=PASS when unknown_ids=0, registry_errors=0 and menu_mismatch=0.
 
 FILE_EXT = {"db", "json", "toml", "md", "log", "plist", "sqlite", "app", "txt"}
 GLYPH_MODS = {"⌘": "cmd", "⌥": "alt", "⇧": "shift", "⌃": "ctrl"}
-GLYPH_KEYS = {"⏎": "enter", "⌫": "delete", "→": "right", "←": "left", "↑": "up", "↓": "down",
-              "+": "=", "−": "-", "esc": "escape", "space": "space", "tab": "tab"}
-STOP = {"the", "a", "an", "to", "of", "in", "for", "as", "and", "or", "with", "from", "this",
-        "riffle", "all", "message", "messages", "each", "is", "it", "menu", "n", "thread"}
-# Menu words that name the same action as a different 09 word.
-SYNONYM = {"top": "first", "bottom": "last", "delete": "trash"}
+GLYPH_KEYS = {"⏎": "enter", "⌫": "delete", "⌦": "delete", "→": "right", "←": "left", "↑": "up",
+              "↓": "down", "+": "=", "−": "-", "esc": "escape", "space": "space", "tab": "tab",
+              "enter": "enter", "return": "enter"}
+ID_RE = re.compile(r"`(riffle\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)`")
 
 
 def glyph_stroke(tok):
-    """'⇧⌘D' -> 'cmd-shift-d', '⌃1–⌃9' -> list of 9, 'G I' -> 'g i'."""
+    """'⇧⌘D' -> ['shift-cmd-d'], '⌘1–⌘9' -> nine strokes, 'G I' -> ['g i']."""
     tok = tok.strip().strip("`").strip()
     if not tok:
         return []
-    m = re.fullmatch(r"(\W*)(\d)[–-]\1?(\d)", tok)
+    m = re.fullmatch(r"(\W*)(\d)\s*[–-]\s*\1?(\d)", tok)
     if m:
         return [x for d in range(int(m.group(2)), int(m.group(3)) + 1) for x in glyph_stroke(m.group(1) + str(d))]
     strokes = []
-    for part in tok.split(" "):
+    for part in tok.split():
         mods, rest = [], part
         while rest and rest[0] in GLYPH_MODS:
             mods.append(GLYPH_MODS[rest[0]])
@@ -150,113 +151,171 @@ def glyph_stroke(tok):
         if not rest:
             return []
         key = GLYPH_KEYS.get(rest.lower(), rest.lower())
+        if len(key) > 1 and key not in GLYPH_KEYS.values() and not re.fullmatch(r"f\d+|pageup|pagedown|home|end", key):
+            return []  # prose, not a key
         strokes.append(norm_stroke("-".join(mods + [key])))
     return [" ".join(strokes)]
 
 
-def words(s):
-    s = re.sub(r"\*\\?<.*?\\?>\*|[…()]", " ", s.lower())
-    out = set()
-    for w in re.findall(r"[a-z]+", s):
-        if w in STOP:
-            continue
-        for suf in ("ies", "s"):
-            if w.endswith(suf) and len(w) > 3:
-                w = w[: -len(suf)] + ("y" if suf == "ies" else "")
-                break
-        out.add(SYNONYM.get(w, w))
+def split_alts(cell):
+    """Split a cell into its alternatives: 'R / A / F', 'Y, N' (never inside '⌘/' or '⌘,')."""
+    return [a.strip() for a in re.split(r"\s+/\s+|,\s+", cell.strip())] if cell.strip() else []
+
+
+def cell_keys(cell):
+    """Keys in one alternative: backticked keys, or bare glyph shortcuts; 'X … Y' is a digit range."""
+    cell = cell.strip()
+    rng = re.fullmatch(r"`?(.*?)(\d)`?\s*…\s*`?(.*?)(\d)`?", cell)
+    if rng and rng.group(1) == rng.group(3):
+        return [k for d in range(int(rng.group(2)), int(rng.group(4)) + 1) for k in glyph_stroke(rng.group(1) + str(d))]
+    toks = re.findall(r"`([^`]+)`", cell)
+    if not toks and cell and cell[0] in GLYPH_MODS:
+        toks = [cell]
+    out = []
+    for t in toks:
+        out += glyph_stroke(t)
     return out
+
+
+def is_modifier(stroke):
+    mods, _ = mods_of(stroke.split(" ")[0])
+    return bool(mods & {"cmd", "ctrl", "alt"})
 
 
 def crossref(path, text, args):
     spec_dir = os.path.dirname(os.path.abspath(path))
-    km = block(text, "keymap")
-    by_mac = {}
-    cmds = set()
-    for r in km:
-        cmd, action, mac = unquote(r[1]), r[2], unquote(r[3])
-        cmds.add(cmd)
-        if mac == "—":
-            continue
-        for k in expand(mac):
-            by_mac.setdefault(norm(k), []).append((r[0], cmd, action))
-    system = {}
+    me = os.path.basename(path)
+    bound = {}  # command -> set of normalised macOS keystrokes
+    for r in block(text, "keymap"):
+        cmd, mac = unquote(r[1]), unquote(r[3])
+        bound.setdefault(cmd, set())
+        if mac != "—":
+            bound[cmd].update(norm(k) for k in expand(mac))
+    system = set()
     for name in ("kept-mac", "reserved-mac"):
         for r in block(text, name):
-            for k in expand(unquote(r[0])):
-                system.setdefault(norm(k), []).append(("system", "", r[1]))
+            system.update(norm(k) for k in expand(unquote(r[0])))
 
-    # A. command ids
-    unknown, ids = [], set()
+    # A. command ids, and where each is used
+    used = {}
     for f in sorted(glob.glob(os.path.join(spec_dir, "*.md"))):
-        for cid in re.findall(r"`(riffle\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)`", open(f, encoding="utf-8").read()):
+        base = os.path.basename(f)
+        for cid in ID_RE.findall(open(f, encoding="utf-8").read()):
             if cid.rsplit(".", 1)[-1] in FILE_EXT:
                 continue
-            ids.add(cid)
-            if cid not in cmds:
-                unknown.append("%s %s" % (os.path.basename(f), cid))
+            used.setdefault(cid, set()).add(base[:2])
 
-    # B. 11's menu tables
-    mpath = os.path.join(spec_dir, "11-menus.md")
-    mtext = open(mpath, encoding="utf-8").read()
-    cl = re.search(r"### 11-menus\.md\n(.*?)(?=\n### |\n## )", text, re.S)
-    change_words = words(cl.group(1)) if cl else set()
-    rows, menu = [], None
+    # R. registry of unbound commands
+    registry, reg_err = {}, []
+    for r in block(text, "registry"):
+        cid = unquote(r[0])
+        registry[cid] = r
+        if r[3].strip():
+            reg_err.append("registry %s has a key %r" % (cid, r[3]))
+        if cid in bound:
+            reg_err.append("registry %s is also in the binding table" % cid)
+        claimed = set(re.findall(r"\b(\d\d)\b", r[2]))
+        actual = used.get(cid, set()) - {me[:2]}
+        if not actual:
+            reg_err.append("registry %s is used by no other spec file" % cid)
+        elif claimed != actual:
+            reg_err.append("registry %s Appears in %s, used in %s" % (cid, ",".join(sorted(claimed)), ",".join(sorted(actual))))
+    unknown = sorted("%s %s" % (",".join(sorted(fs)), cid) for cid, fs in used.items()
+                     if cid not in bound and cid not in registry)
+
+    # B. 11's tables with a Command column
+    mtext = open(os.path.join(spec_dir, "11-menus.md"), encoding="utf-8").read()
+    head, menu, mismatch, checked, rows_seen = None, None, [], 0, 0
+    shown, menu_cmds = {}, {}  # command -> keys 11 shows for it; command -> first menu-bar row
     for line in mtext.splitlines():
-        h = re.match(r"## (.+)", line)
+        h = re.match(r"#+ (.+)", line)
         if h:
-            menu = h.group(1).strip()
-        if line.startswith("| Item | ⌘ shortcut | Key |"):
-            in_tab = True
+            menu, head = h.group(1).strip(), None
             continue
         if not line.startswith("|"):
-            in_tab = False
+            head = None
             continue
-        if not locals().get("in_tab") or set(line) <= set("|-: "):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if head is None:
+            head = cells
             continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 3 or cells[0] in ("—", ""):
+        if set(line) <= set("|-: ") or "Command" not in head:
             continue
-        item, sc, key = cells[0], cells[1], cells[2]
-        keys = []
-        for cell in (sc, key):
-            hint = "AgentDrafts" if "in Agent Drafts" in cell else None
-            # backticked keys, or a bare glyph shortcut such as ⇧⌘D (never prose like "system")
-            bare = [cell] if cell and cell[0] in GLYPH_MODS else []
-            for tok in re.findall(r"`([^`]+)`", cell) or bare:
-                for alt in tok.split(" / "):
-                    keys += [(k, hint) for k in glyph_stroke(alt)]
-        for k, hint in keys:
-            rows.append((menu, item, k, hint))
-    checked, mismatch = 0, []
-    for menu, item, k, hint in rows:
-        checked += 1
-        iw = words(item.split("▸")[-1]) or words(item)
-        cands = [c for c in by_mac.get(k, []) if not hint or c[0] == hint] + system.get(k, [])
-        if any(iw & (words(a) | words(c.replace(".", " ").replace("_", " "))) for _, c, a in cands):
+        row = dict(zip(head, cells))
+        item = row.get("Item", cells[0])
+        if item in ("—", ""):
             continue
-        got = ", ".join(sorted({c or a for _, c, a in cands})) or "nothing"
-        title = words(re.split(r" / |▸", item)[0])
-        listed = bool(title) and title <= change_words
-        mismatch.append((listed, "%s › %s `%s` -> 09: %s" % (menu, item, k, got)))
-    unl = [m for l, m in mismatch if not l]
-    lst = [m for l, m in mismatch if l]
+        ccell = row["Command"]
+        cmds = re.findall(r"`([^`]+)`", ccell)
+        if not cmds:
+            continue
+        # `riffle.reply` / `reply_all` / `forward`: later names share the first's namespace
+        ns = cmds[0].rsplit(".", 1)[0] + "." if "." in cmds[0] else ""
+        cmds = [c if ("." in c or c == "system") else ns + c for c in cmds]
+        daggers = ["†" in part for part in re.split(r",\s+|\s+/\s+", ccell) if "`" in part]
+        rows_seen += 1
+
+        def targets(c):
+            if c.endswith(".*"):
+                return [b for b in bound if b.startswith(c[:-1])]
+            return [c] if c in bound else []
+
+        def keys_for(colname):
+            cell = row.get(colname, "")
+            alts = split_alts(cell)
+            if len(cmds) > 1 and len(alts) == len(cmds):  # positional: one alternative per command
+                return [(cmds[i], cell_keys(a)) for i, a in enumerate(alts)]
+            ks = [k for a in alts for k in cell_keys(a)] if len(cmds) > 1 else cell_keys(cell)
+            return [(None, ks)]
+
+        for colname in ("⌘ shortcut", "Key"):
+            for c, ks in keys_for(colname):
+                pool = [c] if c else cmds
+                for k in ks:
+                    checked += 1
+                    where = "%s › %s (`%s`)" % (menu, item, c or " ".join(cmds))
+                    if pool == ["system"]:
+                        if k not in system:
+                            mismatch.append("%s shows %s; not a Kept or reserved system key in 09" % (where, k))
+                        continue
+                    hit = [b for x in pool for b in targets(x) if k in bound[b]]
+                    if hit:
+                        for b in hit:
+                            shown.setdefault(b, set()).add(k)
+                        continue
+                    have = sorted({kk for x in pool for b in targets(x) for kk in bound[b]})
+                    if not have or (len(pool) == 1 and daggers and daggers[cmds.index(pool[0])]):
+                        mismatch.append("%s shows %s; 09 gives the command no key" % (where, k))
+                    else:
+                        mismatch.append("%s shows %s; 09 binds %s" % (where, k, " ".join(have)))
+        if "⌘ shortcut" in head:
+            for c in cmds:
+                if c in bound:
+                    menu_cmds.setdefault(c, "%s › %s" % (menu, item))
+    # a blank cell means 09 has no binding of that kind: each kind 09 binds must be shown somewhere
+    for c, where in sorted(menu_cmds.items()):
+        got = shown.get(c, set())
+        for kind, sel in (("⌘ shortcut", True), ("Key", False)):
+            have = sorted(k for k in bound[c] if is_modifier(k) == sel)
+            if have and not (set(have) & got):
+                mismatch.append("%s (`%s`) shows no %s; 09 binds %s" % (where, c, kind, " ".join(have)))
+
     for u in unknown:
         print("  unknown id %s" % u)
-    for m in unl:
-        print("  menu mismatch (unlisted) %s" % m)
-    for m in lst:
-        print("  menu mismatch (listed) %s" % m)
-    ok = not unknown and not unl
-    summary = ("CROSSREF ids=%d unknown_ids=%d menu_keys=%d menu_mismatch=%d listed=%d unlisted=%d RESULT=%s"
-               % (len(ids), len(unknown), checked, len(mismatch), len(lst), len(unl), "PASS" if ok else "FAIL"))
+    for e in reg_err:
+        print("  %s" % e)
+    for m in mismatch:
+        print("  menu mismatch %s" % m)
+    ok = not unknown and not reg_err and not mismatch and checked > 0
+    summary = ("CROSSREF ids=%d unknown_ids=%d registry=%d registry_errors=%d menu_rows=%d menu_keys=%d "
+               "menu_mismatch=%d RESULT=%s" % (len(used), len(unknown), len(registry), len(reg_err), rows_seen,
+                                              checked, len(mismatch), "PASS" if ok else "FAIL"))
     print(summary)
     if "--write" in args:
         new = re.sub(r"(<!-- crossref-summary:begin -->\n```\n).*?(\n```\n<!-- crossref-summary:end -->)",
                      lambda m: m.group(1) + summary + m.group(2), text, flags=re.S)
         open(path, "w", encoding="utf-8").write(new)
     return 0 if ok else 1
-
 
 def main():
     args = sys.argv[1:]
