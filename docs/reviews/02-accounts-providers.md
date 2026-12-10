@@ -1,6 +1,6 @@
-Reviewer-session: 37065375-df1e-4bba-b6fc-a1a4a19ed880
-Reviewed: 1d4eca050ffe200b6238f6491d2763de6f21f542
-Previous review: 6ca8155e-4226-4006-ad8b-43fdadee24f7 at 80e8b70bb537655d7fb60b08addc4f0acc816d96 (11 findings). This is a re-review. Facts were checked against Microsoft's AADSTS reference and Q&A, Google's OAuth policies and expiration docs, and the Google Auth Platform blog.
+Reviewer-session: 7fc73fc1-2382-4c46-b211-527e58a23182
+Reviewed: a863e724823827f6de91d83d77d5c390b98e6644
+Previous review: 37065375-df1e-4bba-b6fc-a1a4a19ed880 at 1d4eca050ffe200b6238f6491d2763de6f21f542 (12 findings). This is a re-review. Facts were checked against Microsoft's Entra AADSTS error reference, the Entra consent troubleshooting docs and the AAD dev-support note on AADSTS90094.
 ## Findings
 - Status: closed — Opaque personal Microsoft tokens. REQ-PRV-06 now asserts on the token endpoint's `scope` field (no `offline_access`, `refresh_token` present). REQ-PRV-07 checks by refreshing against the entered client ID, and keeps the claim checks for work accounts only. The Limitations row and the cross-file note to REQ-SEC-02 match.
 - Status: closed — Unverified Entra publisher. D3 now says plainly that risk-based step-up consent means client tenants need admin consent. Publisher verification is the remedy (decisions.md D40, posted), and REQ-PRV-37 adds the onboarding notice and the "Publisher: unverified" display, with Acceptance.
@@ -13,6 +13,6 @@ Previous review: 6ca8155e-4226-4006-ad8b-43fdadee24f7 at 80e8b70bb537655d7fb60b0
 - Status: closed — Consistency with TRI and VISION. D7 and REQ-PRV-36 mark device-only labels as a deliberate VISION exception, visible in the UI (decisions.md D44). D5 says provider importance is TRI stage-8 input only. D6 and REQ-PRV-34 give the state record a home on Graph (`isHidden` folder), IMAP and JMAP (decisions.md D43).
 - Status: closed — `R` conflict. REQ-PRV-10 limits re-auth on `R` to banner focus, and adds an Acceptance that `R` with the banner unfocused opens a reply. The binding is handed to 09 as `riffle.reauth_account` under D29.
 - Status: closed — Tier 3a Sent copy. REQ-PRV-35, with the "Server saves sent mail" Detect/Yes/No setting, has an Acceptance on Dovecot and on a server that files Sent itself.
-- Status: open — NEW. The mapping table sends Microsoft `AADSTS65001` to `blocked_by_admin` ("admin consent required"). But 65001 (`DelegationDoesNotExist`, "the user or administrator has not consented") is what a refresh returns once a consent grant has been removed. Microsoft's remedy is an interactive `/authorize` that asks for consent again, which the user can often complete without an admin. The admin-only codes are `AADSTS90094` and `AADSTS90095`. As written, REQ-PRV-09's Microsoft test ("after the grant is removed … shows `needs_reauth`") contradicts the table, which would show `blocked_by_admin`, and an ordinary user who revoked Riffle at account.live.com/consent would be told to ask an admin. Fix: map 65001 on refresh to `needs_reauth`. Use `blocked_by_admin` only when the interactive attempt then returns 90094 or 90095, or lands on "Need admin approval". Update REQ-PRV-08's Acceptance to use 90094 instead of 65001, and add a REQ-PRV-09 case: refresh → 65001 → `needs_reauth`.
+- Status: closed — AADSTS65001 mapping. The Error-to-state table maps 65001 on refresh to `needs_reauth`. `blocked_by_admin` applies only when the interactive attempt returns 90094 or 90095, or lands on "Need admin approval". REQ-PRV-08's Acceptance now uses 90094, and REQ-PRV-09 adds the refresh → 65001 → `needs_reauth` case and the re-auth → 90094 → `blocked_by_admin` case.
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS
