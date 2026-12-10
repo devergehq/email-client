@@ -8,3 +8,17 @@ license.workspace = true
 riffle-core = { path = "../riffle-core" }
 riffle-provider = { path = "../riffle-provider" }
 riffle-store = { path = "../riffle-store" }
+# Composition: riffle-sync builds the concrete providers so UI and MCP crates never name a
+# provider crate (REQ-PRV-01).
+riffle-gmail = { path = "../riffle-gmail" }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
+url = "2"
+
+[dev-dependencies]
+riffle-gmail = { path = "../riffle-gmail", features = ["test-support"] }
+tokio = { version = "1", features = ["full", "test-util"] }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

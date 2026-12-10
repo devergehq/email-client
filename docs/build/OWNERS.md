@@ -1,0 +1,19 @@
+# Build ownership ledger (orchestrator)
+
+| Worker (session) | Crates | Ids |
+|---|---|---|
+| build-core-store (bbea1689) | riffle-core, riffle-store | SEC (M1), google-half SEC-01/02/13, PLT-15, S3 spike |
+| build-gmail-sync (0f468e9c) | riffle-provider, riffle-gmail, riffle-sync | PRV (M1), google-half PRV-07/08/09/17/19/20/34, PLT-16, PLT-18 |
+| build-mime-render (52827da1) | riffle-mime, riffle-render | RDR (M1), google-half RDR-21, S1 spike; reader-view ids reported for the app wave |
+| build-platform-send (324bd824) | riffle-platform, riffle-send, riffle-sendd, riffle-cli, riffle-mcp, riffle-agent, .github/ | PLT (M1) except 04/05/15/16/18, S5 spike |
+| build-triage-rules (ab7d37c3) | riffle-triage, riffle-rules | TRI, AGT-23/24/25 |
+| build-app-shell (a18bf022) | riffle-app (first) | WIN, APP, KEY, MNU, PLT-04, PLT-05, macos-half KEY-02/MNU-15/WIN-21 |
+| wave 3: app feature workers | riffle-app modules | CMP, SRC, ATT, SET, USR, reader views, TRI views |
+
+Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver part), 14, 06, 07, 11.
+
+## Handed on from finished workers
+
+- From gmail-sync: PRV-10 key half (Ctrl-Tab, R, Shift-R; call AccountSync::reauthenticate()), PRV-26/27 UI (Settings drag, Cmd-1 filter, live dot; model in riffle_provider::accounts::AccountRegistry). Owner: app wave.
+- riffle-store should implement riffle_sync::SyncStore for a durable outbox and cursors (core-store worker).
+- The SEC-13/RDR-21 parser reads riffle_provider::trust_boundary::trust_boundary(kind) (PRV-38 G1 half; owner of the parser).

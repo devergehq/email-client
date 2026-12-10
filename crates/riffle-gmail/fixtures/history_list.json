@@ -1,0 +1,52 @@
+{
+  "history": [
+    {
+      "id": "1008",
+      "messages": [
+        {
+          "id": "18c1a0000000a002",
+          "threadId": "18c1a0000000a002"
+        }
+      ],
+      "labelsAdded": [
+        {
+          "message": {
+            "id": "18c1a0000000a002",
+            "threadId": "18c1a0000000a002",
+            "labelIds": [
+              "INBOX",
+              "Label_1",
+              "Label_2",
+              "STARRED"
+            ]
+          },
+          "labelIds": [
+            "STARRED"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1009",
+      "messages": [
+        {
+          "id": "18c1a0000000a009",
+          "threadId": "18c1a0000000a009"
+        }
+      ],
+      "messagesAdded": [
+        {
+          "message": {
+            "id": "18c1a0000000a009",
+            "threadId": "18c1a0000000a009",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "historyId": "1009"
+}
