@@ -535,9 +535,143 @@ impl Provider for GmailProvider {
         }
         Ok(())
     }
+
+    // ---- search and attachments (07, 06) ---------------------------------
+
+    async fn search_threads(&self, q: &str, page_token: Option<&str>, max: u32) -> ProviderResult<m::Page<String>> {
+        let mut query = vec![("q", q.to_string()), ("maxResults", max.to_string())];
+        if let Some(t) = page_token {
+            query.push(("pageToken", t.to_string()));
+        }
+        let v: serde_json::Value = self.get_json("threads", &query).await?;
+        let items = v
+            .get("threads")
+            .and_then(|t| t.as_array())
+            .map(|a| a.iter().filter_map(|t| t.get("id").and_then(|i| i.as_str()).map(str::to_string)).collect())
+            .unwrap_or_default();
+        Ok(m::Page { items, next_page_token: v.get("nextPageToken").and_then(|t| t.as_str()).map(str::to_string) })
+    }
+
+    async fn thread_meta(&self, thread_id: &str) -> ProviderResult<Vec<m::MessageMeta>> {
+        #[derive(serde::Deserialize, Default)]
+        struct ThreadGet {
+            #[serde(default)]
+            messages: Vec<Message>,
+        }
+        let q = [
+            ("format", "metadata".to_string()),
+            ("metadataHeaders", "From".into()),
+            ("metadataHeaders", "To".into()),
+            ("metadataHeaders", "Cc".into()),
+            ("metadataHeaders", "Subject".into()),
+            ("metadataHeaders", "Message-ID".into()),
+            ("metadataHeaders", "Delivered-To".into()),
+        ];
+        let t: ThreadGet = self.get_json(&format!("threads/{thread_id}"), &q).await?;
+        t.messages.iter().map(message_meta).collect()
+    }
+
+    async fn message_parts(&self, id: &str) -> ProviderResult<m::MessageParts> {
+        let v: serde_json::Value = self.get_json(&format!("messages/{id}"), &[("format", "full".into())]).await?;
+        Ok(full_message_parts(&v))
+    }
+
+    fn ranged_attachments(&self) -> bool {
+        false
+    }
+
+    async fn fetch_attachment(
+        &self,
+        message_id: &str,
+        attachment_id: &str,
+        _offset: u64,
+        progress: &(dyn Fn(u64) + Send + Sync),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<u8>, m::AttachmentFetchError> {
+        use m::AttachmentFetchError as E;
+        use std::sync::atomic::Ordering;
+        let token = self.token().await.map_err(|e| E::Failed(e.to_string()))?;
+        let url = self.url(&format!("messages/{message_id}/attachments/{attachment_id}"));
+        let mut resp = self.http.get(url).bearer_auth(token).send().await.map_err(|e| E::Interrupted(e.to_string()))?;
+        let status = resp.status();
+        if status.is_server_error() {
+            return Err(E::Interrupted(format!("HTTP {}", status.as_u16())));
+        }
+        if !status.is_success() {
+            return Err(E::Failed(format!("HTTP {}", status.as_u16())));
+        }
+        let mut json = Vec::new();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(E::Cancelled);
+            }
+            match resp.chunk().await {
+                Ok(Some(c)) => {
+                    json.extend_from_slice(&c);
+                    // base64 carries 3 bytes per 4 characters.
+                    progress(json.len() as u64 * 3 / 4);
+                }
+                Ok(None) => break,
+                Err(e) => return Err(E::Interrupted(e.to_string())),
+            }
+        }
+        let v: serde_json::Value = serde_json::from_slice(&json).map_err(|e| E::Interrupted(format!("truncated body: {e}")))?;
+        let data = v.get("data").and_then(|d| d.as_str()).ok_or_else(|| E::Interrupted("no data".into()))?;
+        decode_b64url(data).map_err(|e| E::Failed(e.to_string()))
+    }
 }
 
 /// Labels Riffle creates for its own state (`riffle/…`), hidden in Gmail (REQ-TRI-14).
 pub fn is_riffle_label(name: &str) -> bool {
     name.starts_with("riffle/")
+}
+
+/// A `format=full` message as [`m::MessageParts`]: headers, the HTML body and
+/// every attachment or inline part (named, or carrying a `Content-ID`), without bytes.
+pub fn full_message_parts(v: &serde_json::Value) -> m::MessageParts {
+    use serde_json::Value;
+    fn header<'a>(p: &'a Value, name: &str) -> Option<&'a str> {
+        p.get("headers")?.as_array()?.iter().find(|h| h.get("name").and_then(Value::as_str).is_some_and(|n| n.eq_ignore_ascii_case(name)))?.get("value")?.as_str()
+    }
+    fn walk(p: &Value, out: &mut m::MessageParts) {
+        let mime = p.get("mimeType").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let filename = p.get("filename").and_then(Value::as_str).unwrap_or("");
+        let body = p.get("body").unwrap_or(&Value::Null);
+        let att = body.get("attachmentId").and_then(Value::as_str);
+        let cid = header(p, "Content-ID").map(|c| c.trim().trim_start_matches('<').trim_end_matches('>').to_string());
+        let disp = header(p, "Content-Disposition").unwrap_or("").to_ascii_lowercase();
+        if mime == "text/html" && filename.is_empty() && out.html.is_none() {
+            if let Some(d) = body.get("data").and_then(Value::as_str) {
+                out.html = decode_b64url(d).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+            }
+        } else if !filename.is_empty() || (cid.is_some() && att.is_some()) {
+            let part_id = p.get("partId").and_then(Value::as_str).unwrap_or("").to_string();
+            out.parts.push(m::PartMeta {
+                attachment_id: att.map(str::to_string).unwrap_or_else(|| part_id.clone()),
+                part_id,
+                filename: filename.to_string(),
+                mime_type: if mime.is_empty() { "application/octet-stream".into() } else { mime },
+                size: body.get("size").and_then(Value::as_u64).unwrap_or(0),
+                inline: disp.starts_with("inline") || (disp.is_empty() && cid.is_some()),
+                content_id: cid,
+            });
+        }
+        if let Some(parts) = p.get("parts").and_then(Value::as_array) {
+            for c in parts {
+                walk(c, out);
+            }
+        }
+    }
+    let payload = v.get("payload").unwrap_or(&Value::Null);
+    let mut out = m::MessageParts {
+        provider_message_id: v.get("id").and_then(Value::as_str).unwrap_or("").into(),
+        provider_thread_id: v.get("threadId").and_then(Value::as_str).unwrap_or("").into(),
+        from: header(payload, "From").unwrap_or("").into(),
+        subject: header(payload, "Subject").unwrap_or("").into(),
+        internal_date_ms: v.get("internalDate").and_then(Value::as_str).and_then(|d| d.parse().ok()).unwrap_or(0),
+        html: None,
+        parts: vec![],
+    };
+    walk(payload, &mut out);
+    out
 }

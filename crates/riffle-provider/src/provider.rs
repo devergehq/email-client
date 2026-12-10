@@ -28,6 +28,16 @@ pub enum ProviderError {
 
 pub type ProviderResult<T> = Result<T, ProviderError>;
 
+impl ProviderError {
+    /// The provider does not offer this operation (a default trait body).
+    pub fn unsupported(op: &str) -> Self {
+        ProviderError::Protocol(format!("unsupported: {op}"))
+    }
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, ProviderError::Protocol(m) if m.starts_with("unsupported: "))
+    }
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn kind(&self) -> ProviderKind;
@@ -73,4 +83,35 @@ pub trait Provider: Send + Sync {
     async fn read_state_record(&self) -> ProviderResult<Option<serde_json::Value>>;
     /// Replaces the state record with `body`.
     async fn write_state_record(&self, body: &serde_json::Value) -> ProviderResult<()>;
+
+    // ---- search and attachments (07, 06) ---------------------------------
+
+    /// One page of thread ids matching the provider-native query `q`, newest first (07).
+    async fn search_threads(&self, _q: &str, _page_token: Option<&str>, _max: u32) -> ProviderResult<Page<String>> {
+        Err(ProviderError::unsupported("search_threads"))
+    }
+    /// Metadata for every message of one thread.
+    async fn thread_meta(&self, _thread_id: &str) -> ProviderResult<Vec<MessageMeta>> {
+        Err(ProviderError::unsupported("thread_meta"))
+    }
+    /// A message's structure and HTML body, without attachment bytes (REQ-ATT-01).
+    async fn message_parts(&self, _id: &str) -> ProviderResult<MessageParts> {
+        Err(ProviderError::unsupported("message_parts"))
+    }
+    /// Whether a dropped attachment download can resume at an offset (REQ-ATT-21; Gmail: no).
+    fn ranged_attachments(&self) -> bool {
+        false
+    }
+    /// One attachment's bytes from `offset` (always 0 unless ranged). `progress`
+    /// receives the bytes received so far; `cancel` stops it with `Cancelled`.
+    async fn fetch_attachment(
+        &self,
+        _message_id: &str,
+        _attachment_id: &str,
+        _offset: u64,
+        _progress: &(dyn Fn(u64) + Send + Sync),
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Vec<u8>, AttachmentFetchError> {
+        Err(AttachmentFetchError::Failed("unsupported: fetch_attachment".into()))
+    }
 }
