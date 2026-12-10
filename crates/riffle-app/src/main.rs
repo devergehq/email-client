@@ -22,8 +22,9 @@ fn main() {
         shared.settings = settings;
         let shared = Rc::new(RefCell::new(shared));
         // Boot first: claims HumanCaller, takes writer.lock, starts sync (integration worker).
-        // The compose worker's install_human takes boot.human once compose lands.
-        let boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
+        let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
+        // Compose: the HumanCaller for sends, the on-disk Outbox, the provider driver.
+        riffle_app::compose::boot(cx, &shared, boot.human.take());
         Box::leak(Box::new(boot)); // holds writer.lock for the app's life
         app::init(cx, shared.clone());
         app::watch_keymap(cx, file);

@@ -14,7 +14,7 @@ use riffle_core::{HumanCaller, OutgoingMessage, SendError, SendProvider, SendRec
 use riffle_provider::model::{Draft as ProviderDraft, DraftContent, SendAsAlias};
 use riffle_provider::{Provider, ProviderError};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -110,7 +110,8 @@ pub struct ComposeEngine {
     pub composers: BTreeMap<ComposerId, Composer>,
     next_id: u64,
     /// Composers waiting for the compose window that will show them.
-    pub unclaimed: VecDeque<ComposerId>,
+    /// Shell drafts (`Draft.id`) bound to the composer behind them.
+    pub hosts: HashMap<u64, ComposerId>,
     /// Inline drafts left in a thread (REQ-CMP-04).
     pub parked: HashMap<ThreadId, ComposerId>,
     /// Raw bytes of synced messages, by message id (reader/sync fill this).
@@ -176,7 +177,7 @@ impl ComposeEngine {
             backends: HashMap::new(),
             composers: BTreeMap::new(),
             next_id: 1,
-            unclaimed: VecDeque::new(),
+            hosts: HashMap::new(),
             parked: HashMap::new(),
             originals: HashMap::new(),
             reader_selection: None,
@@ -447,7 +448,7 @@ impl ComposeEngine {
     pub fn discard(&mut self, id: ComposerId) -> Option<String> {
         let c = self.composers.remove(&id)?;
         self.parked.retain(|_, v| *v != id);
-        self.unclaimed.retain(|v| *v != id);
+        self.hosts.retain(|_, v| *v != id);
         if let Some(d) = &c.draft_id {
             self.jobs.push(Job::DeleteDraft { account: c.account.clone(), draft: d.clone() });
         }
