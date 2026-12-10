@@ -14,6 +14,9 @@
 //! - [`undo`]: the single session undo stack (03 REQ-TRI-25).
 //! - [`caller`]: the `Caller` / `HumanCaller` capability (15 D5, decisions D32).
 //! - [`secret`]: the `SecretStore` trait and zeroizing secret types (15 D1).
+//! - [`security`]: pure security policy (auth verdicts, phishing warnings,
+//!   remote content and trackers, read receipts, log redaction).
+//! - [`wipe`]: the wipe report.
 //! - [`send`]: the `SendProvider` trait declaration (implemented only in
 //!   riffle-send) and the `HumanCaller`-gated `send` entry point.
 
@@ -24,9 +27,11 @@ pub mod ids;
 pub mod label;
 pub mod mail;
 pub mod secret;
+pub mod security;
 pub mod send;
 pub mod triage;
 pub mod undo;
+pub mod wipe;
 
 pub use account::{Account, AccountState, DataOwnerClass, Ownership, ProviderKind, StateStorage};
 pub use caller::{AgentCaller, Caller, HumanCaller, HumanOnlyAction};
