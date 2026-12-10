@@ -4203,6 +4203,9 @@ name = "riffle-cli"
 version = "0.1.0"
 dependencies = [
  "riffle-core",
+ "riffle-mcp",
+ "riffle-platform",
+ "tempfile",
 ]
 
 [[package]]
