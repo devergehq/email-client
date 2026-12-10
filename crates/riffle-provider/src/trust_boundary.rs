@@ -90,3 +90,33 @@ impl TrustBoundary {
         }
     }
 }
+
+impl TrustBoundary {
+    /// The parser's view of this row (`riffle_core::security::auth::TrustRule`, REQ-SEC-13,
+    /// REQ-RDR-21). A `Configured` boundary becomes `Exact` of the account's receiving host;
+    /// with no host configured there is no boundary hop to find, so there is no rule and the
+    /// message has no provider verdict.
+    pub fn trust_rule(&self, configured_host: Option<&str>) -> Option<riffle_core::security::auth::TrustRule> {
+        use riffle_core::security::auth::{BoundaryMatch, ResultsPosition, TrustRule};
+        let boundary = match &self.inbound_boundary {
+            BoundaryHost::Exact(h) => BoundaryMatch::Exact(h.clone()),
+            BoundaryHost::Suffix(s) => BoundaryMatch::Suffix(s.clone()),
+            BoundaryHost::Configured => BoundaryMatch::Exact(configured_host?.trim().to_ascii_lowercase()),
+        };
+        Some(TrustRule {
+            boundary,
+            authserv_id: self.authserv_id.clone(),
+            position: match self.auth_results_position {
+                AuthResultsPosition::BelowBoundary => ResultsPosition::BelowBoundary,
+                AuthResultsPosition::AboveBoundary => ResultsPosition::AboveBoundary,
+                AuthResultsPosition::TopmostWithAuthservId => ResultsPosition::TopmostWithAuthservId,
+            },
+            arc_authserv_id: self.arc.as_ref().map(|a| a.authserv_id.clone()),
+        })
+    }
+}
+
+/// The rule for an account's provider (see [`TrustBoundary::trust_rule`]).
+pub fn trust_rule(kind: ProviderKind, configured_host: Option<&str>) -> Option<riffle_core::security::auth::TrustRule> {
+    trust_boundary(kind).trust_rule(configured_host)
+}

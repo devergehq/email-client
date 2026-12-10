@@ -1,5 +1,5 @@
-//! Compose (05 CMP) against local mocks only: riffle-gmail's mock Gmail
-//! server for drafts and send-as, riffle-send's mock send endpoint for
+//! Compose (05 CMP) against local mocks only: the mock Gmail server (through
+//! riffle-sync's test support, D120) for drafts and send-as, riffle-send's mock send endpoint for
 //! sends, both on 127.0.0.1:0. No network, no real account, no real send.
 
 use riffle_app::compose::composer::{Field, SigState};
@@ -15,10 +15,8 @@ use riffle_app::views::main::model::{Pane, Placement, Request, Shared, SharedRef
 use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use riffle_core::label::Label;
 use riffle_core::mail::Address;
-use riffle_core::secret::MemorySecretStore;
-use riffle_core::{HumanCaller, SecretStore, SecretValue};
-use riffle_gmail::mock::MockGmail;
-use riffle_gmail::{http_client, GmailProvider, GoogleCredentials, GoogleOAuthClient};
+use riffle_core::HumanCaller;
+use riffle_sync::test_support::{google_account_on_mock, MockGmail, SendAs};
 use riffle_provider::model::DraftContent;
 use riffle_provider::Provider;
 use riffle_send::mock::{offline_url, MockGmail as MockSend, StaticTokens};
@@ -28,14 +26,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const T0: i64 = 1_765_700_000_000;
-const CLIENT_ID: &str = "000000000000-test.example";
-const SECRET: &str = "test-secret";
 
 // ------------------------------------------------------------------ harness
 
 struct Account {
     gmail: Arc<MockGmail>,
-    provider: Arc<GmailProvider>,
+    provider: Arc<dyn Provider>,
     send: MockSend,
 }
 
@@ -48,7 +44,7 @@ struct Env {
     store: MemoryStore,
 }
 
-fn send_as(list: &[(&str, &str, &str, bool)]) -> Vec<riffle_gmail::wire::SendAs> {
+fn send_as(list: &[(&str, &str, &str, bool)]) -> Vec<SendAs> {
     list.iter()
         .map(|(email, name, sig, primary)| {
             serde_json::from_value(serde_json::json!({
@@ -64,13 +60,7 @@ fn send_as(list: &[(&str, &str, &str, bool)]) -> Vec<riffle_gmail::wire::SendAs>
 async fn account(id: &str, aliases: &[(&str, &str, &str, bool)]) -> Account {
     let gmail = MockGmail::start_empty().await;
     gmail.with(|s| s.send_as = send_as(aliases));
-    gmail.register_client(CLIENT_ID, SECRET);
-    let secrets = Arc::new(MemorySecretStore::new());
-    let key = riffle_gmail::onboarding::refresh_token_key(&AccountId::new(id));
-    let rt = gmail.issue_refresh_token(CLIENT_ID);
-    secrets.put(&key, &SecretValue::from(rt.as_str())).unwrap();
-    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, key));
-    let provider = Arc::new(GmailProvider::new(http_client(), gmail.endpoints(), creds, aliases[0].0));
+    let (provider, _auth, _secrets) = google_account_on_mock(&gmail, id, aliases[0].0);
     Account { gmail, provider, send: MockSend::start() }
 }
 
