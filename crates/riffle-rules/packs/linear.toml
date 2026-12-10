@@ -1,0 +1,13 @@
+service = "Linear"
+version = 1
+
+[[notification]]
+name = "Linear assignment or mention"
+from_domains = ["linear.app"]
+subject = "(?i)(assigned (to )?you|mentioned you|requested your review|commented on your)"
+class = "important"
+
+[[notification]]
+name = "Linear activity"
+from_domains = ["linear.app"]
+class = "notification"

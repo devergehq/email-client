@@ -1,0 +1,125 @@
+# Labelled fixture of Patrick-style mail for REQ-AGT-24.
+# The expected class is what Patrick wants for the message (labelled by
+# hand from the mail he gets: a consultant with clients, GitHub/Vercel/Xero,
+# the ATO), NOT what the packs happen to produce. Some lines are expected
+# to disagree with the shipped packs; the requirement is >= 85% agreement
+# and no Critical message in Notifications or Marketing.
+#
+# expected | from name | from address | subject | headers (Name: value ;; ...) | dkim domain or - | flags
+#
+# ── Critical ──
+critical | Google | no-reply@accounts.google.com | Security alert: New sign-in on Windows | | accounts.google.com |
+critical | Google | no-reply@accounts.google.com | Critical security alert for patrick@deverge.example | | google.com |
+critical | GitHub | noreply@github.com | [GitHub] A new personal access token was added to your account | | github.com |
+critical | GitHub | notifications@github.com | [deverge/site] Dependabot alert: critical severity in next | X-GitHub-Reason: security_alert | github.com |
+critical | DocuSign via Client A | dse_na2@docusign.net | Please DocuSign: Deverge MSA 2027.pdf | | docusign.net |
+critical | Stripe | notifications@stripe.com | Payment failed for invoice in_1Q2w3E | | stripe.com |
+critical | Xero | billing@xero.com | Your Xero subscription payment has failed | | xero.com |
+critical | Australian Taxation Office | noreply@ato.gov.au | Your activity statement is overdue | | ato.gov.au |
+critical | myGov | noreply@my.gov.au | You have a new message in your myGov inbox | | my.gov.au |
+critical | Microsoft account team | account-security-noreply@accountprotection.microsoft.com | Microsoft account unusual sign-in activity | | accountprotection.microsoft.com |
+critical | Apple | noreply@id.apple.com | Your Apple Account was used to sign in to iCloud via a web browser | | id.apple.com |
+critical | Amazon Web Services | aws-billing@amazon.com | Action required: your AWS payment was declined | | amazon.com |
+critical | Adobe Acrobat Sign | adobesign@adobesign.com | Signature requested on "Office lease renewal" | | adobesign.com |
+critical | Vercel | billing@vercel.com | Payment failed for team deverge | | vercel.com |
+# A human sender's demand for money: no detector can know it. Lands in
+# Important (a disagreement), never in Notifications or Marketing.
+critical | Kim Lawyer | kim@lawfirm.example | Final notice: unpaid invoice 2291 | | lawfirm.example |
+#
+# ── Important ──
+important | Jane Client | jane@client-a.example | Re: scope for phase 2 | | client-a.example |
+important | Sam | sam@client-b.example | Can we move Thursday's call? | | client-b.example |
+important | Accountant | sarah@accountants.example | BAS for Q1 ready for review | | accountants.example |
+important | Mum | mum@home.example | Sunday lunch | | home.example |
+important | Lee | lee@client-c.example | Invoice question | | client-c.example |
+important | Alex | alex@deverge.example | Fwd: contract redlines | | deverge.example |
+important | Priya | priya@startup.example | Intro: Priya <> Patrick | | startup.example |
+important | Tom | tom@client-a.example | Production is down | | client-a.example |
+important | Recruiter Jo | jo@agency.example | Following up | | agency.example |
+important | Landlord | rent@property.example | Lease renewal next month | | property.example |
+important | GitHub | notifications@github.com | [deverge/site] Review requested on #812 | X-GitHub-Reason: review_requested ;; List-Id: deverge/site <site.deverge.github.com> | github.com |
+important | GitHub | notifications@github.com | [client-a/api] You were assigned #77 | X-GitHub-Reason: assign ;; List-Id: client-a/api <api.client-a.github.com> | github.com |
+important | GitHub | notifications@github.com | [client-a/api] @patrick mentioned you on #81 | X-GitHub-Reason: mention ;; List-Id: client-a/api <api.client-a.github.com> | github.com |
+important | Vercel | notifications@vercel.com | Failed production deployment on deverge-site | | vercel.com |
+important | Netlify | team@netlify.com | Deploy failed for client-b-docs | | netlify.com |
+important | Linear | notifications@linear.app | DEV-512 assigned to you | List-Unsubscribe: <https://linear.app/u> | linear.app |
+important | Google Calendar | calendar-notification@google.com | Invitation: Sprint review @ Thu 12 Dec 10am | | google.com |
+important | Google Calendar | calendar-notification@google.com | Updated invitation: Client A kickoff | | google.com |
+important | Jane (Google Docs) | comments-noreply@docs.google.com | Jane mentioned you in "Phase 2 SOW" | | docs.google.com |
+important | Xero | messaging-service@post.xero.com | Invoice INV-0042 from Acme Supplies for Deverge | | post.xero.com |
+important | Xero | messaging-service@post.xero.com | Statement from Office Landlord Pty Ltd | | post.xero.com |
+important | DocuSign | dse_na2@docusign.net | Completed: Deverge MSA 2027.pdf | | docusign.net |
+important | Slack | notification@slack.com | Jane mentioned you in #client-a | | slack.com |
+important | Jira | jira@client-a.atlassian.net | [JIRA] OPS-12 was assigned to you | | client-a.atlassian.net |
+important | App Store Connect | no_reply@email.apple.com | The status of your app submission has changed to Ready for Distribution | | email.apple.com |
+important | Fly.io | notifications@fly.io | Deployment failed for client-api | | fly.io |
+# Lookalike: claims DocuSign, fails DMARC. Important with the warning.
+important | DocuSign | dse@docusign.net | Please DocuSign: Invoice_993.pdf | | docusign.net | dmarc_fail
+important | PayPal | service@paypal-support.example | Your account access has been limited | | paypal-support.example |
+# A client writes through a Google Group: list headers, but Patrick wants it
+# in Important. Disagreement expected.
+important | Tom via ops | ops@client-a.example | Re: outage review | List-Id: <ops.client-a.example> ;; Precedence: list | client-a.example |
+important | Ben | ben@friend.example | Dinner Friday? | | friend.example |
+important | Kate | kate@client-b.example | Purchase order attached | | client-b.example | attach:PO-7781.pdf
+#
+# ── Notifications ──
+notification | GitHub | notifications@github.com | [deverge/site] Run failed: CI - main (a1b2c3) | X-GitHub-Reason: ci_activity ;; List-Id: deverge/site <site.deverge.github.com> | github.com |
+notification | GitHub | notifications@github.com | [deverge/site] 3 new commits pushed | X-GitHub-Reason: push | github.com |
+notification | GitHub | notifications@github.com | [rust-lang/rust] Release 1.101.0 | X-GitHub-Reason: subscribed | github.com |
+notification | GitHub | notifications@github.com | [client-a/api] Closed #79 | X-GitHub-Reason: state_change | github.com |
+notification | Vercel | notifications@vercel.com | Deployed deverge-site to production | | vercel.com |
+notification | Vercel | notifications@vercel.com | Your preview deployment is ready | | vercel.com |
+notification | Netlify | team@netlify.com | Deploy succeeded for client-b-docs | | netlify.com |
+notification | Linear | notifications@linear.app | DEV-512 moved to In Review | List-Unsubscribe: <https://linear.app/u> | linear.app |
+notification | Slack | feedback@slack.com | Your Slack digest for Deverge | | slack.com |
+notification | Jira | jira@client-a.atlassian.net | [JIRA] OPS-12 status changed to Done | | client-a.atlassian.net |
+notification | Google Calendar | calendar-notification@google.com | Accepted: Sprint review @ Thu | | google.com |
+notification | Google Calendar | calendar-notification@google.com | Notification: Standup @ 9am | | google.com |
+notification | Stripe | receipts@stripe.com | Your payout of $4,210.00 is on its way | | stripe.com |
+notification | Stripe | receipts+acct_1@stripe.com | Your receipt from Fathom Analytics | | stripe.com |
+notification | Xero | notifications@xero.com | Your bank feed has been refreshed | | xero.com |
+notification | AWS Notifications | no-reply@sns.amazonaws.com | AWS Notification - Budget threshold 50% | | sns.amazonaws.com |
+notification | PayPal | service@paypal.com.au | Receipt for your payment to Envato | | paypal.com.au |
+notification | Apple | no_reply@email.apple.com | Your receipt from Apple. | | email.apple.com |
+notification | Microsoft | msonlineservicesteam@microsoftonline.com | Your Microsoft 365 invoice is available | | microsoftonline.com |
+notification | myGov | noreply@my.gov.au | Your myGov account details were updated | | my.gov.au |
+notification | Fly.io | notifications@fly.io | Your monthly usage summary | | fly.io |
+notification | Sentry | noreply@md.getsentry.com | [deverge-site] New issue: TypeError in checkout | Auto-Submitted: auto-generated | md.getsentry.com |
+notification | Dropbox | no-reply@dropbox.com | Jane shared "Assets" with you | | dropbox.com | cat:UPDATES
+notification | Qantas | qantas@e.qantas.example | Your booking confirmation QF12 | | e.qantas.example | cat:UPDATES
+notification | Bank | alerts@bank.example | A payment of $120 was made from your account | | bank.example | cat:UPDATES
+notification | Rust users | users@rust-lang.example | [rust-users] Re: async traits | List-Id: <users.rust-lang.example> ;; Precedence: list | rust-lang.example |
+notification | Postmark | support@postmarkapp.example | Your weekly delivery report | Auto-Submitted: auto-generated | postmarkapp.example |
+notification | LinkedIn | messages-noreply@linkedin.example | You appeared in 12 searches | | linkedin.example | cat:SOCIAL
+notification | Uber Receipts | noreply@uber.example | Your Tuesday evening trip with Uber | | uber.example | cat:UPDATES
+notification | Cloudflare | noreply@notify.cloudflare.example | Certificate renewed for deverge.example | | notify.cloudflare.example |
+# A forum digest without bulk headers or category: default puts screened-in
+# mail in Important. Disagreement expected.
+notification | Discourse | digest@forum.example | Summary of activity this week | | forum.example |
+notification | Slack | notification@slack.com | You have 3 new messages in Deverge | | slack.com |
+notification | Atlassian | noreply@atlassian.com | Your Confluence weekly summary | | atlassian.com |
+notification | Google | no-reply@google.com | Your Google Workspace storage is 80% full | | google.com | cat:UPDATES
+#
+# ── Marketing ──
+marketing | Figma | announcements@figma.example | Introducing Figma Sites | List-Unsubscribe: <mailto:u@figma.example> ;; Precedence: bulk | figma.example |
+marketing | JetBrains | news@jetbrains.example | RustRover 2026.3 is here | List-Unsubscribe: <mailto:u@jb.example> ;; Precedence: bulk | jetbrains.example |
+marketing | Notion | team@notion.example | What's new in Notion | | notion.example | cat:PROMOTIONS
+marketing | Bunnings | offers@bunnings.example | This weekend only: 20% off | | bunnings.example | cat:PROMOTIONS
+marketing | Qantas | specials@e.qantas.example | Fly to Bali from $299 | List-Unsubscribe: <mailto:u@q.example> ;; Precedence: bulk | e.qantas.example | cat:PROMOTIONS
+marketing | Substack | substack@substack.example | The Pragmatic Engineer: Issue 210 | List-Unsubscribe: <mailto:u@ss.example> ;; Precedence: bulk | substack.example |
+marketing | Mailchimp list | hello@coffee.example | New roasts are in | List-Unsubscribe: <mailto:u@coffee.example> ;; Precedence: bulk | coffee.example |
+marketing | AWS Marketing | aws-marketing-email-replies@amazon.example | Join us at re:Invent | | amazon.example | cat:PROMOTIONS
+marketing | Stripe Sessions | sessions@stripe.example | Stripe Sessions 2027: early registration | | stripe.example | cat:PROMOTIONS
+marketing | Vercel | marketing@vercel.example | Ship 2027 keynote recap | List-Unsubscribe: <mailto:u@v.example> ;; Precedence: bulk | vercel.example |
+marketing | GitHub | universe@github.example | GitHub Universe: last chance for tickets | | github.example | cat:PROMOTIONS
+marketing | Apple | News@InsideApple.Apple.com | Introducing iPhone 19 | List-Unsubscribe: <mailto:u@apple.com> | insideapple.apple.com |
+marketing | Kogan | deals@kogan.example | Black Friday starts now | | kogan.example | cat:PROMOTIONS
+marketing | Canva | marketing@canva.example | Design trends 2027 | List-Unsubscribe: <mailto:u@canva.example> ;; Precedence: bulk | canva.example |
+marketing | Linear | hello@linear.example | Linear changelog: December | List-Unsubscribe: <mailto:u@linear.example> ;; Precedence: bulk | linear.example |
+marketing | Udemy | udemy@email.udemy.example | Courses from $14.99 | | email.udemy.example | cat:PROMOTIONS
+marketing | Webinar Co | events@webinar.example | Webinar: scaling Postgres | List-Unsubscribe: <mailto:u@w.example> ;; Precedence: bulk | webinar.example |
+# A newsletter with List-Unsubscribe but no bulk header and no Gmail
+# category: the packs say Notifications. Disagreement expected.
+marketing | Indie Newsletter | hi@indie.example | Issue 12: building in public | List-Unsubscribe: <mailto:u@indie.example> | indie.example |
+marketing | Atlassian | atlassian@marketing.atlassian.example | Meet Rovo | | marketing.atlassian.example | cat:PROMOTIONS
+marketing | Uber Eats | uber@uber.example | $10 off your next order | | uber.example | cat:PROMOTIONS

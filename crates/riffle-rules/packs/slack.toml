@@ -1,0 +1,19 @@
+service = "Slack"
+version = 1
+
+[[detector]]
+name = "Slack account security"
+sender_domains = ["slack.com"]
+claims = ["Slack"]
+subject = "(?i)(new (sign|log)[- ]?in|password (changed|reset)|two-factor|suspicious)"
+
+[[notification]]
+name = "Slack mention or direct message"
+from_domains = ["slack.com"]
+subject = "(?i)(mentioned you|direct message|sent you a message|new message from)"
+class = "important"
+
+[[notification]]
+name = "Slack digest or notice"
+from_domains = ["slack.com"]
+class = "notification"

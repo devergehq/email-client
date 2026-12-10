@@ -1,0 +1,13 @@
+service = "Amazon Web Services"
+version = 1
+
+[[detector]]
+name = "AWS billing or account problem"
+sender_domains = ["amazonaws.com", "aws.amazon.com", "amazon.com"]
+claims = ["AWS", "Amazon Web Services"]
+subject = "(?i)(payment (has )?(failed|declined)|past due|overdue|(account|service) (will be |has been )?(suspended|closed)|compromised|exposed (access|credentials|key)|root (user )?(sign[- ]?in|login)|action required)"
+
+[[notification]]
+name = "AWS notice"
+from_domains = ["amazonaws.com", "aws.amazon.com"]
+class = "notification"

@@ -1,0 +1,278 @@
+//! Triage actions: REQ-TRI-15, 20, 21, 22, 23, 25, 26, 27, 42.
+
+mod common;
+use common::*;
+use riffle_core::{Label, MailClass, TriageAction, UndoEntry};
+use riffle_rules::Stage;
+use riffle_triage::*;
+
+#[test]
+fn tri_15_reclassify_moves_thread_and_always_teaches_the_sender_at_stage_3() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    let newsletter = |id: &str, thread: &str, d| {
+        msg(DEVERGE, thread, id, "editor@substack-like.example", "Issue", d).h("List-Unsubscribe", "<mailto:u@x>")
+    };
+    deliver(&mut t, &mut g, newsletter("n1", "nl", NOW - MIN), NOW);
+    assert_eq!(t.inbox.thread_class(&key(DEVERGE, "nl")), Some(MailClass::Notification));
+    t.reclassify(&key(DEVERGE, "nl"), MailClass::Marketing, true, NOW);
+    // Moved in the same update (the next frame renders this list).
+    assert!(t.inbox.view_threads(&View::OtherMarketing, &AccountFilter::All).contains(&key(DEVERGE, "nl")));
+    assert!(!t.inbox.view_threads(&View::OtherNotifications, &AccountFilter::All).contains(&key(DEVERGE, "nl")));
+    // The next message from that sender, in a new thread, is Marketing at stage 3.
+    let out = deliver(&mut t, &mut g, newsletter("n2", "nl2", NOW), NOW);
+    assert_eq!(out.class, MailClass::Marketing);
+    let meta = t.inbox.meta(&MessageKey { account: DEVERGE.into(), message: "n2".into() }).unwrap();
+    assert_eq!(meta.classification.stage, Stage::SenderMemory);
+    // Undo removes the memory entry as well as the override.
+    t.undo(NOW); // undoes nothing about n2; it undoes the reclassify
+    let out = deliver(&mut t, &mut g, newsletter("n3", "nl3", NOW + MIN), NOW);
+    assert_eq!(out.class, MailClass::Notification);
+}
+
+#[test]
+fn tri_20_done_removes_inbox_on_provider_and_selects_the_thread_below() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    for i in 0..3 {
+        let mut it = important(DEVERGE, &format!("t{i}"), NOW - i * MIN);
+        let mut second = it.clone();
+        second.message.id = format!("t{i}-b").into();
+        second.message.date_ms -= 30_000;
+        g.deliver(&second.message);
+        t.ingest(second, NOW);
+        it.message.id = format!("t{i}-a").into();
+        deliver(&mut t, &mut g, it, NOW);
+    }
+    drain(&mut t, &mut g, NOW);
+    let order = t.display_order();
+    t.select(&order[1]);
+    t.done_selected(NOW).unwrap();
+    assert!(!t.display_order().contains(&order[1]), "removed from the list at once");
+    assert_eq!(t.ui.selected.as_ref(), Some(&order[2]), "the thread below is selected");
+    drain(&mut t, &mut g, NOW);
+    for id in ["t1-a", "t1-b"] {
+        let l = g.get(DEVERGE, id);
+        assert!(!l.contains(&Label::Inbox), "{id} still in INBOX on the provider");
+    }
+    assert!(g.has(DEVERGE, "t0-a", &Label::Inbox));
+    // Done on the last thread selects the one above.
+    t.done_selected(NOW);
+    assert_eq!(t.ui.selected.as_ref(), Some(&order[0]));
+}
+
+#[test]
+fn tri_21_snooze_returns_the_thread_to_the_top_when_due() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "old", NOW - 60 * MIN), NOW);
+    deliver(&mut t, &mut g, important(DEVERGE, "new", NOW - MIN), NOW);
+    t.snooze(&key(DEVERGE, "old"), SnoozePreset::Custom(NOW + 2 * MIN), NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(!t.display_order().contains(&key(DEVERGE, "old")));
+    assert!(g.has(DEVERGE, "old-m", &Label::Snoozed));
+    assert!(!g.has(DEVERGE, "old-m", &Label::Inbox));
+    assert!(t.inbox.view_threads(&View::Snoozed, &AccountFilter::All).contains(&key(DEVERGE, "old")));
+    assert!(t.wake_snoozed(NOW + MIN).is_empty(), "not due yet");
+    let woke = t.wake_snoozed(NOW + 2 * MIN);
+    assert_eq!(woke, vec![key(DEVERGE, "old")]);
+    assert_eq!(t.display_order()[0], key(DEVERGE, "old"), "back at the top of its view");
+    drain(&mut t, &mut g, NOW + 2 * MIN);
+    assert!(g.has(DEVERGE, "old-m", &Label::Inbox));
+    assert!(!g.has(DEVERGE, "old-m", &Label::Snoozed));
+
+    // Launch after the due time: the restored due time returns the thread.
+    t.snooze(&key(DEVERGE, "new"), SnoozePreset::Custom(NOW + 10 * MIN), NOW);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s.json");
+    t.save(&path).unwrap();
+    let mut relaunched = triage();
+    relaunched.load(&path).unwrap();
+    let mut cached = important(DEVERGE, "new", NOW - MIN);
+    cached.message.labels.remove(&Label::Inbox);
+    cached.message.labels.insert(Label::Snoozed);
+    relaunched.hydrate(cached);
+    assert_eq!(relaunched.wake_snoozed(NOW + 60 * MIN), vec![key(DEVERGE, "new")]);
+    assert_eq!(relaunched.display_order()[0], key(DEVERGE, "new"));
+}
+
+#[test]
+fn tri_21_snooze_presets() {
+    // 2027-01-13 (a Wednesday) 10:15 UTC, in UTC+11 (Sydney summer) = 21:15 local.
+    let now = 1_799_835_300_000;
+    let tz = 11 * 60;
+    let local = |ms: i64| ms + tz as i64 * MIN;
+    let day = |ms: i64| local(ms).div_euclid(DAY);
+    let hour = |ms: i64| local(ms).rem_euclid(DAY) / (60 * MIN);
+    let later = SnoozePreset::LaterToday.due_ms(now, tz);
+    assert!(later >= now + 3 * 60 * MIN && later < now + 4 * 60 * MIN);
+    assert_eq!(local(later).rem_euclid(60 * MIN), 0, "on the hour");
+    let tomorrow = SnoozePreset::TomorrowMorning.due_ms(now, tz);
+    assert_eq!((day(tomorrow) - day(now), hour(tomorrow)), (1, 8));
+    let next_week = SnoozePreset::NextWeek.due_ms(now, tz);
+    assert_eq!((day(next_week) + 3).rem_euclid(7), 0, "a Monday");
+    assert_eq!(hour(next_week), 8);
+    assert!(next_week > now && next_week - now <= 7 * DAY);
+    assert_eq!(SnoozePreset::Custom(now + 5).due_ms(now, tz), now + 5);
+    assert_eq!(SnoozePreset::MENU.map(|p| p.label()), ["Later today", "Tomorrow morning", "Next week"]);
+}
+
+#[test]
+fn tri_22_star_moves_a_notification_thread_to_important_and_back() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, notification(DEVERGE, "n", NOW), NOW);
+    t.act(TriageAction::ToggleStar, &[key(DEVERGE, "n")], NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(g.has(DEVERGE, "n-m", &Label::Starred));
+    assert!(t.inbox.view_threads(&View::Important, &AccountFilter::All).contains(&key(DEVERGE, "n")));
+    assert!(!t.inbox.view_threads(&View::OtherNotifications, &AccountFilter::All).contains(&key(DEVERGE, "n")));
+    t.act(TriageAction::ToggleStar, &[key(DEVERGE, "n")], NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(!g.has(DEVERGE, "n-m", &Label::Starred));
+    assert!(t.inbox.view_threads(&View::OtherNotifications, &AccountFilter::All).contains(&key(DEVERGE, "n")));
+}
+
+#[test]
+fn tri_23_muted_thread_stays_out_unless_a_reply_is_critical() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "th", NOW - 10 * MIN), NOW);
+    t.act(TriageAction::Mute, &[key(DEVERGE, "th")], NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(!g.has(DEVERGE, "th-m", &Label::Inbox));
+    // A new reply at the next sync: Riffle removes INBOX.
+    let reply = { let mut r = important(DEVERGE, "th", NOW - 5 * MIN); r.message.id = "th-r".into(); r };
+    deliver(&mut t, &mut g, reply, NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(!g.has(DEVERGE, "th-r", &Label::Inbox), "Riffle removed INBOX on the provider");
+    for v in [View::Important, View::Other, View::Screener] {
+        let l = t.inbox.list(&v, &AccountFilter::All);
+        assert!(l.rows.iter().chain(l.band.iter().flat_map(|b| b.rows.iter())).all(|r| r.key != key(DEVERGE, "th")), "{v:?}");
+    }
+    assert!(t.inbox.view_threads(&View::Muted, &AccountFilter::All).contains(&key(DEVERGE, "th")));
+    // A critical reply does appear, in the Critical band.
+    let crit = { let mut c = critical(DEVERGE, "th", NOW); c.message.id = "th-c".into(); c };
+    deliver(&mut t, &mut g, crit, NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(g.has(DEVERGE, "th-c", &Label::Inbox));
+    assert!(t.list().band.unwrap().rows.iter().any(|r| r.key == key(DEVERGE, "th")));
+}
+
+#[test]
+fn tri_25_undo_reverses_actions_across_accounts_in_riffle_and_gmail() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(PERSONAL, "a", NOW - 3 * MIN).h("X-Seed", "1"), NOW);
+    deliver(&mut t, &mut g, notification(DEVERGE, "b", NOW - 2 * MIN), NOW);
+    deliver(&mut t, &mut g, notification(CLIENT, "c", NOW - MIN), NOW);
+    drain(&mut t, &mut g, NOW);
+    let snapshot = |t: &Triage, g: &Gmail| {
+        (
+            [(PERSONAL, "a"), (DEVERGE, "b"), (CLIENT, "c")].map(|(a, th)| t.inbox.thread_messages_cloned(&key(a, th))[0].labels.clone()),
+            [(PERSONAL, "a-m"), (DEVERGE, "b-m"), (CLIENT, "c-m")].map(|(a, id)| g.get(a, id)),
+            t.inbox.thread_class(&key(CLIENT, "c")),
+        )
+    };
+    let before = snapshot(&t, &g);
+    t.act(TriageAction::Done, &[key(PERSONAL, "a")], NOW);
+    t.act(TriageAction::ToggleStar, &[key(DEVERGE, "b")], NOW);
+    t.reclassify(&key(CLIENT, "c"), MailClass::Critical, false, NOW);
+    drain(&mut t, &mut g, NOW);
+    assert_ne!(snapshot(&t, &g), before);
+    let mut toasts = vec![];
+    for _ in 0..3 {
+        let (toast, other) = t.undo(NOW).unwrap();
+        assert!(other.is_none());
+        toasts.push(toast.text);
+    }
+    drain(&mut t, &mut g, NOW);
+    assert_eq!(snapshot(&t, &g), before, "Riffle and Gmail both restored");
+    assert_eq!(toasts, vec!["Undid Reclassified as Critical (1 message)", "Undid Star (1 message)", "Undid Done (1 message)"]);
+    assert!(t.undo(NOW).is_none());
+
+    // At least the last 50 actions are kept; non-triage entries share the stack.
+    for i in 0..60 {
+        t.act(TriageAction::ToggleStar, &[key(PERSONAL, "a")], NOW + i);
+    }
+    assert_eq!(t.undo_len(), 50);
+    t.push_undo(UndoEntry::DiscardedDraft { account: PERSONAL.into(), draft: "d1".into() });
+    let (toast, other) = t.undo(NOW).unwrap();
+    assert_eq!(toast.text, "Draft restored");
+    assert!(matches!(other, Some(UndoEntry::DiscardedDraft { .. })), "handed back to compose");
+}
+
+#[test]
+fn tri_26_toast_names_the_action_and_undo_key_for_five_seconds() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "x", NOW), NOW);
+    let toast = t.act(TriageAction::Done, &[key(DEVERGE, "x")], NOW);
+    assert_eq!(toast.text, "Done · U to undo");
+    assert!(toast.visible_ms >= 5000);
+    assert!(toast.visible_at(NOW + 4999));
+    assert!(!toast.visible_at(NOW + 5000));
+    // Undo during that time restores the thread.
+    assert!(!t.display_order().contains(&key(DEVERGE, "x")));
+    t.undo(NOW + 3000);
+    assert!(t.display_order().contains(&key(DEVERGE, "x")));
+    // A shorter setting is raised to the five-second minimum.
+    t.settings.undo_toast_secs = 2;
+    assert_eq!(t.act(TriageAction::ToggleStar, &[key(DEVERGE, "x")], NOW).visible_ms, 5000);
+}
+
+#[test]
+fn tri_27_mark_all_in_view_done_confirms_and_leaves_the_critical_band() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    for i in 0..200 {
+        deliver(&mut t, &mut g, marketing(DEVERGE, &format!("m{i}"), NOW - i * MIN), NOW);
+    }
+    t.go_to(GoTo::Other);
+    t.go_to(GoTo::Other);
+    t.go_to(GoTo::Other);
+    assert_eq!(t.ui.view, View::OtherMarketing);
+    let c = t.prepare_mark_all_done(false);
+    assert_eq!(c.threads.len(), 200);
+    assert_eq!(c.prompt(), "Mark all 200 threads in Marketing done?");
+    assert_eq!(t.list().rows.len(), 200, "nothing happens before confirmation");
+    t.confirm_mark_all_done(c, NOW);
+    assert!(t.list().rows.is_empty());
+
+    for i in 0..3 {
+        deliver(&mut t, &mut g, critical(DEVERGE, &format!("c{i}"), NOW - i * MIN), NOW);
+    }
+    for i in 0..10 {
+        deliver(&mut t, &mut g, important(DEVERGE, &format!("i{i}"), NOW - i * MIN), NOW);
+    }
+    t.go_to(GoTo::Important);
+    let c = t.prepare_mark_all_done(false);
+    assert_eq!(c.threads.len(), 10);
+    t.confirm_mark_all_done(c, NOW);
+    let l = t.list();
+    assert!(l.rows.is_empty());
+    assert_eq!(l.band.unwrap().count, 3, "critical threads left");
+    // Including the band explicitly clears it too.
+    let c = t.prepare_mark_all_done(true);
+    assert_eq!(c.threads.len(), 3);
+    t.confirm_mark_all_done(c, NOW);
+    assert_eq!(t.list().band.unwrap().count, 0);
+}
+
+#[test]
+fn tri_42_notification_defaults_per_class() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    let n = deliver(&mut t, &mut g, critical(DEVERGE, "c", NOW), NOW).notification.expect("critical posts");
+    assert_eq!((n.account.as_str(), n.sender.as_str(), n.subject.as_str(), n.sound), ("Deverge", "no-reply@accounts.google.com", "Security alert: new sign-in", true));
+    assert_eq!(n.thread, key(DEVERGE, "c"), "clicking opens this thread");
+    let n = deliver(&mut t, &mut g, important(DEVERGE, "i", NOW), NOW).notification.expect("important posts");
+    assert!(!n.sound, "banner without sound");
+    assert!(deliver(&mut t, &mut g, notification(DEVERGE, "n", NOW), NOW).notification.is_none());
+    assert!(deliver(&mut t, &mut g, marketing(DEVERGE, "m", NOW), NOW).notification.is_none());
+    // Configurable per class and per account.
+    t.settings.notify.notification = Alert::Banner;
+    assert!(deliver(&mut t, &mut g, notification(DEVERGE, "n2", NOW), NOW).notification.is_some());
+    t.settings.notify.per_account.insert(DEVERGE.into(), [Alert::None; 4]);
+    assert!(deliver(&mut t, &mut g, critical(DEVERGE, "c2", NOW), NOW).notification.is_none());
+}
