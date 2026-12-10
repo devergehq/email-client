@@ -46,26 +46,29 @@ impl UndoEntry {
 /// Bounded LIFO; the oldest entry falls off past capacity. An entry that
 /// falls off or is popped for good is returned, so its owner can finalise
 /// it (a held send is released, a discarded draft's MIME dropped).
+///
+/// `X` is caller state attached to each entry (riffle-triage keeps its
+/// per-action extras here), carried in lockstep with the entry.
 #[derive(Debug)]
-pub struct UndoStack {
-    entries: VecDeque<UndoEntry>,
+pub struct UndoStack<X = ()> {
+    entries: VecDeque<(UndoEntry, X)>,
     capacity: usize,
 }
 
-impl Default for UndoStack {
+impl<X> Default for UndoStack<X> {
     fn default() -> Self {
         Self::with_capacity(UNDO_CAPACITY)
     }
 }
 
-impl UndoStack {
+impl<X> UndoStack<X> {
     pub fn with_capacity(capacity: usize) -> Self {
         UndoStack { entries: VecDeque::new(), capacity: capacity.max(1) }
     }
 
-    /// Push an entry; returns the evicted oldest entry, if any.
-    pub fn push(&mut self, e: UndoEntry) -> Option<UndoEntry> {
-        self.entries.push_back(e);
+    /// Push an entry with attached state; returns the evicted oldest pair.
+    pub fn push_with(&mut self, e: UndoEntry, x: X) -> Option<(UndoEntry, X)> {
+        self.entries.push_back((e, x));
         if self.entries.len() > self.capacity {
             self.entries.pop_front()
         } else {
@@ -73,13 +76,30 @@ impl UndoStack {
         }
     }
 
-    /// Take the most recent entry to undo it.
-    pub fn pop(&mut self) -> Option<UndoEntry> {
+    /// Take the most recent entry and its state.
+    pub fn pop_with(&mut self) -> Option<(UndoEntry, X)> {
         self.entries.pop_back()
     }
 
+    /// Push with default state; returns the evicted oldest entry, if any.
+    pub fn push(&mut self, e: UndoEntry) -> Option<UndoEntry>
+    where
+        X: Default,
+    {
+        self.push_with(e, X::default()).map(|(e, _)| e)
+    }
+
+    /// Take the most recent entry to undo it.
+    pub fn pop(&mut self) -> Option<UndoEntry> {
+        self.pop_with().map(|(e, _)| e)
+    }
+
     pub fn peek(&self) -> Option<&UndoEntry> {
-        self.entries.back()
+        self.entries.back().map(|(e, _)| e)
+    }
+
+    pub fn peek_with(&self) -> Option<(&UndoEntry, &X)> {
+        self.entries.back().map(|(e, x)| (e, x))
     }
 
     pub fn len(&self) -> usize {
@@ -92,8 +112,8 @@ impl UndoStack {
 
     /// Remove a specific send hold once it is released to the provider.
     pub fn remove_send_hold(&mut self, draft: &DraftId) -> Option<UndoEntry> {
-        let i = self.entries.iter().position(|e| matches!(e, UndoEntry::SendHold { draft: d, .. } if d == draft))?;
-        self.entries.remove(i)
+        let i = self.entries.iter().position(|(e, _)| matches!(e, UndoEntry::SendHold { draft: d, .. } if d == draft))?;
+        self.entries.remove(i).map(|(e, _)| e)
     }
 }
 
@@ -104,7 +124,7 @@ mod tests {
 
     #[test]
     fn keeps_fifty_and_pops_lifo() {
-        let mut s = UndoStack::default();
+        let mut s: UndoStack = UndoStack::default();
         let m = Message::fixture("m", "t", "a");
         for i in 0..60 {
             let deltas = TriageAction::Done.plan(std::slice::from_ref(&m)).into_iter().map(|d| (AccountId::new(format!("a{i}")), d)).collect();
@@ -119,8 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn extras_travel_with_entries() {
+        let mut s: UndoStack<u32> = UndoStack::with_capacity(2);
+        let e = |d: &str| UndoEntry::DiscardedDraft { account: "a".into(), draft: d.into() };
+        assert!(s.push_with(e("1"), 10).is_none());
+        s.push_with(e("2"), 20);
+        let (ev, x) = s.push_with(e("3"), 30).unwrap();
+        assert_eq!((ev, x), (e("1"), 10));
+        assert_eq!(s.pop_with(), Some((e("3"), 30)));
+        assert_eq!(s.peek_with(), Some((&e("2"), &20)));
+    }
+
+    #[test]
     fn send_hold_removed_on_release() {
-        let mut s = UndoStack::default();
+        let mut s: UndoStack = UndoStack::default();
         s.push(UndoEntry::SendHold { account: "a".into(), draft: "d1".into(), release_at_ms: 10 });
         s.push(UndoEntry::DiscardedDraft { account: "a".into(), draft: "d2".into() });
         assert!(s.remove_send_hold(&"d1".into()).is_some());

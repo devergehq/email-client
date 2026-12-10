@@ -1,0 +1,586 @@
+use super::*;
+use riffle_core::account::{Account, Ownership, ProviderKind};
+use riffle_core::secret::{AccessToken, MemorySecretStore, SecretKey, SecretKind, SecretValue};
+use riffle_core::triage::TriageAction;
+use riffle_core::wipe::RevokeOutcome;
+use std::path::Path;
+use std::sync::Arc;
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    paths: StorePaths,
+    secrets: Arc<MemorySecretStore>,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = StorePaths { data_dir: tmp.path().join("Application Support/Riffle"), cache_dir: tmp.path().join("Caches/Riffle") };
+    Env { _tmp: tmp, paths, secrets: Arc::new(MemorySecretStore::new()) }
+}
+
+fn gmail(id: &str, email: &str) -> Account {
+    Account::new(id.into(), email, ProviderKind::Gmail, Ownership::Mine)
+}
+
+fn msg(account: &str, id: &str, subject: &str) -> Message {
+    let mut m = Message::fixture(id, &format!("t-{id}"), account);
+    m.subject = subject.into();
+    m.rfc822_id = Some(format!("<{id}.unique-msgid@mail.example.com>"));
+    m
+}
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(files_under(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// `grep -a`/`strings`-style search: does any file contain `needle`?
+fn any_file_contains(dirs: &[&Path], needle: &[u8]) -> Option<PathBuf> {
+    for d in dirs {
+        for f in files_under(d) {
+            let bytes = std::fs::read(&f).unwrap_or_default();
+            if !needle.is_empty() && bytes.windows(needle.len()).any(|w| w == needle) {
+                return Some(f);
+            }
+        }
+    }
+    None
+}
+
+fn b64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                s.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                s.push('=');
+            }
+        }
+    }
+    s
+}
+
+const SUBJECT: &str = "Quarterly zanzibarite invoice";
+
+fn seeded() -> (Env, Store) {
+    let e = env();
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    s.upsert_account(&gmail("acct-p", "patrick@gmail.com")).unwrap();
+    s.upsert_message(&msg("acct-p", "m1", SUBJECT), "Please pay the zanzibarite amount by Friday.", "").unwrap();
+    (e, s)
+}
+
+// ---------------------------------------------------------------- SEC-05
+
+/// REQ-SEC-05: the store is SQLCipher, keyed from the SecretStore; plain
+/// sqlite cannot read it, `strings` finds no subject, the key is not on disk.
+#[test]
+fn sec_05_store_is_sqlcipher_and_key_never_on_disk() {
+    let (e, s) = seeded();
+    let db = e.paths.db();
+    // `sqlite3 riffle.db .tables` fails with "file is not a database".
+    let plain = rusqlite::Connection::open(&db).unwrap();
+    let err = plain.query_row("SELECT name FROM sqlite_master", [], |r| r.get::<_, String>(0)).unwrap_err();
+    assert!(err.to_string().contains("file is not a database"), "{err}");
+    if Path::new("/usr/bin/sqlite3").exists() {
+        let out = std::process::Command::new("/usr/bin/sqlite3").arg(&db).arg(".tables").output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("file is not a database"));
+    }
+    drop(s); // checkpoint the WAL into the main file
+    // `strings riffle.db` returns no known subject line.
+    assert_eq!(any_file_contains(&[&e.paths.data_dir], SUBJECT.as_bytes()), None);
+    assert_eq!(any_file_contains(&[&e.paths.data_dir], b"zanzibarite"), None);
+    // The key is in the SecretStore, and neither it nor any derived key is on disk.
+    let root = e.secrets.get(&SecretKey::cache_root()).unwrap().expect("root key in SecretStore");
+    assert_eq!(root.len(), 32);
+    let derived = StoreKeys::derive(root.expose());
+    for k in [root.expose().to_vec(), derived.db.to_vec(), keys::hex(&derived.db).into_bytes(), keys::hex(root.expose()).into_bytes()] {
+        assert_eq!(any_file_contains(&[&e.paths.data_dir, &e.paths.cache_dir], &k), None);
+    }
+    // A different root key cannot open the file.
+    let other = StoreKeys::derive(&[9u8; 32]);
+    assert!(matches!(schema::open_keyed(&db, &other), Err(StoreError::WrongKey)));
+    // The right one reopens it with the data intact.
+    let s2 = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    assert_eq!(s2.message(&"acct-p".into(), &"m1".into()).unwrap().unwrap().subject, SUBJECT);
+}
+
+// ---------------------------------------------------------------- PLT-15
+
+/// REQ-PLT-15: WAL through the keyed connection, one writer across
+/// processes via writer.lock, sealed blobs that zstd cannot read, evicted
+/// blobs fall back to re-fetch, and migrations upgrade without data loss.
+#[test]
+fn plt_15_wal_writer_lock_sealed_blobs_and_migration() {
+    let (e, s) = seeded();
+    assert_eq!(s.journal_mode().unwrap(), "wal");
+    // A second opener (riffle-sendd) cannot take the lock while the app holds it.
+    assert!(matches!(Store::open(e.paths.clone(), &*e.secrets), Err(StoreError::Locked)));
+    assert!(Store::try_open(e.paths.clone(), &*e.secrets).unwrap().is_none());
+    // Blobs: not zstd frames on disk (zstd magic 28 B5 2F FD), no subject.
+    let body = format!("Subject: {SUBJECT}\r\n\r\nbody text").into_bytes();
+    let p = s.blobs().put(&"acct-p".into(), &"m1".into(), &BlobKind::Body, &body).unwrap();
+    let raw = std::fs::read(&p).unwrap();
+    assert_ne!(&raw[..4], &[0x28, 0xB5, 0x2F, 0xFD]);
+    assert!(blob::zstd_decode(&raw).is_err());
+    assert_eq!(any_file_contains(&[s.blobs().root()], SUBJECT.as_bytes()), None);
+    assert_eq!(&**s.blobs().get(&"acct-p".into(), &"m1".into(), &BlobKind::Body).unwrap().unwrap(), &body[..]);
+    // Deleting the blob cache: the body is reported missing so sync re-fetches it.
+    std::fs::remove_dir_all(s.blobs().root()).unwrap();
+    assert!(s.blobs().get(&"acct-p".into(), &"m1".into(), &BlobKind::Body).unwrap().is_none());
+    // After the app closes, the lock is free again.
+    drop(s);
+    let s = Store::try_open(e.paths.clone(), &*e.secrets).unwrap().expect("lock released");
+    drop(s);
+    // Migration: a v1 file opened by a build with a v2 migration keeps its data.
+    let keys = StoreKeys::load_or_create(&*e.secrets).unwrap();
+    let mut c = schema::open_keyed(&e.paths.db(), &keys).unwrap();
+    let mut v2: Vec<&str> = schema::MIGRATIONS.to_vec();
+    v2.push("ALTER TABLE messages ADD COLUMN importance INTEGER NOT NULL DEFAULT 0;");
+    assert_eq!(schema::migrate_with(&mut c, &v2).unwrap(), v2.len() as u32);
+    let (subj, imp): (String, i64) = c.query_row("SELECT subject, importance FROM messages WHERE id='m1'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((subj.as_str(), imp), (SUBJECT, 0));
+}
+
+/// The writer actor serialises concurrent writes from many threads.
+#[test]
+fn plt_15_single_writer_actor_serialises_concurrent_writes() {
+    let (_e, s) = seeded();
+    let s = Arc::new(s);
+    let hs: Vec<_> = (0..8)
+        .map(|t| {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                for i in 0..25 {
+                    s.upsert_message(&msg("acct-p", &format!("w{t}-{i}"), "concurrent"), "", "").unwrap();
+                }
+            })
+        })
+        .collect();
+    hs.into_iter().for_each(|h| h.join().unwrap());
+    let n: i64 = s.read(|c| Ok(c.query_row("SELECT count(*) FROM messages WHERE subject='concurrent'", [], |r| r.get(0))?)).unwrap();
+    assert_eq!(n, 200);
+}
+
+/// Triage label deltas round-trip through the store.
+#[test]
+fn store_applies_and_reverts_triage_deltas() {
+    let (_e, s) = seeded();
+    let a: AccountId = "acct-p".into();
+    let before = s.thread_messages(&a, &"t-m1".into()).unwrap();
+    let plan = TriageAction::Done.plan(&before);
+    s.apply_label_deltas(&a, &plan).unwrap();
+    assert!(!s.message(&a, &"m1".into()).unwrap().unwrap().in_inbox());
+    let inv: Vec<_> = plan.iter().map(|d| d.inverse()).collect();
+    s.apply_label_deltas(&a, &inv).unwrap();
+    assert_eq!(s.thread_messages(&a, &"t-m1".into()).unwrap(), before);
+}
+
+// ---------------------------------------------------------------- SEC-06
+
+/// REQ-SEC-06: a cached PDF attachment and the raw source are sealed: the
+/// PDF does not start `%PDF`, and no cache file contains the Message-ID or
+/// subject, nor names the account.
+#[test]
+fn sec_06_blob_cache_encrypted_pdf_and_raw_source() {
+    let (e, s) = seeded();
+    let (a, m): (AccountId, MessageId) = ("acct-p".into(), "m1".into());
+    let mid = "<m1.unique-msgid@mail.example.com>";
+    let pdf = format!("%PDF-1.7\n1 0 obj << /Title ({SUBJECT}) >> endobj\n%%EOF").into_bytes();
+    let raw = format!("Message-ID: {mid}\r\nSubject: {SUBJECT}\r\n\r\nhello").into_bytes();
+    let pdf_path = s.blobs().put(&a, &m, &BlobKind::Attachment("2".into()), &pdf).unwrap();
+    s.blobs().put(&a, &m, &BlobKind::RawSource, &raw).unwrap();
+    s.blobs().put(&a, &m, &BlobKind::RenderedHtml, format!("<h1>{SUBJECT}</h1>").as_bytes()).unwrap();
+    assert_ne!(&std::fs::read(&pdf_path).unwrap()[..4], b"%PDF");
+    for needle in [mid.as_bytes(), SUBJECT.as_bytes(), b"m1.unique-msgid"] {
+        assert_eq!(any_file_contains(&[&e.paths.cache_dir], needle), None);
+    }
+    for f in files_under(&e.paths.cache_dir) {
+        let p = f.to_string_lossy();
+        assert!(!p.contains("acct-p") && !p.contains("m1"), "{p}");
+    }
+    // Round trip, and tampering is detected.
+    assert_eq!(&**s.blobs().get(&a, &m, &BlobKind::Attachment("2".into())).unwrap().unwrap(), &pdf[..]);
+    let mut bytes = std::fs::read(&pdf_path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&pdf_path, bytes).unwrap();
+    assert!(matches!(s.blobs().get(&a, &m, &BlobKind::Attachment("2".into())), Err(StoreError::Crypto)));
+}
+
+// ---------------------------------------------------------- SEC-07, SEC-37
+
+#[cfg(unix)]
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+/// REQ-SEC-07: every hand-off lands in the 0700 decrypt dir as a 0400 file;
+/// closing Quick Look removes only its copy; quit empties the directory; a
+/// crash (no wipe) is cleaned at the next launch before anything else.
+#[cfg(unix)]
+#[test]
+fn sec_07_decrypt_dir_handoffs_modes_and_lifecycle() {
+    let e = env();
+    let parent = e.paths.decrypt_parent();
+    let mut d = DecryptDir::start_session(&parent).unwrap();
+    let ql = d.hand_off(HandOff::QuickLook, "report.pdf", b"%PDF-1", "a@example.com").unwrap();
+    let drag = d.hand_off(HandOff::DragOut, "../../etc/evil.pdf", b"%PDF-2", "a@example.com").unwrap();
+    let copy = d.hand_off(HandOff::Copy, "sheet.xlsx", b"PK", "a@example.com").unwrap();
+    let with = d.hand_off(HandOff::OpenWith, "notes.txt", b"notes", "a@example.com").unwrap();
+    let web = d.hand_off(HandOff::OpenInBrowser, "message.html", b"<p>hi</p>", "a@example.com").unwrap();
+    // Every path handed out (the log) is inside the decrypt directory.
+    assert_eq!(d.handed_out().len(), 5);
+    for (_, p) in d.handed_out() {
+        assert!(p.starts_with(d.path()), "{p:?}");
+    }
+    assert_eq!(drag.file_name().unwrap(), "evil.pdf");
+    assert_eq!(mode(d.path()), 0o700);
+    for p in [&ql, &drag, &copy, &with, &web] {
+        assert_eq!(mode(p), 0o400, "{p:?}");
+    }
+    // Quick Look closes: its copy goes, the others stay readable.
+    assert_eq!(d.close_quick_look().unwrap(), 1);
+    assert!(!ql.exists());
+    assert_eq!(std::fs::read(&with).unwrap(), b"notes");
+    // Quit: the directory is empty.
+    d.wipe().unwrap();
+    assert!(files_under(d.path()).is_empty());
+    drop(d);
+    // kill -9: the session never wipes. The next launch cleans it first.
+    let mut crashed = DecryptDir::start_session(&parent).unwrap();
+    crashed.hand_off(HandOff::Open, "a.pdf", b"x", "a@example.com").unwrap();
+    std::mem::forget(crashed);
+    assert_eq!(files_under(&parent).len(), 1);
+    let next = DecryptDir::start_session(&parent).unwrap();
+    assert!(files_under(&parent).is_empty());
+    assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1); // only the new, empty session dir
+    drop(next);
+}
+
+/// REQ-SEC-37: previewed, dragged-out and saved files carry
+/// `com.apple.quarantine` naming Riffle.
+#[cfg(target_os = "macos")]
+#[test]
+fn sec_37_quarantine_on_preview_drag_and_save() {
+    let e = env();
+    let mut d = DecryptDir::start_session(e.paths.decrypt_parent()).unwrap();
+    let preview = d.hand_off(HandOff::QuickLook, "a.pdf", b"x", "sender@example.com").unwrap();
+    let drag = d.hand_off(HandOff::DragOut, "b.zip", b"PK", "sender@example.com").unwrap();
+    let saved = e.paths.cache_dir.join("saved.zip");
+    std::fs::create_dir_all(&e.paths.cache_dir).unwrap();
+    decrypt::write_external(&saved, b"PK", "sender@example.com").unwrap();
+    for p in [&preview, &drag, &saved] {
+        let q = decrypt::read_quarantine(p).unwrap_or_else(|| panic!("no quarantine on {p:?}"));
+        assert!(q.starts_with("0081;"), "{q}");
+        assert!(q.contains(";Riffle;"), "{q}");
+    }
+    // The xattr tool agrees.
+    let out = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(&saved).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Riffle"));
+}
+
+// ---------------------------------------------------------------- SEC-09
+
+/// REQ-SEC-09: "Always for this sender" / domain / message choices persist,
+/// apply to a second message, and are revocable from Settings.
+#[test]
+fn sec_09_remote_content_allow_per_message_sender_domain_and_revoke() {
+    let (_e, s) = seeded();
+    assert!(!s.remote_allowed("<m1@x>", "news@shop.example").unwrap());
+    s.allow_remote(RemoteAllowKind::Message, "<m1@x>").unwrap();
+    assert!(s.remote_allowed("<m1@x>", "news@shop.example").unwrap());
+    assert!(!s.remote_allowed("<m2@x>", "news@shop.example").unwrap());
+    s.allow_remote(RemoteAllowKind::Sender, "News@Shop.example").unwrap();
+    assert!(s.remote_allowed("<m2@x>", "news@shop.example").unwrap(), "second message from the sender loads without asking");
+    assert!(!s.remote_allowed("<m3@x>", "other@shop.example").unwrap());
+    s.allow_remote(RemoteAllowKind::Domain, "shop.example").unwrap();
+    assert!(s.remote_allowed("<m3@x>", "other@shop.example").unwrap());
+    assert_eq!(s.remote_allows().unwrap().len(), 3);
+    // Removing the entries in Settings blocks them again on the next open.
+    assert!(s.revoke_remote(RemoteAllowKind::Sender, "news@shop.example").unwrap());
+    assert!(s.revoke_remote(RemoteAllowKind::Domain, "shop.example").unwrap());
+    assert!(!s.remote_allowed("<m2@x>", "news@shop.example").unwrap());
+}
+
+// ---------------------------------------------------------- FTS5 (S3)
+
+/// S3 / REQ-PLT-26 / REQ-SEC-38: FTS5 inside SQLCipher: MATCH finds subject,
+/// body and attachment text; nothing readable outside the encrypted file.
+#[test]
+fn sec_38_plt_26_fts5_inside_sqlcipher() {
+    let (e, s) = seeded();
+    s.upsert_message(&msg("acct-p", "m2", "Lunch plans"), "Meet at the café", "Statement of work: quixotically scoped").unwrap();
+    let hits = s.search("zanzibarite", &[], 10).unwrap();
+    assert_eq!(hits.iter().map(|h| h.message.as_str()).collect::<Vec<_>>(), vec!["m1"]);
+    assert_eq!(s.search("quixotically", &[], 10).unwrap()[0].message.as_str(), "m2");
+    assert_eq!(s.search("cafe", &[], 10).unwrap().len(), 1, "diacritics folded");
+    assert!(s.search("zanzibarite", &["other".into()], 10).unwrap().is_empty());
+    assert!(s.search("\"unbalanced OR NEAR(", &[], 10).is_ok(), "operators in input are inert");
+    // Reindexing replaces, never duplicates.
+    s.upsert_message(&msg("acct-p", "m1", SUBJECT), "Please pay the zanzibarite amount by Friday.", "").unwrap();
+    assert_eq!(s.search("zanzibarite", &[], 10).unwrap().len(), 1);
+    // Trigram autocomplete.
+    let ac = s.autocomplete("ende", 5).unwrap();
+    assert!(ac.iter().any(|a| a.email == "sender@example.com"));
+    drop(s);
+    for w in [&b"zanzibarite"[..], b"quixotically", b"Lunch plans"] {
+        assert_eq!(any_file_contains(&[&e.paths.data_dir, &e.paths.cache_dir], w), None);
+    }
+    assert!(files_under(&e.paths.data_dir).iter().all(|f| {
+        let n = f.file_name().unwrap().to_string_lossy();
+        n.starts_with("riffle.db") || n == LOCK_FILE
+    }));
+}
+
+// ---------------------------------------------------------- SEC-28/29/30
+
+/// REQ-SEC-28 (Keychain part), REQ-SEC-29, REQ-SEC-30: wiping an account
+/// deletes its SecretStore items, every row, FTS entries and cache files,
+/// keeps audit rows redacted, and produces the report.
+#[test]
+fn sec_30_wipe_account_and_report_also_sec_28_29() {
+    let (e, s) = seeded();
+    let (p, d): (AccountId, AccountId) = ("acct-p".into(), "acct-d".into());
+    s.upsert_account(&gmail("acct-d", "patrick@deverge.com.au")).unwrap();
+    s.upsert_message(&msg("acct-d", "d1", "Deverge board pack"), "keep this", "").unwrap();
+    e.secrets.put(&SecretKey::for_account(SecretKind::GoogleRefreshToken, p.clone()), &"1//refresh-p".into()).unwrap();
+    e.secrets.put(&SecretKey::for_account(SecretKind::GoogleRefreshToken, d.clone()), &"1//refresh-d".into()).unwrap();
+    s.blobs().put(&p, &"m1".into(), &BlobKind::Body, b"body").unwrap();
+    s.blobs().put(&p, &"m1".into(), &BlobKind::Attachment("1".into()), b"att").unwrap();
+    s.writer()
+        .call(|c| {
+            c.execute("INSERT INTO audit (ts_ms,client,tool,account_id,message_ids,before,after,outcome,prev_hash,hash) VALUES (1,'bob','set_labels','acct-p','[\"m1\"]','[\"INBOX\"]','[\"ai/x\"]','applied','0','h')", [])?;
+            c.execute("INSERT INTO snoozes VALUES ('acct-p','t-m1',5)", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let report = s.wipe_account(&p, &*e.secrets, Some(RevokeOutcome::Revoked)).unwrap();
+    // Keychain items for the account are gone; the other account's remain.
+    assert!(e.secrets.get(&SecretKey::for_account(SecretKind::GoogleRefreshToken, p.clone())).unwrap().is_none());
+    assert!(e.secrets.get(&SecretKey::for_account(SecretKind::GoogleRefreshToken, d.clone())).unwrap().is_some());
+    // Zero rows for the account in every table, except redacted audit rows.
+    let counts = s
+        .read(|c| {
+            let tables: Vec<String> = c
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE '%account_id%' AND name NOT LIKE 'message_fts_%' AND name NOT LIKE 'address_trigram_%'")?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut out = vec![];
+            for t in tables {
+                let n: i64 = c.query_row(&format!("SELECT count(*) FROM {t} WHERE account_id='acct-p'"), [], |r| r.get(0))?;
+                out.push((t, n));
+            }
+            out.push(("accounts".into(), c.query_row("SELECT count(*) FROM accounts WHERE id='acct-p'", [], |r| r.get(0))?));
+            let red: (String, String) = c.query_row("SELECT message_ids, before FROM audit WHERE account_id='acct-p'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok((out, red))
+        })
+        .unwrap();
+    for (t, n) in &counts.0 {
+        assert_eq!(*n, if t == "audit" { 1 } else { 0 }, "{t}");
+    }
+    assert_eq!(counts.1, ("[]".to_string(), "[redacted]".to_string()));
+    // MATCH for a word only that account had returns nothing; the other account is intact.
+    assert!(s.search("zanzibarite", &[], 10).unwrap().is_empty());
+    assert_eq!(s.search("board", &[], 10).unwrap().len(), 1);
+    assert!(s.blobs().get(&p, &"m1".into(), &BlobKind::Body).unwrap().is_none());
+    // The report (REQ-SEC-30).
+    assert_eq!(report.files_deleted, 2);
+    assert_eq!(report.secrets_deleted, 1);
+    assert_eq!(report.audit_kept_redacted, 1);
+    let text = report.to_text();
+    assert!(text.contains("Access revoked at the provider"), "{text}");
+    assert!(text.contains("Rows deleted: "));
+    assert!(text.contains("Cache files deleted: 2"));
+    assert!(text.contains("Audit entries kept (redacted): 1"));
+    let ms = riffle_core::wipe::WipeReport { revoke: Some(RevokeOutcome::TokensDeletedRemoveGrantAt("https://account.live.com/consent/Manage".into())), ..report };
+    assert!(ms.to_text().contains("Tokens deleted; remove Riffle's access at https://account.live.com/consent/Manage"));
+}
+
+// ------------------------------------------------- SEC-01, SEC-02 (Google half)
+
+/// REQ-SEC-01, Google half: with two Google accounts and one MCP client,
+/// every secret is only in the SecretStore. A recursive search of Riffle's
+/// Application Support and Caches directories for each value and its base64
+/// form finds nothing. A store whose SecretStore refuses (release build
+/// without its profile) stores nothing and fails to open.
+#[test]
+fn sec_01_google_half_secrets_only_in_secret_store() {
+    let e = env();
+    let secrets: Vec<(SecretKey, &str)> = vec![
+        (SecretKey::for_account(SecretKind::GoogleRefreshToken, "acct-p".into()), "1//0gPersonalRefreshTokenValueAAAA"),
+        (SecretKey::for_account(SecretKind::GoogleRefreshToken, "acct-d".into()), "1//0gDevergeRefreshTokenValueBBBBB"),
+        (SecretKey::new(SecretKind::GoogleClientSecret).named("byo-client"), "GOCSPX-clientSecretValueCCCC"),
+        (SecretKey::new(SecretKind::McpClientToken).named("claude-code"), "rmcp_ClientTokenValueDDDDDDDD"),
+    ];
+    for (k, v) in &secrets {
+        e.secrets.put(k, &SecretValue::from(*v)).unwrap();
+    }
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        s.upsert_account(&gmail("acct-p", "patrick@gmail.com")).unwrap();
+        s.upsert_account(&gmail("acct-d", "patrick@deverge.com.au")).unwrap();
+        for i in 0..5 {
+            s.upsert_message(&msg("acct-p", &format!("p{i}"), "hello"), "body", "").unwrap();
+            s.blobs().put(&"acct-d".into(), &format!("d{i}").into(), &BlobKind::Body, b"Subject: x\r\n\r\nbody").unwrap();
+        }
+        let _d = DecryptDir::start_session(e.paths.decrypt_parent()).unwrap();
+    }
+    let root = e.secrets.get(&SecretKey::cache_root()).unwrap().unwrap();
+    let mut needles: Vec<Vec<u8>> = secrets.iter().flat_map(|(_, v)| [v.as_bytes().to_vec(), b64(v.as_bytes()).into_bytes()]).collect();
+    needles.push(root.expose().to_vec());
+    needles.push(b64(root.expose()).into_bytes());
+    for n in &needles {
+        assert_eq!(any_file_contains(&[&e.paths.data_dir, &e.paths.cache_dir], n), None, "secret found on disk");
+    }
+    // Release build without the profile: refuses, stores nothing.
+    let e2 = env();
+    let refusing = MemorySecretStore::without_entitlement();
+    assert!(matches!(Store::open(e2.paths.clone(), &refusing), Err(StoreError::Secret(SecretStoreError::MissingEntitlement))));
+    assert!(!e2.paths.db().exists());
+}
+
+/// REQ-SEC-02, Google half: the access-token type zeroizes on drop, and
+/// after a session that used Google access tokens and quit, no file Riffle
+/// wrote contains the exact token values the harness captured.
+#[test]
+fn sec_02_google_half_access_token_zeroized_and_never_on_disk() {
+    fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop + zeroize::Zeroize>() {}
+    assert_zeroize_on_drop::<AccessToken>();
+    let mut t = AccessToken::new("ya29.a0AfB_byCapturedGoogleTokenOne", 0);
+    zeroize::Zeroize::zeroize(&mut t);
+    assert_eq!(t.expose(), "");
+
+    let captured = ["ya29.a0AfB_byCapturedGoogleTokenOne", "ya29.a0AfB_byCapturedGoogleTokenTwo"];
+    let e = env();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        s.upsert_account(&gmail("acct-p", "patrick@gmail.com")).unwrap();
+        for (i, tok) in captured.iter().enumerate() {
+            // A sync session: the token authorises requests and is dropped.
+            let token = AccessToken::new(*tok, 3_600_000);
+            let header = token.bearer_header();
+            assert!(header.starts_with("Bearer ya29."));
+            let mut m = msg("acct-p", &format!("s{i}"), "synced");
+            m.snippet = format!("{token:?}"); // even a careless Debug write leaks nothing
+            s.upsert_message(&m, "synced body", "").unwrap();
+        }
+        let mut d = DecryptDir::start_session(e.paths.decrypt_parent()).unwrap();
+        d.hand_off(HandOff::Open, "x.txt", b"x", "a@example.com").unwrap();
+    } // quit
+    for tok in captured {
+        assert_eq!(any_file_contains(&[&e.paths.data_dir, &e.paths.cache_dir], tok.as_bytes()), None);
+        assert_eq!(any_file_contains(&[&e.paths.data_dir, &e.paths.cache_dir], &tok.as_bytes()[5..]), None);
+    }
+}
+
+/// S3 spike facts, printed for docs/spikes/fts5-sqlcipher.md.
+#[test]
+fn s3_spike_reports_cipher_provider_and_fts5() {
+    let (_e, s) = seeded();
+    let (prov, ver, sqlite, fts5): (String, String, String, i64) = s
+        .read(|c| {
+            Ok((
+                c.query_row("PRAGMA cipher_provider", [], |r| r.get(0))?,
+                c.query_row("PRAGMA cipher_version", [], |r| r.get(0))?,
+                c.query_row("SELECT sqlite_version()", [], |r| r.get(0))?,
+                c.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))?,
+            ))
+        })
+        .unwrap();
+    println!("S3: cipher_provider={prov} cipher_version={ver} sqlite={sqlite} fts5={fts5}");
+    assert_eq!(fts5, 1);
+    assert!(!prov.is_empty());
+}
+
+// ---------------------------------------- sync state, outbox, scheduled sends
+
+/// REQ-PLT-16's durable outbox and the sync cursors survive a relaunch.
+#[test]
+fn plt_16_outbox_and_sync_state_survive_relaunch() {
+    let e = env();
+    let a: AccountId = "acct-p".into();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        s.put_state(&a, "cursor", b"history:1234").unwrap();
+        s.put_state(&a, "label:Label_1", b"Receipts").unwrap();
+        s.put_state(&a, "label:Label_2", b"Travel").unwrap();
+        let s1 = s.outbox_push(&a, b"op1", 1).unwrap();
+        let s2 = s.outbox_push(&a, b"op2", 2).unwrap();
+        s.outbox_push(&"other".into(), b"x", 3).unwrap();
+        let s3 = s.outbox_push(&a, b"op3", 4).unwrap();
+        assert!(s1 < s2 && s2 < s3);
+        assert_eq!(s.outbox_ack(&a, s2).unwrap(), 2);
+    } // quit mid-cycle
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    assert_eq!(s.get_state(&a, "cursor").unwrap().as_deref(), Some(&b"history:1234"[..]));
+    assert_eq!(s.state_with_prefix(&a, "label:").unwrap().len(), 2);
+    assert_eq!(s.outbox(&a).unwrap().into_iter().map(|(_, p)| p).collect::<Vec<_>>(), vec![b"op3".to_vec()]);
+    assert_eq!(s.outbox(&"other".into()).unwrap().len(), 1);
+    s.delete_state(&a, "cursor").unwrap();
+    assert!(s.get_state(&a, "cursor").unwrap().is_none());
+}
+
+/// riffle-sendd's path: it takes writer.lock itself, then opens the store
+/// on that lock; the queue yields due sends and records results.
+#[test]
+fn plt_25_scheduled_queue_with_sendd_lock() {
+    let e = env();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        // While the app holds the store, sendd cannot take the lock.
+        assert!(WriterLock::try_acquire(&e.paths.data_dir).unwrap().is_none());
+        for (id, due) in [("s1", 1_000), ("s2", 2_000), ("s3", 9_000)] {
+            s.schedule_send(&queue::ScheduledRow {
+                id: id.into(),
+                provider: "gmail".into(),
+                message: riffle_core::send::OutgoingMessage { account: "acct-p".into(), draft: Some(format!("d-{id}").into()), thread: None, rfc822: b"Subject: x\r\n\r\ny".to_vec() },
+                due_at_ms: due,
+            })
+            .unwrap();
+        }
+    }
+    let lock = WriterLock::try_acquire(&e.paths.data_dir).unwrap().expect("app quit");
+    let s = Store::open_with_lock(e.paths.clone(), &*e.secrets, lock).unwrap();
+    let due = s.due_sends(5_000).unwrap();
+    assert_eq!(due.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["s1", "s2"]);
+    assert_eq!(due[0].message.draft.as_ref().unwrap().as_str(), "d-s1");
+    s.record_send("s1", &queue::ScheduledStatus::Sent("m-99".into()), 5_000).unwrap();
+    s.record_send("s2", &queue::ScheduledStatus::Retry("503".into()), 5_000).unwrap();
+    assert_eq!(s.due_sends(5_000).unwrap().len(), 1, "a retry stays pending");
+    s.record_send("s2", &queue::ScheduledStatus::Overdue, 6_000).unwrap();
+    assert_eq!(s.remaining_scheduled("gmail").unwrap(), 2, "s2 overdue + s3 pending");
+    assert!(s.events().unwrap().iter().any(|(k, d)| k == "scheduled_sent" && d == "s1: m-99"));
+    assert!(s.record_send("nope", &queue::ScheduledStatus::Overdue, 1).is_err());
+}
+
+/// The raw-source cache key for riffle-render is derived from the root key:
+/// stable across opens, distinct from the store's other keys.
+#[test]
+fn raw_source_key_derived_from_root() {
+    let (e, s) = seeded();
+    let k1 = *s.raw_source_key();
+    drop(s);
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    assert_eq!(*s.raw_source_key(), k1);
+    let root = e.secrets.get(&SecretKey::cache_root()).unwrap().unwrap();
+    let keys = StoreKeys::derive(root.expose());
+    assert!(k1 != keys.db && k1 != keys.blob && k1 != keys.names);
+    assert_ne!(&k1[..], root.expose());
+}
