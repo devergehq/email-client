@@ -15,13 +15,15 @@ pub struct Builder {
 
 impl Default for Builder {
     fn default() -> Self {
-        Builder { mb: Mailbox { online: true, ..Default::default() }, next: 1_000 }
+        let mut mb = Mailbox::default();
+        mb.online = true;
+        Builder { mb, next: 1_000 }
     }
 }
 
 impl Builder {
     pub fn account(mut self, id: &str, short: &str, email: &str) -> Self {
-        let color = self.mb.accounts.len();
+        let color = self.mb.registry.add(AccountId::new(id), ProviderKind::Gmail, email, short).colour.number() as usize - 1;
         let mut account = Account::new(AccountId::new(id), email, ProviderKind::Gmail, Ownership::Mine);
         account.display_name = short.to_string();
         self.mb.accounts.push(AccountEntry {
@@ -113,7 +115,8 @@ impl Builder {
         self
     }
 
-    pub fn build(self) -> Mailbox {
+    pub fn build(mut self) -> Mailbox {
+        self.mb.reindex();
         self.mb
     }
 }

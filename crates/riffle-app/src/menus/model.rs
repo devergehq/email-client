@@ -85,6 +85,7 @@ pub enum Atom {
     RedoAvailable,
     TextSelection,
     EditableFocus,
+    QuotedLinesSelected,
 }
 
 /// A rule: OR of ANDs of atoms, or hidden until a feature ships.
@@ -125,7 +126,8 @@ fn atom(t: &str) -> Option<Atom> {
         "*reader* focus" => Atom::ReaderFocus,
         "*online*" => Atom::Online,
         "list focus" => Atom::ListFocus,
-        "in inbox or other" => Atom::InInboxOrOther,
+        "in inbox-or-other" | "in inbox or other" => Atom::InInboxOrOther,
+        "selected lines start with `>`" => Atom::QuotedLinesSelected,
         "main window" => Atom::MainWindow,
         "a window is key" => Atom::WindowKey,
         "a main-or-thread window is key" => Atom::MainOrThreadWindowKey,
@@ -190,7 +192,7 @@ pub fn parse_enabled(cell: &str) -> Result<Cond, String> {
     if raw.contains("hidden until") {
         return Ok(Cond::Hidden);
     }
-    let s = strip_comments(cell).replace("a main or thread window", "a main-or-thread window");
+    let s = strip_comments(cell).replace("a main or thread window", "a main-or-thread window").replace("in inbox or other", "in inbox-or-other");
     if s.is_empty() {
         return Ok(Cond::Any(vec![vec![Atom::Always]]));
     }
@@ -270,6 +272,7 @@ pub struct MenuState {
     pub redo: bool,
     pub text_selection: bool,
     pub editable_focus: bool,
+    pub quoted_lines_selected: bool,
 }
 
 impl MenuState {
@@ -336,6 +339,7 @@ impl MenuState {
             RedoAvailable => self.redo,
             TextSelection => self.text_selection,
             EditableFocus => self.editable_focus,
+            QuotedLinesSelected => self.quoted_lines_selected,
         }
     }
 

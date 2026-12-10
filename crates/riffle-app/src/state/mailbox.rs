@@ -12,7 +12,8 @@ use riffle_core::label::Label;
 use riffle_core::mail::{Message, Thread};
 use riffle_core::triage::{LabelDelta, TriageAction};
 use riffle_core::undo::{UndoEntry, UndoStack};
-use std::collections::{BTreeMap, BTreeSet};
+use riffle_provider::accounts::AccountRegistry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// An account's sync health as the window shows it (10 "States").
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -187,6 +188,11 @@ impl View {
     }
 }
 
+struct Facts {
+    class: Option<MailClass>,
+    labels: BTreeSet<Label>,
+}
+
 /// One row of the list.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
@@ -243,9 +249,32 @@ pub struct Mailbox {
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,
+    /// Account order and colours (REQ-PRV-26/27); `accounts` follows its order.
+    pub registry: AccountRegistry,
+    index: HashMap<ThreadId, usize>,
 }
 
 impl Mailbox {
+    /// Rebuild the thread index and re-sort accounts into registry order,
+    /// taking each account's colour from the registry.
+    pub fn reindex(&mut self) {
+        self.index = self.threads.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
+        let order: Vec<AccountId> = self.registry.ordered().iter().map(|a| a.id.clone()).collect();
+        self.accounts.sort_by_key(|a| order.iter().position(|o| o == a.id()).unwrap_or(usize::MAX));
+        for a in &mut self.accounts {
+            if let Some(r) = self.registry.get(&a.account.id) {
+                a.color = (r.colour.number() - 1) as usize;
+            }
+        }
+    }
+
+    /// Move an account to a 1-based position (Settings drag, REQ-PRV-27).
+    pub fn move_account(&mut self, id: &AccountId, position: usize) -> bool {
+        let ok = self.registry.move_to(id, position).is_ok();
+        self.reindex();
+        ok
+    }
+
     pub fn account(&self, id: &AccountId) -> Option<&AccountEntry> {
         self.accounts.iter().find(|a| a.id() == id)
     }
@@ -259,7 +288,10 @@ impl Mailbox {
     }
 
     pub fn thread(&self, id: &ThreadId) -> Option<&Thread> {
-        self.threads.iter().find(|t| &t.id == id)
+        match self.index.get(id) {
+            Some(&i) if self.threads.get(i).is_some_and(|t| &t.id == id) => self.threads.get(i),
+            _ => self.threads.iter().find(|t| &t.id == id),
+        }
     }
 
     pub fn thread_messages(&self, id: &ThreadId) -> Vec<&Message> {
@@ -317,44 +349,55 @@ impl Mailbox {
         filter.is_empty() || filter.contains(a)
     }
 
-    fn in_screener(&self, id: &ThreadId) -> bool {
-        self.has(id, &Label::Screener)
+    /// What one pass over a thread's messages tells the list.
+    fn facts(&self, t: &Thread) -> Facts {
+        let msgs: Vec<&Message> = t.messages.iter().filter_map(|m| self.messages.get(m)).collect();
+        let class = thread_view_class(t.class_override, msgs.iter().copied());
+        let mut labels = BTreeSet::new();
+        for m in &msgs {
+            labels.extend(m.labels.iter().cloned());
+        }
+        Facts { class, labels }
     }
 
     /// Does a thread belong in `view` (ignoring the Critical band)?
     pub fn belongs(&self, view: &View, id: &ThreadId) -> bool {
         let Some(t) = self.thread(id) else { return false };
-        let class = self.class(id);
-        let screener = self.in_screener(id);
+        let f = self.facts(t);
+        self.belongs_with(view, t, &f)
+    }
+
+    fn belongs_with(&self, view: &View, t: &Thread, f: &Facts) -> bool {
+        let id = &t.id;
+        let class = f.class;
+        let has = |l: &Label| f.labels.contains(l);
+        let screener = has(&Label::Screener);
         match view {
             View::Inbox | View::Important => class == Some(MailClass::Important) && !screener,
             View::Other => matches!(class, Some(MailClass::Notification | MailClass::Marketing)) && !screener,
             View::Notifications => class == Some(MailClass::Notification) && !screener,
             View::Marketing => class == Some(MailClass::Marketing) && !screener,
-            View::Screener => screener && self.in_inbox(id),
-            View::Starred => self.is_starred(id),
-            View::Muted => self.is_muted(id),
-            View::ScreenedOut => self.has(id, &Label::ScreenedOut),
-            View::Snoozed => self.has(id, &Label::Snoozed),
+            View::Screener => screener && has(&Label::Inbox),
+            View::Starred => has(&Label::Starred),
+            View::Muted => has(&Label::Muted),
+            View::ScreenedOut => has(&Label::ScreenedOut),
+            View::Snoozed => has(&Label::Snoozed),
             View::PossiblyCritical => self.possibly_critical.contains(id),
-            View::Sent => self.has(id, &Label::Sent),
-            View::Drafts => self.has(id, &Label::Draft),
+            View::Sent => has(&Label::Sent),
+            View::Drafts => has(&Label::Draft),
             View::AllMail => true,
             View::Folder { account, folder } => {
                 &t.account_id == account
                     && match folder.as_str() {
-                        "Sent" => self.has(id, &Label::Sent),
-                        "Drafts" => self.has(id, &Label::Draft),
+                        "Sent" => has(&Label::Sent),
+                        "Drafts" => has(&Label::Draft),
                         "All Mail" => true,
-                        "Spam" => self.has(id, &Label::Spam),
-                        "Trash" => self.has(id, &Label::Trash),
-                        other => self.has(id, &Label::User(other.to_string())),
+                        "Spam" => has(&Label::Spam),
+                        "Trash" => has(&Label::Trash),
+                        other => has(&Label::User(other.to_string())),
                     }
             }
-            View::Search(q) => {
-                let q = q.to_lowercase();
-                t.subject.to_lowercase().contains(&q)
-            }
+            View::Search(q) => t.subject.to_lowercase().contains(&q.to_lowercase()),
             View::AgentDrafts | View::Outbox | View::Attachments => false,
         }
     }
@@ -364,16 +407,17 @@ impl Mailbox {
     pub fn rows(&self, view: &View, filter: &[AccountId]) -> Vec<Row> {
         let mut threads: Vec<&Thread> = self.threads.iter().filter(|t| Self::passes_filter(filter, &t.account_id)).collect();
         threads.sort_by(|a, b| b.last_date_ms.cmp(&a.last_date_ms).then(a.id.cmp(&b.id)));
+        let facts: Vec<Facts> = threads.iter().map(|t| self.facts(t)).collect();
         let mut out = Vec::new();
         if view.is_inbox_view() {
-            for t in &threads {
-                if self.class(&t.id) == Some(MailClass::Critical) {
+            for (t, f) in threads.iter().zip(&facts) {
+                if f.class == Some(MailClass::Critical) {
                     out.push(Row { thread: t.id.clone(), account: t.account_id.clone(), critical_band: true });
                 }
             }
         }
-        for t in &threads {
-            if self.belongs(view, &t.id) {
+        for (t, f) in threads.iter().zip(&facts) {
+            if self.belongs_with(view, t, f) {
                 out.push(Row { thread: t.id.clone(), account: t.account_id.clone(), critical_band: false });
             }
         }

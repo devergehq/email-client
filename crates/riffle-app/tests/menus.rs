@@ -1,0 +1,295 @@
+//! Menu bar, Dock and context menus (11 MNU; 14 REQ-PLT-04).
+
+use riffle_app::keymap::user;
+use riffle_app::keymap::{KeySeq, Keymap, Platform, Preset};
+use riffle_app::menus::model::{spec_items, Cond, MenuState, TOP_LEVEL};
+use riffle_app::menus::{self, BuiltItem, BuiltMenu, Dynamic, AccountMenuInfo};
+use riffle_app::platform::spelling::{underlines, WordList};
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::Health;
+use riffle_app::views::main::model::{Request, Shared, WindowModel};
+use riffle_core::class::MailClass;
+use riffle_core::ids::AccountId;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn mac() -> Keymap {
+    Keymap::defaults(Platform::Mac, Preset::Riffle)
+}
+
+fn item<'a>(menus: &'a [BuiltMenu], menu: &str, cmd: &str) -> &'a BuiltItem {
+    menus.iter().find(|m| m.title == menu).unwrap().flat().into_iter().find(|i| i.command.as_deref() == Some(cmd)).unwrap_or_else(|| panic!("{menu} has {cmd}"))
+}
+
+fn base_state() -> MenuState {
+    MenuState { main_window: true, window_key: true, windows_open: 1, online: true, accounts: 3, gmail_account: true, ..Default::default() }
+}
+
+fn user_km(src: &str) -> Keymap {
+    let (km, issues) = user::build(Platform::Mac, Preset::Riffle, Some(src)).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    km
+}
+
+#[test]
+fn mnu_01_ten_top_level_menus_in_order() {
+    let built = menus::build(&base_state(), &Dynamic::default(), &mac());
+    let titles: Vec<&str> = built.iter().map(|m| m.title.as_str()).collect();
+    assert_eq!(titles, ["Riffle", "File", "Edit", "View", "Go", "Mailbox", "Message", "Format", "Window", "Help"]);
+    assert_eq!(titles, TOP_LEVEL);
+}
+
+#[test]
+fn mnu_03_every_enabled_when_cell_parses() {
+    let bad: Vec<String> = spec_items().iter().filter_map(|i| i.cond.as_ref().err().cloned()).collect();
+    assert!(bad.is_empty(), "{} unparsed:\n{}", bad.len(), bad.join("\n"));
+    assert!(spec_items().iter().filter(|i| matches!(i.cond, Ok(Cond::Any(_)))).count() > 150);
+}
+
+/// One fixture state per condition term, plus item-specific ones.
+fn states() -> Vec<(&'static str, MenuState)> {
+    let b = base_state();
+    let mut v = vec![
+        ("selection 0", MenuState { selection: 0, ..b.clone() }),
+        ("selection 1", MenuState { selection: 1, list_focus: true, inbox_view: true, view_threads: 5, selection_in_inbox: true, ..b.clone() }),
+        ("selection 3", MenuState { selection: 3, list_focus: true, inbox_view: true, view_threads: 5, ..b.clone() }),
+        ("compose inline", MenuState { compose: true, compose_text: true, compose_inline: true, draft_is_reply: true, editable_focus: true, text_undo: true, ..b.clone() }),
+        ("compose window", MenuState { compose: true, compose_text: true, draft_has_recipient: true, editable_focus: true, ..b.clone() }),
+        ("reader with message", MenuState { reader: true, reader_focus: true, selection: 1, html_message: true, thread_messages: 3, ..b.clone() }),
+        ("reader without message", MenuState { reader: false, ..b.clone() }),
+        ("offline", MenuState { online: false, selection: 1, ..b.clone() }),
+        ("2+ recipients", MenuState { reader: true, selection: 1, recipients: 2, ..b.clone() }),
+        ("has attachments", MenuState { reader: true, selection: 1, attachments: 3, ..b.clone() }),
+        ("dark, zoomed, history", MenuState { dark_mode: true, zoom_not_100: true, history_back: true, history_forward: true, ..b.clone() }),
+        ("mcp, undo, searches", MenuState { mcp_enabled: true, undo: true, redo: true, saved_searches: 2, search_active: true, possibly_critical: true, ..b.clone() }),
+        ("account state", MenuState { selected_account: true, selected_account_online: true, trash_not_empty: true, spam_not_empty: true, banner_account: true, ..b.clone() }),
+        ("no accounts", MenuState { accounts: 0, gmail_account: false, ..b.clone() }),
+    ];
+    v.push(("thread window", MenuState { main_window: false, thread_window_key: true, reader: true, selection: 1, ..b }));
+    v
+}
+
+#[test]
+fn mnu_03_enabled_state_matches_rule_for_every_row_and_state() {
+    let km = mac();
+    let mut checked = 0;
+    let mut mismatches = Vec::new();
+    for (name, st) in states() {
+        let built = menus::build(&st, &Dynamic::default(), &km);
+        for si in spec_items() {
+            let (Some(cmd), Ok(Cond::Any(_))) = (&si.command, &si.cond) else { continue };
+            if si.item.contains("*each account") {
+                continue;
+            }
+            // Rows naming the same command twice in one menu are ambiguous; skip them.
+            if spec_items().iter().filter(|o| o.menu == si.menu && o.command == si.command).count() > 1 {
+                continue;
+            }
+            let Some(menu) = built.iter().find(|m| m.title == si.menu) else { continue };
+            let Some(b) = menu.flat().into_iter().find(|i| i.command.as_deref() == Some(cmd)) else { continue };
+            let want = st.eval(si.cond.as_ref().unwrap()).unwrap();
+            checked += 1;
+            if b.enabled != want {
+                mismatches.push(format!("{name}: {} › {} expected {want}", si.menu, si.item));
+            }
+        }
+    }
+    assert!(checked > 1500, "checked {checked}");
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn mnu_03_selection_terms_drive_done_and_reply_all() {
+    let km = mac();
+    let s0 = menus::build(&MenuState { selection: 0, ..base_state() }, &Dynamic::default(), &km);
+    let s3 = menus::build(&MenuState { selection: 3, inbox_view: true, ..base_state() }, &Dynamic::default(), &km);
+    assert!(!item(&s0, "Message", "riffle.done").enabled);
+    assert!(item(&s3, "Message", "riffle.done").enabled);
+}
+
+#[test]
+fn mnu_02_key_equivalents_match_keymap_and_palette() {
+    let km = mac();
+    let mut n = 0;
+    for (_, st) in states() {
+        for m in menus::build(&st, &Dynamic::default(), &km) {
+            for i in m.flat() {
+                let Some(cmd) = &i.command else { continue };
+                if i.arg.is_some() {
+                    continue;
+                }
+                n += 1;
+                assert_eq!(i.key_equivalent, km.modifier_shortcut(cmd), "{} › {}", m.title, i.title);
+                // The palette shows the same shortcut.
+                let drawn = i.key_equivalent.as_ref().or(km.key_hint(cmd).as_ref()).map(|k| k.display(Platform::Mac));
+                let _ = drawn;
+                if let Some(k) = &i.key_equivalent {
+                    assert_eq!(km.shortcut_label(cmd).as_deref(), Some(k.display(Platform::Mac).as_str()), "{cmd}");
+                }
+            }
+        }
+    }
+    assert!(n > 1000);
+    // 11's ⌘ cells agree with what is drawn.
+    let built = menus::build(&MenuState { selection: 1, reader: true, compose: true, ..base_state() }, &Dynamic::default(), &km);
+    for si in spec_items() {
+        let (Some(cmd), false) = (&si.command, si.shortcut_cell.is_empty()) else { continue };
+        if si.item.contains("*each account") || si.item.contains("▸") {
+            continue;
+        }
+        let Some(menu) = built.iter().find(|m| m.title == si.menu) else { continue };
+        if let Some(b) = menu.flat().into_iter().find(|i| i.command.as_deref() == Some(cmd)) {
+            if let Some(k) = &b.key_equivalent {
+                assert!(si.shortcut_cell.contains(&k.display(Platform::Mac)), "{} › {}: cell {} vs {}", si.menu, si.item, si.shortcut_cell, k.display(Platform::Mac));
+            }
+        }
+    }
+}
+
+#[test]
+fn mnu_05_key_22_rebinding_updates_menu_shortcuts() {
+    let km = user_km(r#"[{"context":"Global","bindings":{"cmd-alt-r":"riffle.reply","cmd-r":null}}]"#);
+    let built = menus::build(&MenuState { selection: 1, ..base_state() }, &Dynamic::default(), &km);
+    let reply = item(&built, "Message", "riffle.reply");
+    assert_eq!(reply.key_equivalent.as_ref().unwrap().display(Platform::Mac), "⌥⌘R");
+    assert_eq!(km.get("Global", "cmd-r"), None, "⌘R no longer replies");
+    let km = user_km(r#"[{"context":"Global","bindings":{"cmd-alt-r":"riffle.reply_all","cmd-shift-r":null}}]"#);
+    let built = menus::build(&MenuState { selection: 1, ..base_state() }, &Dynamic::default(), &km);
+    let all = item(&built, "Message", "riffle.reply_all");
+    assert_eq!(all.key_equivalent.as_ref().unwrap().display(Platform::Mac), "⌥⌘R");
+}
+
+#[test]
+fn plt_04_mnu_19_menu_shortcuts_follow_keymap_single_keys_are_hints() {
+    let km = user_km(r#"[{"context":"Global","bindings":{"cmd-shift-y":"riffle.reply","cmd-r":null}},{"context":"Mail","bindings":{"d":"riffle.done","e":null}}]"#);
+    let sel = menus::build(&MenuState { selection: 1, inbox_view: true, ..base_state() }, &Dynamic::default(), &km);
+    assert_eq!(item(&sel, "Message", "riffle.reply").key_equivalent, Some(KeySeq::parse("cmd-shift-y").unwrap()));
+    let done = item(&sel, "Message", "riffle.done");
+    assert_eq!(done.key_equivalent, None, "single key never a key equivalent");
+    assert_eq!(done.display_title(), "Done\tD");
+    let none = menus::build(&MenuState { selection: 0, ..base_state() }, &Dynamic::default(), &km);
+    assert!(!item(&none, "Message", "riffle.done").enabled, "greyed with no selection");
+    // No item anywhere registers a single key or a chord.
+    for (_, st) in states() {
+        for m in menus::build(&st, &Dynamic::default(), &mac()) {
+            for i in m.flat() {
+                if let Some(k) = &i.key_equivalent {
+                    assert!(k.is_modifier_shortcut() && !k.is_chord(), "{} › {}", m.title, i.title);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn mnu_09_dock_menu_with_auth_expired_line() {
+    let d = Dynamic {
+        accounts: vec![
+            AccountMenuInfo { id: "dev".into(), label: "DEV".into(), email: "d@x".into(), online_authorised: true, trash: 0, spam: 0, needs_reauth: false },
+            AccountMenuInfo { id: "acme".into(), label: "Acme".into(), email: "a@x".into(), online_authorised: false, trash: 0, spam: 0, needs_reauth: true },
+        ],
+        ..Default::default()
+    };
+    let st = MenuState { mcp_enabled: true, ..base_state() };
+    let dock = menus::dock(&st, &d);
+    let titles: Vec<&str> = dock.iter().map(|i| i.title.as_str()).collect();
+    for want in ["New Message", "New Viewer Window", "Sync All Accounts", "Go Offline", "Pause Agents", "Acme: sign-in expired"] {
+        assert!(titles.contains(&want), "{want} in {titles:?}");
+    }
+    assert!(!titles.iter().any(|t| t.starts_with("DEV:")));
+    // Clicking it opens the Acme OAuth flow.
+    let line = dock.iter().find(|i| i.title == "Acme: sign-in expired").unwrap();
+    let mb = Builder::default().account("dev", "DEV", "d@x").account("acme", "Acme", "a@x").health("acme", Health::AuthExpired).build();
+    let shared = Rc::new(RefCell::new(Shared::new(mb, mac())));
+    let mut m = WindowModel::new(shared, WindowKind::Viewer);
+    m.run_arg(line.command.as_deref().unwrap(), line.arg.as_deref());
+    assert!(m.requests.contains(&Request::OAuth(AccountId::new("acme"))));
+}
+
+#[test]
+fn mnu_11_attachment_menu_items() {
+    let three: Vec<String> = menus::attachment_menu(3).into_iter().flatten().collect();
+    let want = ["Quick Look", "Open", "Open With", "Save to Downloads", "Save As…", "Save All…", "Copy", "Share", "Forward Attachment", "Show in Attachment Library", "Show File Details"];
+    assert_eq!(three.len(), 11, "{three:?}");
+    for w in want {
+        assert!(three.iter().any(|t| t.starts_with(w.trim_end_matches('…'))), "{w} in {three:?}");
+    }
+    let one: Vec<String> = menus::attachment_menu(1).into_iter().flatten().collect();
+    assert_eq!(one.len(), 10);
+    assert!(!one.iter().any(|t| t.starts_with("Save All")));
+}
+
+#[test]
+fn mnu_20_spelling_runs_through_trait_and_edit_has_no_unimplemented_submenus() {
+    let built = menus::build(&MenuState { compose: true, compose_text: true, editable_focus: true, ..base_state() }, &Dynamic { spellcheck: true, ..Default::default() }, &mac());
+    let edit = built.iter().find(|m| m.title == "Edit").unwrap();
+    let spelling = edit.submenu("Spelling").or_else(|| edit.submenu("Spelling and Grammar")).expect("Spelling submenu");
+    let titles: Vec<String> = spelling.iter().filter_map(|n| if let menus::Node::Item(i) = n { Some(i.title.clone()) } else { None }).collect();
+    assert!(titles.iter().any(|t| t.contains("Show Spelling and Grammar")), "{titles:?}");
+    assert!(titles.iter().any(|t| t.contains("Check Document Now")));
+    let toggle = edit.flat().into_iter().find(|i| i.title.contains("Check Spelling While Typing")).unwrap();
+    assert!(toggle.checked);
+    for n in &edit.items {
+        let t = match n {
+            menus::Node::Item(i) => i.title.clone(),
+            menus::Node::Submenu { title, .. } => title.clone(),
+            _ => continue,
+        };
+        for banned in ["Substitutions", "Transformations", "Speech", "AutoFill", "Start Dictation", "Emoji & Symbols"] {
+            assert!(!t.contains(banned), "{t}");
+        }
+    }
+    let marks = underlines(&WordList::default(), "I saw teh cat", true);
+    assert_eq!(marks.len(), 1);
+    assert_eq!(&"I saw teh cat"[marks[0].range.clone()], "teh");
+    assert_eq!(marks[0].suggestions, vec!["the".to_string()]);
+    assert!(underlines(&WordList::default(), "teh", false).is_empty());
+}
+
+#[test]
+fn mnu_22_format_and_compose_message_items() {
+    let km = mac();
+    let compose = menus::build(&MenuState { compose: true, compose_text: true, editable_focus: true, accounts: 3, draft_has_recipient: true, draft_is_reply: true, ..base_state() }, &Dynamic::default(), &km);
+    let list = menus::build(&MenuState { list_focus: true, selection: 1, ..base_state() }, &Dynamic::default(), &km);
+    for (menu, cmd, keys) in [
+        ("Format", "riffle.compose.bold", "⌘B"),
+        ("Format", "riffle.compose.italic", "⌘I"),
+        ("Format", "riffle.compose.link", "⇧⌘K"),
+        ("Format", "riffle.compose.plain_text", "⇧⌘T"),
+        ("Format", "riffle.compose.preview", "⌥⌘P"),
+        ("Message", "riffle.send_and_done", "⇧⌘⏎"),
+        ("Message", "riffle.compose.from", "⇧⌘M"),
+        ("Message", "riffle.compose.cc", "⇧⌘C"),
+        ("Message", "riffle.compose.bcc", "⇧⌘B"),
+    ] {
+        let i = item(&compose, menu, cmd);
+        assert_eq!(i.key_equivalent.as_ref().map(|k| k.display(Platform::Mac)).as_deref(), Some(keys), "{cmd}");
+        assert!(i.enabled, "{cmd} enabled in compose");
+        assert!(!item(&list, menu, cmd).enabled, "{cmd} disabled with the list focused");
+    }
+    let fmt = compose.iter().find(|m| m.title == "Format").unwrap();
+    assert!(fmt.flat().iter().any(|i| i.title.starts_with("Quote Level") || i.command.as_deref().is_some_and(|c| c.contains("quote"))));
+}
+
+#[test]
+fn win_11_no_tab_bar_or_merge_items() {
+    let built = menus::build(&base_state(), &Dynamic::default(), &mac());
+    for m in &built {
+        for i in m.flat() {
+            assert!(!i.title.contains("Show Tab Bar") && !i.title.contains("Merge All Windows") && !i.title.contains("Show All Tabs"), "{}", i.title);
+        }
+    }
+    let opts = riffle_app::app::window_options(WindowKind::Viewer, gpui::Bounds::default());
+    assert_eq!(opts.tabbing_identifier, None);
+}
+
+#[test]
+fn mnu_13_dock_lines_follow_health() {
+    let mb = Builder::default().account("dev", "DEV", "d@x").thread("dev", "t", "S", "s", MailClass::Important, &[]).build();
+    let shared = Rc::new(RefCell::new(Shared::new(mb, mac())));
+    let m = WindowModel::new(shared.clone(), WindowKind::Viewer);
+    assert!(!menus::dock(&m.menu_state(), &m.dynamic()).iter().any(|i| i.title.contains("sign-in expired")));
+    shared.borrow_mut().mailbox.account_mut(&AccountId::new("dev")).unwrap().health = Health::AuthExpired;
+    assert!(menus::dock(&m.menu_state(), &m.dynamic()).iter().any(|i| i.title == "DEV: sign-in expired"));
+}

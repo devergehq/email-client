@@ -460,3 +460,37 @@ mod tests {
         assert_eq!(Keymap::defaults(Platform::Windows, Preset::Riffle).len(), 195);
     }
 }
+
+/// Warnings Settings › Keyboard shows while recording `keys` for `command`
+/// in `context` (REQ-KEY-21): same-context conflicts, parent shadows, chord
+/// prefixes and reserved shortcuts on either platform.
+pub fn recording_warnings(keymap: &Keymap, context: &str, keys: &KeySeq, command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let shown = keys.display(keymap.platform);
+    let norm = keys.norm();
+    for ctx in Contexts::get().chain(context) {
+        if let Some(other) = keymap.get(&ctx, &norm) {
+            if other != command {
+                let verb = if ctx == context { "is" } else { "shadows" };
+                let title = crate::commands::title(other);
+                let title = title.split(" / ").next().unwrap_or(&title).to_string();
+                if verb == "is" {
+                    out.push(format!("{shown} is {title} in {ctx}"));
+                } else {
+                    out.push(format!("{shown} shadows {title} in {ctx}"));
+                }
+            }
+        }
+        let starts_chord = keymap.bindings().any(|b| b.context == ctx && b.keys.is_chord() && b.keys.first().norm() == keys.first().norm());
+        if starts_chord && !keys.is_chord() {
+            out.push(format!("{shown} starts a chord"));
+        }
+    }
+    for (p, name) in [(Platform::Mac, "macOS"), (Platform::Windows, "Windows")] {
+        if keys.0.iter().any(|s| reserved_hit(p, s).is_some()) {
+            out.push(format!("{name} reserves {shown}"));
+        }
+    }
+    out.dedup();
+    out
+}

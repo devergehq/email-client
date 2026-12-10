@@ -1,29 +1,38 @@
-//! Riffle app entry point: the only crate that depends on gpui (14 "Crate layout").
-use gpui::{div, prelude::*, px, rgb, size, App, Bounds, Context, Window, WindowBounds, WindowOptions};
+//! Riffle's entry point: load settings and the user keymap, then reopen the
+//! saved windows (REQ-WIN-20) or one viewer.
 
-struct Root;
-
-impl Render for Root {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0x0e1a2b))
-            .text_color(rgb(0xffffff))
-            .child("Riffle")
-    }
-}
+use gpui::App;
+use riffle_app::app;
+use riffle_app::keymap::user::KeymapFile;
+use riffle_app::keymap::Platform;
+use riffle_app::settings::{self, Settings};
+use riffle_app::state::fixture;
+use riffle_app::state::session::{self, Session};
+use riffle_app::views::main::model::{Shared, WindowModel};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        cx.open_window(
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
-            |_, cx| cx.new(|_| Root),
-        )
-        .detach_and_log_err(cx);
+        let dir = settings::support_dir();
+        let settings = Settings::load(&dir);
+        let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());
+        let mut shared = Shared::new(fixture::demo(), file.keymap.clone());
+        shared.keymap_issues = file.issues.clone();
+        shared.settings = settings;
+        let shared = Rc::new(RefCell::new(shared));
+        app::init(cx, shared.clone());
+        app::watch_keymap(cx, file);
+        let saved = Session::load(&dir);
+        if saved.windows.is_empty() {
+            app::open_main(cx, WindowModel::new(shared, riffle_app::state::layout::WindowKind::Viewer)).detach();
+        } else {
+            for w in saved.windows {
+                let m = WindowModel::restore(shared.clone(), &w);
+                app::open_main(cx, m).detach();
+            }
+        }
+        let _ = session::view_key;
         cx.activate(true);
     });
 }

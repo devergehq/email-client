@@ -1,0 +1,227 @@
+//! Rendered-window tests through GPUI's VisualTestContext (WIN, APP, MNU, PLT).
+
+use gpui::{point, px, size, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, WindowAppearance};
+use riffle_app::app::{self, RunCommand};
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::state::fixture::{self, Builder};
+use riffle_app::state::layout::WindowKind;
+use riffle_app::theme::{Appearance, Density};
+use riffle_app::views::main::model::{Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_core::class::MailClass;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn open(cx: &mut TestAppContext, mb: riffle_app::state::mailbox::Mailbox) -> (gpui::Entity<MainView>, &mut VisualTestContext, SharedRef) {
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let s3 = shared.clone();
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
+    (view, vcx, shared)
+}
+
+fn x(b: gpui::Bounds<gpui::Pixels>) -> f32 {
+    f32::from(b.origin.x)
+}
+
+#[gpui::test]
+fn win_01_toolbar_band_is_52pt_in_every_density(cx: &mut TestAppContext) {
+    let (_view, vcx, shared) = open(cx, fixture::demo());
+    for d in Density::ALL {
+        shared.borrow_mut().settings.density = d;
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+        let tb = vcx.debug_bounds("toolbar").expect("toolbar drawn");
+        assert_eq!(f32::from(tb.size.height), 52.0, "{d:?}");
+        assert_eq!(f32::from(tb.origin.y), 0.0, "no separate title strip above the band");
+    }
+    let opts = app::window_options(WindowKind::Viewer, gpui::Bounds::default());
+    let tl = opts.titlebar.unwrap();
+    assert!(tl.appears_transparent, "unified titlebar");
+    let centre = f32::from(tl.traffic_light_position.unwrap().y) + app::TRAFFIC_LIGHT_SIZE / 2.0;
+    assert!((centre - 26.0).abs() <= 1.0, "{centre}");
+}
+
+#[gpui::test]
+fn win_02_toolbar_segments_follow_columns(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open(cx, fixture::demo());
+    let search0 = x(vcx.debug_bounds("search").unwrap());
+    let actions = x(vcx.debug_bounds("thread-actions").unwrap());
+    let reader = x(vcx.debug_bounds("reader").unwrap());
+    assert!((actions - reader).abs() < 1.0, "actions {actions} reader {reader}");
+    // Resize the sidebar: the search field moves with the list segment.
+    view.update(vcx, |v, cx| {
+        v.model.layout.set_width(riffle_app::state::layout::Column::Sidebar, 300.0);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let search1 = x(vcx.debug_bounds("search").unwrap());
+    assert!((search1 - search0 - 68.0).abs() < 1.0, "{search0} -> {search1}");
+    // Resize the list: the actions stay on the reader's left edge.
+    view.update(vcx, |v, cx| {
+        v.model.layout.set_width(riffle_app::state::layout::Column::List, 480.0);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let actions = x(vcx.debug_bounds("thread-actions").unwrap());
+    let reader = x(vcx.debug_bounds("reader").unwrap());
+    assert!((actions - reader).abs() < 1.0, "actions {actions} reader {reader}");
+}
+
+#[gpui::test]
+fn win_04_divider_drag_clamps_and_double_click_resets(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open(cx, fixture::demo());
+    let d = vcx.debug_bounds("divider-sidebar").unwrap();
+    let c = d.center();
+    vcx.simulate_mouse_down(c, MouseButton::Left, Modifiers::default());
+    vcx.simulate_mouse_move(point(c.x - px(200.), c.y), MouseButton::Left, Modifiers::default());
+    assert_eq!(view.read_with(vcx, |v, _| v.model.layout.sidebar_width), 180.0);
+    vcx.simulate_mouse_move(point(c.x + px(300.), c.y), MouseButton::Left, Modifiers::default());
+    assert_eq!(view.read_with(vcx, |v, _| v.model.layout.sidebar_width), 320.0);
+    vcx.simulate_mouse_up(point(c.x + px(300.), c.y), MouseButton::Left, Modifiers::default());
+    vcx.run_until_parked();
+    let c = vcx.debug_bounds("divider-sidebar").unwrap().center();
+    vcx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: c, modifiers: Modifiers::default(), click_count: 2, first_mouse: false });
+    assert_eq!(view.read_with(vcx, |v, _| v.model.layout.sidebar_width), 232.0);
+}
+
+#[gpui::test]
+fn win_06_icon_rail_then_stacked_when_narrowing(cx: &mut TestAppContext) {
+    let (_view, vcx, _) = open(cx, fixture::demo());
+    assert!(vcx.debug_bounds("sidebar").is_some());
+    vcx.simulate_resize(size(px(1000.), px(800.)));
+    vcx.run_until_parked();
+    let rail = vcx.debug_bounds("icon-rail").expect("icon rail");
+    assert_eq!(f32::from(rail.size.width), 52.0);
+    vcx.simulate_resize(size(px(700.), px(800.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("stacked").is_some());
+    assert!(vcx.debug_bounds("icon-rail").is_none() && vcx.debug_bounds("sidebar").is_none());
+    vcx.simulate_keystrokes("enter");
+    assert!(vcx.debug_bounds("reader").is_some(), "thread opens full width");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("list").is_some());
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("sidebar").is_some(), "reverses as the window widens");
+}
+
+#[gpui::test]
+fn win_07_minimum_window_sizes(_cx: &mut TestAppContext) {
+    for (k, w, h) in [(WindowKind::Viewer, 640., 480.), (WindowKind::Compose, 520., 400.), (WindowKind::Thread, 480., 400.)] {
+        let o = app::window_options(k, gpui::Bounds::default());
+        assert_eq!(o.window_min_size, Some(size(px(w), px(h))), "{k:?}");
+    }
+}
+
+#[gpui::test]
+fn app_02_system_appearance_switches_theme_without_relaunch(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open(cx, fixture::demo());
+    assert_eq!(view.read_with(vcx, |v, _| v.current_theme().appearance), Appearance::Light);
+    view.update(vcx, |v, cx| v.system_appearance_changed(WindowAppearance::Dark, cx));
+    vcx.run_until_parked();
+    assert_eq!(view.read_with(vcx, |v, _| v.current_theme().appearance), Appearance::Dark);
+    assert!(vcx.debug_bounds("toolbar").is_some(), "redrawn");
+}
+
+#[gpui::test]
+fn key_06_e_in_rendered_list_removes_row(cx: &mut TestAppContext) {
+    let mb = fixture::many(1000);
+    let (view, vcx, _) = open(cx, mb);
+    let first = view.read_with(vcx, |v, _| v.model.focused_thread()).unwrap();
+    let t = std::time::Instant::now();
+    vcx.simulate_keystrokes("e");
+    let elapsed = t.elapsed();
+    view.read_with(vcx, |v, _| {
+        assert!(!v.model.rows().iter().any(|r| r.thread == first));
+        assert_eq!(v.model.rows().len(), 999);
+    });
+    assert!(vcx.debug_bounds("row-0").is_some());
+    eprintln!("E with redraw: {elapsed:?}");
+}
+
+#[gpui::test]
+fn win_03_app_19_critical_chip_renders_and_jumps(cx: &mut TestAppContext) {
+    let mut b = Builder::default().account("dev", "DEV", "d@x").thread("dev", "c1", "A", "a", MailClass::Critical, &[]).thread("dev", "c2", "B", "b", MailClass::Critical, &[]);
+    for i in 0..5 {
+        b = b.thread("dev", &format!("s{i}"), "S", "s", MailClass::Important, &[riffle_core::label::Label::Starred]);
+    }
+    let (view, vcx, _) = open(cx, b.build());
+    view.update(vcx, |v, _| v.model.go(riffle_app::state::mailbox::View::Starred));
+    vcx.run_until_parked();
+    let chip = vcx.debug_bounds("critical-chip").expect("chip drawn");
+    vcx.simulate_click(chip.center(), Modifiers::default());
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, riffle_app::state::mailbox::View::Inbox);
+        assert!(v.model.rows()[v.model.cursor].critical_band);
+    });
+}
+
+#[gpui::test]
+fn mnu_01_plt_04_menu_bar_set_from_keymap(cx: &mut TestAppContext) {
+    let (view, vcx, shared) = open(cx, fixture::demo());
+    view.update_in(vcx, |v, window, cx| v.after_change(window, cx));
+    vcx.run_until_parked();
+    let names: Vec<String> = vcx.update(|_, cx| cx.get_menus().unwrap().iter().map(|m| m.name.to_string()).collect());
+    assert_eq!(names, ["Riffle", "File", "Edit", "View", "Go", "Mailbox", "Message", "Format", "Window", "Help"]);
+    let reply = RunCommand { id: "riffle.reply".into(), arg: None };
+    let done = RunCommand { id: "riffle.done".into(), arg: None };
+    let keys = |vcx: &mut VisualTestContext, a: &RunCommand| -> Vec<String> {
+        vcx.update(|_, cx| cx.key_bindings().borrow().bindings_for_action(a).map(|b| b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>().join(" ")).collect())
+    };
+    assert_eq!(keys(vcx, &reply), vec!["cmd-r".to_string()]);
+    assert!(keys(vcx, &done).is_empty(), "Done's single key is never a key equivalent");
+    // Rebind Reply to ⌘⇧Y and Done to D: menus follow without restart.
+    let (km, _) = riffle_app::keymap::user::build(
+        Platform::Mac,
+        Preset::Riffle,
+        Some(r#"[{"context":"Global","bindings":{"cmd-shift-y":"riffle.reply","cmd-r":null}},{"context":"Mail","bindings":{"d":"riffle.done","e":null}}]"#),
+    )
+    .unwrap();
+    shared.borrow_mut().keymap = km;
+    view.update_in(vcx, |v, window, cx| v.after_change(window, cx));
+    vcx.run_until_parked();
+    assert_eq!(keys(vcx, &reply), vec!["shift-cmd-y".to_string()]);
+    assert!(keys(vcx, &done).is_empty());
+    // ⌘⇧Y now replies through the same dispatcher; ⌘R does not.
+    vcx.simulate_keystrokes("cmd-r");
+    assert!(view.read_with(vcx, |v, _| v.model.compose.is_none()));
+    vcx.simulate_keystrokes("cmd-shift-y");
+    assert!(view.read_with(vcx, |v, _| v.model.compose.is_some()));
+}
+
+#[gpui::test]
+fn plt_05_controls_and_rows_expose_roles_and_labels(cx: &mut TestAppContext) {
+    let (_view, vcx, _) = open(cx, fixture::demo());
+    vcx.simulate_accessibility_activation();
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let json = vcx.update(|w, _| w.debug_a11y_tree_json()).expect("a11y tree");
+    let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let mut nodes = Vec::new();
+    fn walk(v: &serde_json::Value, out: &mut Vec<(String, String)>) {
+        match v {
+            serde_json::Value::Object(m) => {
+                if let Some(r) = m.get("role").and_then(|r| r.as_str()) {
+                    let l = m.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();
+                    out.push((r.to_string(), l));
+                }
+                m.values().for_each(|x| walk(x, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, out)),
+            _ => {}
+        }
+    }
+    walk(&tree, &mut nodes);
+    let interactive = ["Button", "Link", "ListItem", "SearchInput", "TextInput", "Splitter", "CheckBox", "ListBoxOption"];
+    let controls: Vec<&(String, String)> = nodes.iter().filter(|(r, _)| interactive.contains(&r.as_str())).collect();
+    assert!(controls.len() > 20, "{} controls in {json}", controls.len());
+    for (r, l) in &controls {
+        assert!(!l.is_empty(), "{r} has no label");
+    }
+    assert!(nodes.iter().any(|(r, l)| r == "ListItem" && l == "GitHub, Review requested #812, DEV, Important, unread"), "{nodes:?}");
+    assert!(nodes.iter().any(|(r, l)| r == "Button" && l == "Compose"));
+}
