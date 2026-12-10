@@ -1,22 +1,67 @@
-Reviewer-session: 9c71863c-95a4-4ce0-acb8-a1dcb4e2c2b0
-Reviewed: `docs/spec/16-roadmap.md` as merged from `pasted-content-5c8a-always-5053aab3`, against GOAL-BRIEF.md, VISION.md and decisions.md, with the cited REQs checked in 03, 06, 07, 08, 14 and 15. The embedded coverage script was run. It reports `unassigned=22 provider_outside_m3=1` (REQ-ATT-27–38, REQ-RDR-29–33 and REQ-SRC-25–29 are new, and REQ-ATT-21's acceptance now names IMAP). This review treats that as table staleness, as instructed. The findings below are about the plan and the rules, not the stale table.
+Reviewer-session: cd972fdf-df06-46f8-9597-eb9a4e059678
+Reviewed: `docs/spec/16-roadmap.md` at `1e1cdab` (merged from `pasted-content-5c8a-always-5053aab3`), against GOAL-BRIEF.md, VISION.md and decisions.md (D39, D49, D60 and D110 to D117 binding). This is a re-review of the six findings from session 9c71863c. The embedded coverage script was extracted as the file describes and run in check mode, with `--google-half` and with `--propose`. It was also run on a scratch copy with one id removed from the tables and a bad override row added, to confirm the PROPOSED and override_bad paths.
+
+Check mode output: `MAP-COVERAGE spec_reqs=491 assigned=491 unassigned=0 duplicated=0 unknown=0 rule_mismatch=0 windows_outside_m4=0 provider_outside_m3=0 override_bad=0 google_half=13 RESULT=PASS`.
+
+`--google-half` prints 13 ids: ATT-21, PRV-07, PRV-08, PRV-09, PRV-17, PRV-19, PRV-20, PRV-34, RDR-21, SEC-01, SEC-02, SEC-13 and SET-07.
+
+On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override` and `OVERRIDE-WITHOUT-DECISION: REQ-APP-07` (the row cited a D999 that does not exist), with RESULT=FAIL.
 
 ## What holds up
 
-- The dependency order (M0 → M1 → M2 → M3 ∥ M4) is right. S3 gates only the local index in M2, and S5 gates MCP, which is also M2. REQ-MAP-12 can be tested from the table.
-- Out of scope is explicit, and it separates product boundaries (agent send, a hosted server, cloud AI as a dependency) from deferrals. Later has a trigger for every row.
-- The kill criteria and pivots for S1, S2, S4 and S5 are concrete and measurable. Taking the pivot the same day under D108 fits "never block on Patrick".
-- The script's parsing is sound. Every Acceptance in 01–15 is a single line, so `acc_ids` misses none. The markers match whole lines only, and `--write` keeps ids under their current milestone while moving new ones to Unassigned.
-- REQ-MAP-01 to 07 and 09 to 13 have Acceptance lines you can run as commands or file checks.
+- **The script checks what REQ-MAP-08, 14 and 15 claim.**
+  - `--ids M` reads the generated table. The REQ-MAP-08 `comm -3` checks set equality against the `pass` lines that have non-empty evidence (the `[^ ]` guard), so an id with the wrong evidence kind, or an id only mentioned in passing, does not count.
+  - `rule_mismatch` joins every table entry against the ordered rules.
+  - `override_bad` requires the first `D<n>` in an override reason to be a row in decisions.md.
+  - The google-half set is computed from the same rule output (`proposals`) as the tables.
+- **The ordered rules are not circular.** Their inputs are requirement text, the hand-written override table, the S1–S5 "Proves" cells and the hand-written Later table. The script reads the Later table only from `## Later` to the next `## ` heading, which stops before the generated tables. No rule reads a generated table or an exit test.
+- **Moves judged right:**
+  - **REQ-RDR-21 → M3.** Its acceptance has real Microsoft fixture cases (M1, M2). Its Google cases are in the google-half set, so they are evidenced before the M1 dogfood. This is the same treatment REQ-SEC-13 gets.
+  - **REQ-SET-07 → M3.** Its acceptance adds an alias on an IMAP account. The Gmail Send-as and colour cases are in the google-half set.
+- **Other placements spot-checked.** Rule 6 and the non-AGT rule-7 placements were checked token by token, for example REQ-SRC-04 on `agent:bob` and REQ-WIN-14 on an MCP client label. All are genuine dependencies on the index or on an agent.
 
 ## Findings
 
-- Status: open — **M1 cannot honestly end with cancelling Superhuman.** M1 is one account (D100). Patrick's mail spans personal Gmail, the Deverge Workspace and client Workspaces, and Superhuman currently serves all of them. If he cancels at the M1 exit, Deverge and client mail go back to Gmail on the web until M2. M1 also leaves out the unified inbox (REQ-TRI-01 to 03 and REQ-USR-02 are all in M2), and that is VISION's first reason for Riffle to exist ("One inbox across all accounts"). It is also VISION's MVP item 1, and REQ-USR-19 says three account types "at MVP". So the M1 exit criterion and REQ-MAP-11 claim something the M1 scope cannot deliver. D100 overrides VISION's MVP scope, which is Patrick's call, but its Posted column says "not posted". **Fix:** put multi-account Google into M1: the unified inbox, account markers, `⌘1`–`⌘9`, REQ-TRI-01 to 03, REQ-USR-02 and REQ-CMP-13. These need one Desktop client (D41) and no new provider. MCP and agents stay in M2. Keep client Workspaces with consent in M2 if needed, but then M1's exit must state that client accounts stay in Gmail web. If you keep D100 instead, move the cancellation and REQ-MAP-11 to M2's exit. In either case, post D100 with `allele_decisions_post`.
-- Status: open — **S3 de-risks an index design that D60 has already rejected.** D60 and `07-search.md` (REQ-SRC-14, REQ-SRC-15) make the local index SQLite FTS5 inside the SQLCipher store, and 07 says "any file that still names tantivy follows D60". S3 ("Encrypted tantivy", a custom `Directory`, an indexing-throughput comparison with `MmapDirectory`), R3's kill criterion and pivot, D103 and the M2 scope all still plan tantivy. So the real risk goes unspiked: whether FTS5 with a trigram table inside SQLCipher meets 50 ms p95 at 500,000 messages (REQ-SRC-15's own acceptance), plus the write amplification and `VACUUM` cost of the wipe in REQ-SEC-29. S3's pass bar also cites REQ-SEC-38, which 07 asks SEC to rewrite. On the same theme, S5 names the guard type `HumanSendIntent` and cites D32, but D32 names it `HumanCaller`. **Fix:** rewrite S3 and R3 for FTS5 in SQLCipher, with a kill criterion of p95 above 50 ms or a wipe/`VACUUM` of a 500,000-message account taking longer than a set limit. Give it a pivot, for example a separate encrypted FTS database per account, or a local index limited to 24 months. Update D103 and the M2 scope text. In S5, use D32's type name or say that S5 settles the name.
-- Status: open — **M1's exit never tests the Google half of requirements counted later.** Under D101, REQ-PRV-20 (the Done and Star mapping to Gmail labels, which is the core of `E` and `S`), REQ-SEC-01 (Keychain access group and provisioning profile), REQ-SEC-02 (no access token on disk), REQ-SEC-13 (which `Authentication-Results` header the headers view trusts) and REQ-ATT-21 (Gmail download restart) are all counted in M2 or M3. The M1 exit is "every M1 requirement's acceptance passes", so none of these is tested before Patrick relies on Riffle as his daily client. That covers token handling and the anti-phishing headers view. The Limitations row says "their Google half is built and tested in M1", but nothing requires or records that test. **Fix:** add a rule, and a REQ-MAP with a script check, that `docs/milestones/M1.md` records evidence of the Google or single-account case for every requirement whose milestone is M2 or M3 but whose acceptance names Gmail or Google. Alternatively, split those requirements into a Google part and a cross-provider part.
-- Status: open — **REQ-MAP-08's Acceptance compares counts, not ids.** "The number of distinct REQ ids in its milestone file equals the count in its table heading" passes when the file lists the right number of ids, even if they are the wrong ids or ids that are only mentioned in passing. It also cannot tell evidence from a bare listing. **Fix:** define the format of `docs/milestones/<M>.md` (one line per id with an evidence link or a test name). The Acceptance then becomes: the set of ids with evidence lines equals the set of ids in that milestone's table (a `comm` against the regenerated table prints nothing).
-- Status: open — **The assignment rules cannot place a new id without judgement.** The main rule, "the first milestone whose exit test can run its whole acceptance line", is circular for M1 and M2, because their exit tests are "every requirement in this table passes". Only three cases are mechanical: a second account goes to M2, Windows to M4, another provider to M3. There is no rule for MCP and agent-facing ids (the scope prose says M2, yet REQ-AGT-23 to 26 are in M1), for ids that depend on the local index or S3 (M2 under D103), for ids that depend on the attachment library (D104), or for Later. The script only flags new ids as Unassigned or as breaking a heuristic. It never proposes a milestone. 22 ids are waiting now, including the new SRC ids that probably touch the local index, so the orchestrator's next placement has no defined answer. **Fix:** replace the circular rule with an ordered list applied top to bottom. For example: Windows acceptance goes to M4; a non-Google provider to M3; an MCP or agent caller, a second account, the local index or the attachment library to M2; a named Later item to Later; everything else to M1. Have the script print its proposed milestone for each Unassigned id, using the same patterns it already uses for its checks.
-- Status: open — **Two exit criteria depend on things the plan does not control or define.** M2's exit (through REQ-USR-19) needs a client whose Workspace admin has marked the BYO client Trusted and given written consent. That is a third party with no risk-register row and no fallback, so M2 can stall indefinitely. M3's exit says "triaged for five working days with no data loss" but does not say what is checked. **Fix:** add a risk row for client consent (kill criterion: no consenting client by the end of M2's feature work; pivot: exit with personal plus Deverge, and count REQ-USR-19 when a client consents). Define "no data loss" as a check, for example per-account message counts, label or category sets and draft counts matching the provider at the end of the window, with zero items lost from the outbox.
+- Status: closed — **M1 cannot honestly end with cancelling Superhuman.** Resolved:
+  - M1 is multi-account Google under D49, which supersedes D100.
+  - REQ-TRI-01 to 03, REQ-USR-02, REQ-CMP-13, REQ-KEY-23 and REQ-TRI-47 are all in the M1 table.
+  - MCP and agents are M2, apart from the model-free rules engine (D113, needed by REQ-USR-09).
+  - The REQ-MAP-11 acceptance names the Google accounts and the R10 pivot note.
+  - Client consent is handled by R10 and D115.
+- Status: closed — **S3 de-risks an index design that D60 has already rejected.** Resolved:
+  - S3 now spikes FTS5 (`unicode61` and `trigram`) inside SQLCipher at 500,000 messages, with the wipe plus `VACUUM` cost and an HMAC corruption case.
+  - R3's kill limits match D117, and its pivots run in order: incremental vacuum, per-account FTS database, 24-month window.
+  - D110 supersedes D103, and the M2 scope says FTS5.
+  - S5 and R5 use `HumanCaller` (D32).
+  - "tantivy" now appears only in D110's rejected-options cell.
+- Status: closed — **M1's exit never tests the Google half of requirements counted later.** Resolved:
+  - D112, the "Google-half evidence" section, REQ-MAP-15 and the `--google-half` mode are in place.
+  - The set contains every id the finding named: PRV-20, SEC-01, SEC-02, SEC-13 and ATT-21.
+  - The M1 exit requires those lines before the dogfood starts.
+- Status: closed — **REQ-MAP-08's Acceptance compares counts, not ids.** Resolved:
+  - The evidence-line format is defined (D114): `- <id> | pass|google-half | <evidence>`.
+  - The acceptance is now a `comm -3` set equality between `--ids M` and the `pass` lines with non-empty evidence.
+- Status: closed — **The assignment rules cannot place a new id without judgement.** Resolved:
+  - D111 replaces the circular rule with an ordered list of eight rules plus override rows that each need a D row.
+  - The agent and MCP case is rule 7, with REQ-AGT-23 to 25 placed by override (D113). The local index and library case is rule 6 (D110).
+  - Check mode prints a `PROPOSED <id> <milestone> rule=<n>` line for each unassigned id, and `--write` prints `PLACED`. Both were verified on a scratch copy.
+  - Remaining misplacements by the rules are a separate defect, below.
+- Status: closed — **Two exit criteria depend on things the plan does not control or define.** Resolved:
+  - Client consent is R10, with a kill criterion and pivots for both M1 and M2 (D115), and REQ-MAP-16 checks the row.
+  - "No data loss" is defined as the `riffle-diag reconcile` record. REQ-MAP-17 checks it with `jq` for zero message-count, label-set, draft-count and lost-outbox mismatches over five or more dates (D116).
+- Status: open — **Two of the five regenerated moves are wrong.**
+  - **REQ-APP-07 (accent sets, "Follow system accent") → M3 is a regex false positive.** Rule 5's `Graph` matches "Graphite" in its acceptance. The requirement has no provider content at all, and it is not in the google-half set. As placed, the accent settings are never tested before the M1 dogfood.
+  - **REQ-KEY-02 (the default keymap equals 09's binding table) → M4 is wrong.** It went to M4 because its acceptance says "on macOS and on Windows". But the check is a fixture-comparison unit test, and REQ-PLT-02 (D106) runs the non-UI crates' tests on `windows-latest` from the first pull request. So the whole acceptance can pass in M1. As placed, the central keyboard requirement of a keyboard-first daily driver is not counted until M4.
+  - **Missing:**
+    - an override row `| REQ-APP-07 | M1 | … (D92) |`
+    - an override row `| REQ-KEY-02 | M1 | … Windows half runs in the REQ-PLT-02 CI job (D106) |`
+    - then a rerun of `--write`
+  - Optionally, anchor rule 5's `Graph` (and the matching provider heuristic) so it no longer matches "Graphite". Otherwise the next accent edit moves APP-07 again.
+- Status: open — **REQ-WIN-21's macOS case has no M1 evidence.**
+  - Counting WIN-21 in M4 is correct by the rules: its acceptance includes "on Windows, `F6` does the same", which needs a running Windows UI.
+  - But its macOS behaviour, `Ctrl-Tab` pane focus with the inactive selection colour, ships and is relied on in M1. Nothing requires it to be tested there.
+  - D112 closed exactly this gap for Google cases counted in M2 or M3, but it does not cover M4.
+  - **Missing:** extend the M1 half-evidence rule and the script to rule-4 ids whose requirement text does not begin "On Windows". Today that is WIN-21, and KEY-02 if it is not overridden. Record them as `macos-half` (or `google-half`) lines in `M1.md`, and widen REQ-MAP-15's `comm` to that set. A future "(on Windows, X does the same)" acceptance would otherwise also drop silently to M4.
 
 ## Verdict
 
