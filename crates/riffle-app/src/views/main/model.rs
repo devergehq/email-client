@@ -915,7 +915,7 @@ impl WindowModel {
             "riffle.undo" => {
                 let t = self.shared.borrow_mut().mailbox.undo();
                 if let Some(t) = t {
-                    self.toast = Some(format!("Undid {t}"));
+                    self.toast = Some(t); // "Undid Done (1 message)"
                 }
                 self.clamp_cursor();
             }

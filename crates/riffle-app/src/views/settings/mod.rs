@@ -200,6 +200,19 @@ pub struct SettingsView {
     pub rule: Option<RuleDraft>,
     pub preview: Option<Result<Preview, String>>,
     pub error: Option<String>,
+    /// The row the keyboard focus ring is on, an index into
+    /// [`SettingsView::kb_controls`] (REQ-USR-06).
+    pub kb: Option<usize>,
+}
+
+/// A control the generic form edits that the keyboard can change.
+fn kb_editable(c: &Control) -> bool {
+    c.key.is_some() && matches!(c.kind, Kind::Toggle | Kind::Popup(_) | Kind::Segmented(_) | Kind::Radio(_) | Kind::Stepper { .. } | Kind::Slider { .. })
+}
+
+/// Controls drawn but not settable now (their dependency is off).
+fn control_disabled(key: &str, s: &Settings) -> bool {
+    key == "general.menu_bar_extra" && !s.general.menu_bar_extra_enabled() || key == "privacy.block_trackers" && s.privacy.remote_content == "block"
 }
 
 impl SettingsView {
@@ -223,7 +236,66 @@ impl SettingsView {
             rule: None,
             preview: None,
             error: None,
+            kb: None,
         }
+    }
+
+    /// The keyboard-reachable controls in drawn order: the search hits
+    /// grouped by pane, or the current pane's controls.
+    pub fn kb_controls(&self) -> Vec<&'static Control> {
+        if !self.query.trim().is_empty() {
+            let hits = schema::search(&self.query);
+            Pane::ALL.iter().flat_map(|p| hits.iter().filter(move |m| m.control.pane == *p).map(|m| m.control)).filter(|c| kb_editable(c)).collect()
+        } else {
+            schema::controls(self.pane).filter(|c| kb_editable(c)).collect()
+        }
+    }
+
+    /// The control under the keyboard focus ring.
+    pub fn kb_control(&self) -> Option<&'static Control> {
+        self.kb.and_then(|i| self.kb_controls().get(i).copied())
+    }
+
+    fn kb_move(&mut self, by: i64) {
+        let n = self.kb_controls().len() as i64;
+        if n == 0 {
+            self.kb = None;
+            return;
+        }
+        self.kb = Some(match self.kb {
+            None if by < 0 => (n - 1) as usize,
+            None => 0,
+            Some(i) => (i as i64 + by).rem_euclid(n) as usize,
+        });
+    }
+
+    /// Change the focused control by one step: `space` (dir 0) flips a
+    /// toggle or picks the next choice; `←`/`→` (dir ∓1) step it.
+    fn kb_change(&mut self, dir: i64, cx: &mut Context<Self>) {
+        let Some(c) = self.kb_control() else { return };
+        let Some(key) = c.key else { return };
+        let s = self.settings();
+        if control_disabled(key, &s) {
+            return;
+        }
+        let v = s.get(key).unwrap_or(Value::Null);
+        let next = match c.kind {
+            Kind::Toggle => Value::from(!v.as_bool().unwrap_or(false)),
+            Kind::Popup(_) | Kind::Segmented(_) | Kind::Radio(_) => {
+                let opts = c.options();
+                if opts.is_empty() {
+                    return;
+                }
+                let n = opts.len() as i64;
+                let at = opts.iter().position(|(o, _)| *o == v).map(|i| i as i64).unwrap_or(-1);
+                let step = if dir == 0 { 1 } else { dir };
+                opts[(at + step).rem_euclid(n) as usize].0.clone()
+            }
+            Kind::Stepper { step, .. } if dir != 0 => c.clamp(Value::from(v.as_i64().unwrap_or(0) + dir * step)),
+            Kind::Slider { step, .. } if dir != 0 => c.clamp(Value::from(v.as_f64().unwrap_or(0.0) + dir as f64 * step)),
+            _ => return,
+        };
+        self.set(key, next, cx);
     }
 
     fn store(cx: &App) -> Rc<RefCell<SettingsStore>> {
@@ -351,7 +423,7 @@ impl SettingsView {
     }
 
     /// Typing: into the field being edited, else the search field.
-    pub fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         if self.recording.is_some() {
             if k.key == "escape" {
@@ -362,6 +434,36 @@ impl SettingsView {
                 self.record_keys(&s, cx);
             }
             return;
+        }
+        // Keyboard navigation (REQ-USR-06): panes with ⌘] / ⌘[ (and
+        // ctrl-tab), rows with tab / ↑ ↓, values with space and ← →.
+        if self.editing.is_none() && self.rule.is_none() {
+            let m = &k.modifiers;
+            let pane_step = match k.key.as_str() {
+                "]" if m.platform => Some(1),
+                "[" if m.platform => Some(-1),
+                "tab" if m.control => Some(if m.shift { -1 } else { 1 }),
+                _ => None,
+            };
+            if let Some(d) = pane_step {
+                let i = Pane::ALL.iter().position(|p| *p == self.pane).unwrap_or(0) as i64;
+                let next = Pane::ALL[(i + d).rem_euclid(Pane::ALL.len() as i64) as usize];
+                self.query.clear();
+                self.kb = None;
+                self.select_pane(next, window, cx);
+                return;
+            }
+            if !m.platform && !m.control && !m.alt {
+                match k.key.as_str() {
+                    "tab" => return { self.kb_move(if m.shift { -1 } else { 1 }); cx.notify() },
+                    "down" => return { self.kb_move(1); cx.notify() },
+                    "up" => return { self.kb_move(-1); cx.notify() },
+                    "space" if self.kb.is_some() => return self.kb_change(0, cx),
+                    "left" if self.kb.is_some() => return self.kb_change(-1, cx),
+                    "right" if self.kb.is_some() => return self.kb_change(1, cx),
+                    _ => {}
+                }
+            }
         }
         let typed = (!k.modifiers.platform && !k.modifiers.control).then(|| k.key_char.clone()).flatten();
         if k.key == "enter" && self.editing.is_some() {
@@ -378,10 +480,15 @@ impl SettingsView {
             "escape" => {
                 if self.editing.take().is_none() {
                     self.query.clear();
+                    self.kb = None;
                 }
             }
             _ => match typed {
-                Some(c) if !c.chars().any(char::is_control) => buf.push_str(&c),
+                Some(c) if !c.chars().any(char::is_control) => {
+                    buf.push_str(&c);
+                    // Typing a search starts the focus ring over.
+                    self.kb = None;
+                }
                 _ => return,
             },
         }
@@ -505,6 +612,10 @@ impl SettingsView {
         if let Some(hp) = c.help {
             col = col.child(text(t, hp, "text.secondary", "font.footer"));
         }
+        if self.kb_control().is_some_and(|k| k.row_id() == id) {
+            let ring = div().rounded(px(RADIUS_INPUT)).border_2().border_color(t.accent_hsla(AccentRole::FocusRing)).px(px(SPACING[1])).debug_selector(|| "settings-kb-focus".into());
+            return ring.child(col.debug_selector(move || id.clone()));
+        }
         col.debug_selector(move || id.clone())
     }
 
@@ -512,7 +623,7 @@ impl SettingsView {
     fn control(&self, t: &Theme, c: &'static Control, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
         let Some(key) = c.key else { return self.special(t, c, s, cx) };
         let v = s.get(key).unwrap_or(Value::Null);
-        let disabled = key == "general.menu_bar_extra" && !s.general.menu_bar_extra_enabled() || key == "privacy.block_trackers" && s.privacy.remote_content == "block";
+        let disabled = control_disabled(key, s);
         match c.kind {
             Kind::Toggle => {
                 let on = v.as_bool().unwrap_or(false);
@@ -1128,7 +1239,7 @@ impl Render for SettingsView {
             .role(Role::Window)
             .aria_label("Settings")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key_down(ev, window, cx)))
             .size_full()
             .flex()
             .flex_col()

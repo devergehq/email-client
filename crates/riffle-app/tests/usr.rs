@@ -620,3 +620,169 @@ fn usr_20_palette_offers_no_chat_calendar_crm_or_assignment_commands() {
         }
     }
 }
+
+// ───────────────────────── REQ-USR-06 ─────────────────────────
+
+mod keyboard_only {
+    use super::*;
+    use gpui::{px, size, TestAppContext, VisualTestContext};
+    use riffle_app::app;
+    use riffle_app::views::main::MainView;
+    use riffle_app::views::settings::{self as sv, SettingsView};
+
+    /// "ab c" as keystrokes "a b space c".
+    fn keys(text: &str) -> String {
+        text.chars().map(|c| if c == ' ' { "space".to_string() } else { c.to_string() }).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The full triage, read, reply, compose, search and settings flows,
+    /// driven only by key events through GPUI's real dispatch (the same
+    /// interceptor the app installs); the script sends no mouse event.
+    #[gpui::test]
+    fn usr_06_triage_read_reply_compose_search_and_settings_by_keys_only(cx: &mut TestAppContext) {
+        // Mark read "Manually": with the default, opening the next thread
+        // after Done puts its read-marking on the one undo stack (REQ-RDR-29),
+        // so ⌘Z would undo that first. Reported as an RDR-29/TRI-25 question.
+        riffle_app::reader::configure(|s| s.mark_read = riffle_render::readstate::MarkRead::Manually);
+        let dir = std::env::temp_dir().join(format!("riffle-usr06-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mb = Builder::default()
+            .account("me", "ME", "me@personal.example")
+            .thread("me", "t1", "Ann", "Contract", MailClass::Important, &[])
+            .thread("me", "t2", "Bob", "Lunch", MailClass::Important, &[])
+            .thread("me", "t3", "Cy", "Invoice 42", MailClass::Important, &[])
+            .thread("me", "t4", "Dee", "Weekly report", MailClass::Important, &[])
+            .build();
+        let shared = shared_with(mb);
+        let (s2, d2) = (shared.clone(), dir.clone());
+        cx.update(|cx| {
+            app::init(cx, s2);
+            sv::init_in(cx, d2.clone(), d2.join("keymap.json"));
+        });
+        let sh = shared.clone();
+        let (view, vcx) = cx.add_window_view(move |window, cx| {
+            let mut m = WindowModel::new(sh, WindowKind::Viewer);
+            m.width = 1300.0;
+            m.full_screen = true; // compose opens in the window, not a second one
+            MainView::new(m, None, window, cx)
+        });
+        vcx.simulate_resize(size(px(1300.), px(900.)));
+        vcx.run_until_parked();
+        let model = |vcx: &mut VisualTestContext, f: &mut dyn FnMut(&WindowModel)| view.update(vcx, |v, _| f(&v.model));
+        let rows = |vcx: &mut VisualTestContext| {
+            let mut n = 0;
+            model(vcx, &mut |m| n = m.rows().len());
+            n
+        };
+
+        // Triage: move, Done, undo, Done again.
+        assert_eq!(rows(vcx), 4);
+        vcx.simulate_keystrokes("j");
+        let mut cur = 0;
+        model(vcx, &mut |m| cur = m.cursor);
+        assert_eq!(cur, 1, "j moves down");
+        vcx.simulate_keystrokes("e");
+        assert_eq!(rows(vcx), 3, "e marks Done");
+        vcx.simulate_keystrokes("cmd-z");
+        assert_eq!(rows(vcx), 4, "⌘Z undoes");
+        vcx.simulate_keystrokes("k e");
+        assert_eq!(rows(vcx), 3);
+
+        // Read: open the focused thread in the reader.
+        vcx.simulate_keystrokes("enter");
+        let mut focus = Pane::List;
+        model(vcx, &mut |m| focus = m.focus);
+        assert_eq!(focus, Pane::Reader, "enter opens the reader");
+
+        // Reply: inline composer, type, send.
+        vcx.simulate_keystrokes("r");
+        model(vcx, &mut |m| focus = m.focus);
+        assert_eq!(focus, Pane::Compose);
+        vcx.simulate_input("Thanks, will do.");
+        let mut body = String::new();
+        model(vcx, &mut |m| body = m.compose.as_ref().map(|c| c.draft.body.text.clone()).unwrap_or_default());
+        assert!(body.contains("Thanks, will do."), "{body:?}");
+        vcx.simulate_keystrokes("cmd-enter");
+        let mut open = true;
+        model(vcx, &mut |m| open = m.compose.is_some());
+        assert!(!open, "⌘↩ sends and closes the composer");
+
+        // Compose: a new message, addressed and written by keys.
+        vcx.simulate_keystrokes("escape c");
+        model(vcx, &mut |m| focus = m.focus);
+        assert_eq!(focus, Pane::Compose, "c opens a composer");
+        vcx.simulate_input("bob@example.com");
+        let mut to = String::new();
+        model(vcx, &mut |m| to = m.compose.as_ref().map(|c| format!("{:?}", c.draft.recipients)).unwrap_or_default());
+        assert!(to.contains("bob@example.com"), "{to}");
+        vcx.simulate_keystrokes("cmd-enter");
+        model(vcx, &mut |m| open = m.compose.is_some());
+        assert!(!open, "new message sent");
+
+        // Search: type a query, run it, land on the result.
+        vcx.simulate_keystrokes("/");
+        vcx.simulate_input("invoice");
+        let mut q = String::new();
+        model(vcx, &mut |m| q = m.search.text.clone());
+        assert_eq!(q, "invoice");
+        vcx.simulate_keystrokes("enter");
+        let mut subjects: Vec<String> = vec![];
+        model(vcx, &mut |m| {
+            let mb = &m.shared.borrow().mailbox;
+            subjects = m.rows().iter().filter_map(|r| mb.thread(&r.thread).map(|t| t.subject.clone())).collect();
+        });
+        assert_eq!(subjects, vec!["Invoice 42".to_string()], "search results");
+        vcx.simulate_keystrokes("escape escape");
+
+        // Settings: open with ⌘, move panes and rows, change values.
+        vcx.simulate_keystrokes("cmd-,");
+        vcx.run_until_parked();
+        let h = vcx.update(|_, cx| sv::window(cx)).expect("⌘, opens Settings");
+        let mut scx = VisualTestContext::from_window(h.into(), vcx);
+        scx.simulate_resize(size(px(sv::WIDTH), px(2400.)));
+        scx.run_until_parked();
+        let pane0 = h.update(&mut scx, |v: &mut SettingsView, _, _| v.pane).unwrap();
+        scx.simulate_keystrokes("cmd-]");
+        let pane1 = h.update(&mut scx, |v: &mut SettingsView, _, _| v.pane).unwrap();
+        assert_ne!(pane0, pane1, "⌘] moves to the next pane");
+        scx.simulate_keystrokes("cmd-[");
+        assert_eq!(h.update(&mut scx, |v: &mut SettingsView, _, _| v.pane).unwrap(), pane0);
+        // Find a toggle by searching, focus it, flip it.
+        scx.simulate_keystrokes(&keys("tracking pixels"));
+        assert_eq!(h.update(&mut scx, |v: &mut SettingsView, _, _| v.query.clone()).unwrap(), "tracking pixels");
+        scx.simulate_keystrokes("tab");
+        let key = h.update(&mut scx, |v: &mut SettingsView, _, _| v.kb_control().and_then(|c| c.key)).unwrap();
+        assert_eq!(key, Some("privacy.block_trackers"));
+        assert!(scx.debug_bounds("settings-kb-focus").is_some(), "the focus ring is drawn");
+        // Disabled while remote content is blocked: the keyboard cannot move it either.
+        let before = shared.borrow().settings.get("privacy.block_trackers");
+        scx.simulate_keystrokes("space");
+        assert_eq!(shared.borrow().settings.get("privacy.block_trackers"), before, "a disabled toggle stays put");
+        scx.simulate_keystrokes("escape");
+        scx.simulate_keystrokes(&keys("restore windows"));
+        scx.simulate_keystrokes("tab");
+        let before = shared.borrow().settings.get("general.restore_windows");
+        scx.simulate_keystrokes("space");
+        let after = shared.borrow().settings.get("general.restore_windows");
+        assert_ne!(before, after, "space flips the toggle");
+        // A choice control: step it with → and back with ←.
+        scx.simulate_keystrokes("escape");
+        scx.simulate_keystrokes(&keys("remote content"));
+        scx.simulate_keystrokes("tab");
+        let v0 = shared.borrow().settings.get("privacy.remote_content");
+        scx.simulate_keystrokes("right");
+        let v1 = shared.borrow().settings.get("privacy.remote_content");
+        assert_ne!(v0, v1, "→ picks the next choice");
+        scx.simulate_keystrokes("left");
+        assert_eq!(shared.borrow().settings.get("privacy.remote_content"), v0, "← goes back");
+        // The change persisted to disk.
+        let back = riffle_app::settings::Settings::load(&dir);
+        assert_eq!(back.get("general.restore_windows"), after);
+
+        scx.update(|w, _| w.remove_window());
+        scx.run_until_parked();
+        vcx.update(|w, _| w.remove_window());
+        vcx.run_until_parked();
+    }
+}
