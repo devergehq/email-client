@@ -28,7 +28,7 @@ Classes are labels on messages, and every view lists threads. A thread is placed
 
 ```
 ┌ Sidebar ───────────────┐ ┌ List ───────────────────────────────────────┐
-│ Inbox (unified)     12 │ │ ▲ CRITICAL (2)  ─ pinned band, accent edge  │
+│ Inbox (unified)     12 │ │ ▲ CRITICAL (2) ─ pinned, critical.bar edge  │
 │   Important          7 │ │   Deverge · DocuSign · Contract to sign     │
 │   Other             41 │ │   Personal · Google · New sign-in, Windows  │
 │     Notifications   33 │ │   1 possibly critical                       │
@@ -216,7 +216,7 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
   Acceptance: In a list containing threads from three accounts, every row shows a colour marker and short name matching its account in Settings › Accounts.
 - **REQ-TRI-03** Any view can be filtered to a single account, or a chosen subset of accounts, from the sidebar or by keyboard, and the filter persists across launches.
   Acceptance: Selecting one account in the sidebar shows only that account's threads in Important, Other and Screener; after quitting and relaunching, the same filter is active and shown in the toolbar.
-- **REQ-TRI-04** Critical mail appears in a pinned band at the top of every inbox view (the unified inbox, Other, Other › Notifications, Other › Marketing and the Screener), unfiltered or filtered to any accounts, with a distinct accent edge and count; the band does not appear in Starred, Snoozed, Muted, Screened Out, All Mail or search results.
+- **REQ-TRI-04** Critical mail appears in a pinned band at the top of every inbox view (the unified inbox, Other, Other › Notifications, Other › Marketing and the Screener), unfiltered or filtered to any accounts, with a distinct `critical.bar` edge and count; the band does not appear in Starred, Snoozed, Muted, Screened Out, All Mail or search results.
   Acceptance: With one critical thread and 500 other inbox threads, the critical thread is visible at the top of the list without scrolling in each of the unified inbox, Other, Other › Notifications, Other › Marketing and the Screener, with the band header showing the count 1; opening Starred or a search shows no band.
 - **REQ-TRI-05** The Important view shows inbox threads of the Important class (important notifications and person-to-person mail), plus any starred inbox thread of a non-critical class.
   Acceptance: A starred marketing thread and an unstarred important thread both appear in Important; an unstarred notification thread does not.
@@ -264,7 +264,7 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
   Acceptance: Running Done shows "Done · <Undo key> to undo" for five seconds; running Undo during that time restores the thread.
 - **REQ-TRI-27** The user can mark every thread in the current view done with one confirmed command, and the command excludes the Critical band unless the user includes it explicitly.
   Acceptance: Running "Mark all in view done" in Other › Marketing with 200 threads clears all 200; running it in Inbox with 3 critical and 10 important threads clears the 10 and leaves the 3.
-- **REQ-TRI-28** The sidebar shows, for each view and each account, the count of unread threads, and the Critical count is shown in the accent colour when greater than zero.
+- **REQ-TRI-28** The sidebar shows, for each view and each account, the count of unread threads, and the Critical count is shown in `critical.text` when greater than zero.
   Acceptance: With 2 unread critical, 7 unread important and 41 unread other threads, the sidebar shows 2, 7 and 41 against those views, and marking one critical thread done changes 2 to 1 within one frame.
 - **REQ-TRI-29** The Dock badge shows the number of unread Critical plus Important threads by default, plus possibly-critical threads waiting in the Screener (REQ-TRI-40), and the badge source is configurable (critical only, critical and important, all inbox, none).
   Acceptance: With 2 critical, 7 important and 41 other unread threads and nothing possibly critical in the Screener, the Dock badge reads 9; switching the setting to critical only changes it to 2.

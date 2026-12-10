@@ -79,7 +79,7 @@ Compose-only items (Send, Attach, the Format menu) are disabled outside compose 
 | — | | | | |
 | Add Account… | `riffle.account.add` † | | | always |
 | — | | | | |
-| Page Setup… | `system` | ⇧⌘P | | *reader* (09 keeps `Cmd-Shift-P` for this item, which is why HTML preview is `⌥⌘P`) |
+| Page Setup… | `system` | ⇧⌘P | | *reader* (09's Kept list keeps `cmd-shift-p` for this item; no Windows key) |
 | Print… | `riffle.print` | ⌘P | | *reader* |
 
 ## Edit
@@ -444,6 +444,7 @@ Windows has no global menu bar. Zed's Windows build sets the pattern Riffle foll
 | ⌘[ / ⌘] Back / Forward | Alt+← / Alt+→ | browser convention |
 | ⌘↑ / ⌘↓ First / Last Thread | Ctrl+Home / Ctrl+End | Windows convention |
 | ⌘H Hide, ⌥⌘H Hide Others, ⌘M Minimize | not present / system | no Windows equivalent |
+| ⇧⌘P Page Setup… | none | Kept macOS system shortcut only; `Ctrl+Shift+P` is `riffle.compose.preview` |
 
 - **Item moves:**
   - About moves to Help.

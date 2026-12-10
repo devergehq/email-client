@@ -149,7 +149,7 @@ Riffle is **one process**: the GPUI app hosts sync, rules, MCP and the inbox age
 ### GPUI on macOS
 
 - **REQ-PLT-04** The macOS main menu is built with GPUI `App::set_menus` from the same action registry as the keymap (09 owns the bindings), so every menu item shows its current shortcut and is enabled according to the same predicate the command palette uses.
-  Acceptance: Rebinding "Done" in the keymap file changes the Message → Done menu item's key equivalent to the new key without a restart, and the item is greyed when no message is selected.
+  Acceptance: Rebinding Reply from ⌘R to ⌘⇧Y in `keymap.json` changes the Message → Reply menu item's key equivalent to ⌘⇧Y without a restart. Rebinding Done from `E` to `D` changes only the hint text drawn on the Message → Done item and never registers a key equivalent (REQ-MNU-19). The Done item is greyed when no message is selected.
 - **REQ-PLT-05** Every interactive element and every message-list row exposes an AccessKit role and label (a row reads as "<sender>, <subject>, <account>, <class>, unread"), and focus moves the VoiceOver cursor.
   Acceptance: With VoiceOver on, moving through the message list announces each row's label, and Accessibility Inspector shows a role and a non-empty label for every control in the main window.
 
