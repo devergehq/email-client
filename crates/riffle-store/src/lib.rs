@@ -17,6 +17,7 @@
 pub mod blob;
 pub mod decrypt;
 pub mod keys;
+pub mod queue;
 pub mod schema;
 pub mod search;
 pub mod wipe;
@@ -28,10 +29,10 @@ use riffle_core::label::Label;
 use riffle_core::mail::{Address, Message};
 use riffle_core::secret::{SecretStore, SecretStoreError};
 use rusqlite::{params, Connection, OptionalExtension};
-use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+pub use riffle_platform::lock::WriterLock;
 
 pub use blob::{BlobCache, BlobKind};
 pub use decrypt::{DecryptDir, HandOff};
@@ -40,8 +41,9 @@ pub use writer::Writer;
 
 /// File name of the database inside the store directory.
 pub const DB_FILE: &str = "riffle.db";
-/// Cross-process writer lock (14 "Process model").
-pub const LOCK_FILE: &str = "writer.lock";
+/// Cross-process writer lock (14 "Process model"), held through
+/// `riffle_platform::lock::WriterLock`.
+pub const LOCK_FILE: &str = riffle_platform::lock::LOCK_FILE;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -121,7 +123,7 @@ pub struct Store {
     writer: Writer,
     readers: Mutex<Vec<Connection>>,
     blobs: BlobCache,
-    _lock: File,
+    _lock: WriterLock,
 }
 
 impl Store {
@@ -135,9 +137,17 @@ impl Store {
     /// 30 s for a riffle-sendd run, 14 "Hand-over").
     pub fn open_waiting(paths: StorePaths, secrets: &dyn SecretStore, wait: Duration) -> Result<Store, StoreError> {
         std::fs::create_dir_all(&paths.data_dir)?;
+        let lock = WriterLock::acquire_within(&paths.data_dir, wait, || {})?.ok_or(StoreError::Locked)?;
+        Self::open_with_lock(paths, secrets, lock)
+    }
+
+    /// Open while already holding `writer.lock` (riffle-sendd's `run` takes
+    /// the lock first, then opens the queue). A second `flock` from the same
+    /// process on a new descriptor would conflict with the first.
+    pub fn open_with_lock(paths: StorePaths, secrets: &dyn SecretStore, lock: WriterLock) -> Result<Store, StoreError> {
+        std::fs::create_dir_all(&paths.data_dir)?;
         blob::set_mode(&paths.data_dir, 0o700)?;
         std::fs::create_dir_all(&paths.cache_dir)?;
-        let lock = acquire_lock(&paths.data_dir.join(LOCK_FILE), wait)?;
         let keys = StoreKeys::load_or_create(secrets)?;
         let mut conn = schema::open_keyed(&paths.db(), &keys)?;
         schema::migrate(&mut conn)?;
@@ -164,6 +174,10 @@ impl Store {
     }
     pub fn blobs(&self) -> &BlobCache {
         &self.blobs
+    }
+    /// Key for riffle-render's `RawSourceCache::new` (see [`StoreKeys::raw_source_key`]).
+    pub fn raw_source_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        self.keys.raw_source_key()
     }
 
     /// Run a read on a pooled read connection.
@@ -379,23 +393,6 @@ impl RemoteAllowKind {
             "sender" => Some(RemoteAllowKind::Sender),
             "domain" => Some(RemoteAllowKind::Domain),
             _ => None,
-        }
-    }
-}
-
-fn acquire_lock(path: &Path, wait: Duration) -> Result<File, StoreError> {
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
-    let start = Instant::now();
-    loop {
-        match f.try_lock() {
-            Ok(()) => return Ok(f),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if start.elapsed() >= wait {
-                    return Err(StoreError::Locked);
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
         }
     }
 }

@@ -8,7 +8,7 @@ use rusqlite::params;
 
 /// Tables holding an account's rows, deleted on wipe (child tables first).
 const ACCOUNT_TABLES: &[&str] =
-    &["message_fts", "message_labels", "messages", "threads", "snoozes", "outbox", "consent_records", "agent_drafts", "addresses", "address_trigram"];
+    &["message_fts", "message_labels", "messages", "threads", "snoozes", "outbox", "consent_records", "agent_drafts", "addresses", "address_trigram", "account_state", "scheduled_sends", "events"];
 
 impl Store {
     /// Wipe everything Riffle holds for `account`: its `SecretStore` items,

@@ -60,14 +60,45 @@ pub const MIGRATIONS: &[&str] = &[
         until_ms   INTEGER NOT NULL,
         PRIMARY KEY (account_id, thread_id)
     );
-    -- Durable outbox of idempotent label operations (14 REQ-PLT-16).
+    -- Durable outbox of idempotent label operations (14 REQ-PLT-16). The
+    -- payload is riffle-sync's encoding of one operation.
     CREATE TABLE outbox (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-        message_id TEXT NOT NULL,
-        add_labels TEXT NOT NULL,
-        rm_labels  TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        payload    BLOB NOT NULL,
         created_ms INTEGER NOT NULL
+    );
+    CREATE INDEX outbox_account ON outbox(account_id, seq);
+    -- Per-account sync state (cursor, full-sync progress, send-as list,
+    -- label names, …) as opaque values keyed by name.
+    CREATE TABLE account_state (
+        account_id TEXT NOT NULL,
+        key        TEXT NOT NULL,
+        value      BLOB NOT NULL,
+        PRIMARY KEY (account_id, key)
+    );
+    -- Scheduled sends (05 send-later, decisions D33/D85), read by riffle-sendd.
+    CREATE TABLE scheduled_sends (
+        id          TEXT PRIMARY KEY,
+        account_id  TEXT NOT NULL,
+        provider    TEXT NOT NULL,
+        draft_id    TEXT,
+        thread_id   TEXT,
+        rfc822      BLOB NOT NULL,
+        due_at_ms   INTEGER NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending','sent','failed','overdue')),
+        detail      TEXT,
+        updated_ms  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX scheduled_due ON scheduled_sends(status, due_at_ms);
+    -- Event log entries written by riffle-sendd and the app.
+    CREATE TABLE events (
+        seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts_ms      INTEGER NOT NULL,
+        account_id TEXT,
+        kind       TEXT NOT NULL,
+        detail     TEXT NOT NULL
     );
     -- Remote-content allow choices (15 REQ-SEC-09).
     CREATE TABLE remote_content_allow (

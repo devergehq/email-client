@@ -56,6 +56,15 @@ impl StoreKeys {
         k
     }
 
+    /// The 32-byte key for riffle-render's encrypted raw-source cache
+    /// (`RawSourceCache::new`), derived from the same root (15 D2).
+    pub fn raw_source_key(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        let hk = Hkdf::<Sha256>::new(Some(b"riffle-store"), &self.blob);
+        let mut k = zeroize::Zeroizing::new([0u8; 32]);
+        hk.expand(b"riffle/v1/raw-source", &mut *k).expect("32 bytes");
+        k
+    }
+
     /// `x'<hex>'` raw-key literal for `PRAGMA key` (no KDF: the key is
     /// already 256 random-derived bits).
     pub(crate) fn sqlcipher_pragma_value(&self) -> zeroize::Zeroizing<String> {

@@ -508,3 +508,79 @@ fn s3_spike_reports_cipher_provider_and_fts5() {
     assert_eq!(fts5, 1);
     assert!(!prov.is_empty());
 }
+
+// ---------------------------------------- sync state, outbox, scheduled sends
+
+/// REQ-PLT-16's durable outbox and the sync cursors survive a relaunch.
+#[test]
+fn plt_16_outbox_and_sync_state_survive_relaunch() {
+    let e = env();
+    let a: AccountId = "acct-p".into();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        s.put_state(&a, "cursor", b"history:1234").unwrap();
+        s.put_state(&a, "label:Label_1", b"Receipts").unwrap();
+        s.put_state(&a, "label:Label_2", b"Travel").unwrap();
+        let s1 = s.outbox_push(&a, b"op1", 1).unwrap();
+        let s2 = s.outbox_push(&a, b"op2", 2).unwrap();
+        s.outbox_push(&"other".into(), b"x", 3).unwrap();
+        let s3 = s.outbox_push(&a, b"op3", 4).unwrap();
+        assert!(s1 < s2 && s2 < s3);
+        assert_eq!(s.outbox_ack(&a, s2).unwrap(), 2);
+    } // quit mid-cycle
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    assert_eq!(s.get_state(&a, "cursor").unwrap().as_deref(), Some(&b"history:1234"[..]));
+    assert_eq!(s.state_with_prefix(&a, "label:").unwrap().len(), 2);
+    assert_eq!(s.outbox(&a).unwrap().into_iter().map(|(_, p)| p).collect::<Vec<_>>(), vec![b"op3".to_vec()]);
+    assert_eq!(s.outbox(&"other".into()).unwrap().len(), 1);
+    s.delete_state(&a, "cursor").unwrap();
+    assert!(s.get_state(&a, "cursor").unwrap().is_none());
+}
+
+/// riffle-sendd's path: it takes writer.lock itself, then opens the store
+/// on that lock; the queue yields due sends and records results.
+#[test]
+fn plt_25_scheduled_queue_with_sendd_lock() {
+    let e = env();
+    {
+        let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+        // While the app holds the store, sendd cannot take the lock.
+        assert!(WriterLock::try_acquire(&e.paths.data_dir).unwrap().is_none());
+        for (id, due) in [("s1", 1_000), ("s2", 2_000), ("s3", 9_000)] {
+            s.schedule_send(&queue::ScheduledRow {
+                id: id.into(),
+                provider: "gmail".into(),
+                message: riffle_core::send::OutgoingMessage { account: "acct-p".into(), draft: Some(format!("d-{id}").into()), thread: None, rfc822: b"Subject: x\r\n\r\ny".to_vec() },
+                due_at_ms: due,
+            })
+            .unwrap();
+        }
+    }
+    let lock = WriterLock::try_acquire(&e.paths.data_dir).unwrap().expect("app quit");
+    let s = Store::open_with_lock(e.paths.clone(), &*e.secrets, lock).unwrap();
+    let due = s.due_sends(5_000).unwrap();
+    assert_eq!(due.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["s1", "s2"]);
+    assert_eq!(due[0].message.draft.as_ref().unwrap().as_str(), "d-s1");
+    s.record_send("s1", &queue::ScheduledStatus::Sent("m-99".into()), 5_000).unwrap();
+    s.record_send("s2", &queue::ScheduledStatus::Retry("503".into()), 5_000).unwrap();
+    assert_eq!(s.due_sends(5_000).unwrap().len(), 1, "a retry stays pending");
+    s.record_send("s2", &queue::ScheduledStatus::Overdue, 6_000).unwrap();
+    assert_eq!(s.remaining_scheduled("gmail").unwrap(), 2, "s2 overdue + s3 pending");
+    assert!(s.events().unwrap().iter().any(|(k, d)| k == "scheduled_sent" && d == "s1: m-99"));
+    assert!(s.record_send("nope", &queue::ScheduledStatus::Overdue, 1).is_err());
+}
+
+/// The raw-source cache key for riffle-render is derived from the root key:
+/// stable across opens, distinct from the store's other keys.
+#[test]
+fn raw_source_key_derived_from_root() {
+    let (e, s) = seeded();
+    let k1 = *s.raw_source_key();
+    drop(s);
+    let s = Store::open(e.paths.clone(), &*e.secrets).unwrap();
+    assert_eq!(*s.raw_source_key(), k1);
+    let root = e.secrets.get(&SecretKey::cache_root()).unwrap().unwrap();
+    let keys = StoreKeys::derive(root.expose());
+    assert!(k1 != keys.db && k1 != keys.blob && k1 != keys.names);
+    assert_ne!(&k1[..], root.expose());
+}

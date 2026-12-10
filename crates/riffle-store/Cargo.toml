@@ -7,6 +7,7 @@ description = "Riffle's local store: SQLCipher (rusqlite bundled-sqlcipher), mig
 
 [dependencies]
 riffle-core = { path = "../riffle-core" }
+riffle-platform = { path = "../riffle-platform" }
 aes-gcm = "0.10"
 hkdf = "0.12"
 hmac = "0.12"
