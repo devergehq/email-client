@@ -3853,6 +3853,9 @@ dependencies = [
 [[package]]
 name = "riffle-core"
 version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "riffle-gmail"
