@@ -1,0 +1,1644 @@
+//! Compose (05 CMP) against local mocks only: riffle-gmail's mock Gmail
+//! server for drafts and send-as, riffle-send's mock send endpoint for
+//! sends, both on 127.0.0.1:0. No network, no real account, no real send.
+
+use riffle_app::compose::composer::{Field, SigState};
+use riffle_app::compose::original::Attachment;
+use riffle_app::compose::store::{MemoryStore, SendState};
+use riffle_app::compose::{self, engine::Backend, EngineRef};
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::state::compose::ComposeFocus;
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::{Mailbox, View};
+use riffle_app::views::main::model::{Pane, Placement, Request, Shared, SharedRef, WindowModel};
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::mail::Address;
+use riffle_core::secret::MemorySecretStore;
+use riffle_core::{HumanCaller, SecretStore, SecretValue};
+use riffle_gmail::mock::MockGmail;
+use riffle_gmail::{http_client, GmailProvider, GoogleCredentials, GoogleOAuthClient};
+use riffle_provider::model::DraftContent;
+use riffle_provider::Provider;
+use riffle_send::mock::{offline_url, MockGmail as MockSend, StaticTokens};
+use riffle_send::GmailSendProvider;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+const T0: i64 = 1_765_700_000_000;
+const CLIENT_ID: &str = "000000000000-test.example";
+const SECRET: &str = "test-secret";
+
+// ------------------------------------------------------------------ harness
+
+struct Account {
+    gmail: Arc<MockGmail>,
+    provider: Arc<GmailProvider>,
+    send: MockSend,
+}
+
+struct Env {
+    rt: tokio::runtime::Runtime,
+    shared: SharedRef,
+    eng: EngineRef,
+    me: Account,
+    dev: Account,
+    store: MemoryStore,
+}
+
+fn send_as(list: &[(&str, &str, &str, bool)]) -> Vec<riffle_gmail::wire::SendAs> {
+    list.iter()
+        .map(|(email, name, sig, primary)| {
+            serde_json::from_value(serde_json::json!({
+                "sendAsEmail": email, "displayName": name, "signature": sig,
+                "isPrimary": primary, "isDefault": primary,
+                "verificationStatus": if *primary { serde_json::Value::Null } else { "accepted".into() }
+            }))
+            .unwrap()
+        })
+        .collect()
+}
+
+async fn account(id: &str, aliases: &[(&str, &str, &str, bool)]) -> Account {
+    let gmail = MockGmail::start_empty().await;
+    gmail.with(|s| s.send_as = send_as(aliases));
+    gmail.register_client(CLIENT_ID, SECRET);
+    let secrets = Arc::new(MemorySecretStore::new());
+    let key = riffle_gmail::onboarding::refresh_token_key(&AccountId::new(id));
+    let rt = gmail.issue_refresh_token(CLIENT_ID);
+    secrets.put(&key, &SecretValue::from(rt.as_str())).unwrap();
+    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, key));
+    let provider = Arc::new(GmailProvider::new(http_client(), gmail.endpoints(), creds, aliases[0].0));
+    Account { gmail, provider, send: MockSend::start() }
+}
+
+const ME_SIG: &str = "<div><b>Pat Example</b><br><a href=\"https://pat.example.com\">pat.example.com</a></div>";
+const BILLING_SIG: &str = "<div><b>Deverge Billing</b><br><a href=\"https://deverge.example\">Deverge</a></div>";
+const DEV_SIG: &str = "<div>Pat — Deverge</div>";
+
+fn mailbox() -> Mailbox {
+    Builder::default()
+        .account("me", "ME", "pat@example.com")
+        .account("dev", "DEV", "pat@deverge.example")
+        .thread("me", "t1", "Kate Client", "Invoice 42", riffle_core::class::MailClass::Important, &[])
+        .thread("dev", "t2", "Sam Vendor", "Contract", riffle_core::class::MailClass::Important, &[])
+        .thread("me", "t3", "Lee Other", "Lunch", riffle_core::class::MailClass::Important, &[])
+        .build()
+}
+
+fn env() -> Env {
+    let _ = HumanCaller::for_tests();
+    compose::install_human(HumanCaller::for_tests());
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (me, dev) = rt.block_on(async {
+        let me = account("me", &[("pat@example.com", "Pat Example", ME_SIG, true), ("alias@example.com", "Pat (Alias)", "<div>Pat — alias desk</div>", false)]).await;
+        let dev = account("dev", &[("pat@deverge.example", "Pat", DEV_SIG, true), ("billing@deverge.example", "Deverge Billing", BILLING_SIG, false), ("empty@deverge.example", "No Sig", "", false)]).await;
+        (me, dev)
+    });
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mailbox(), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let eng = compose::engine(&shared);
+    let store = MemoryStore::default();
+    {
+        let mut e = eng.borrow_mut();
+        e.set_store(Box::new(store.clone()));
+        e.set_clock(T0);
+        e.recovered = true;
+        for (id, a) in [("me", &me), ("dev", &dev)] {
+            let send = Arc::new(GmailSendProvider::with_base_url(a.send.url.clone(), Arc::new(StaticTokens("ya29.test"))));
+            e.register(AccountId::new(id), Backend { drafts: a.provider.clone(), send });
+        }
+        e.sync_accounts(&shared.borrow().mailbox.accounts);
+    }
+    let env = Env { rt, shared, eng, me, dev, store };
+    env.pump();
+    env
+}
+
+impl Env {
+    fn pump(&self) {
+        self.rt.block_on(compose::pump(&self.eng));
+    }
+
+    fn window(&self) -> WindowModel {
+        let mut w = WindowModel::new(self.shared.clone(), WindowKind::Viewer);
+        w.width = 1300.0;
+        w.height = 800.0;
+        w
+    }
+
+    /// Open the window a compose request asked for.
+    fn compose_window(&self, w: &mut WindowModel) -> WindowModel {
+        let d = w.requests.iter().rev().find_map(|r| if let Request::OpenCompose(d) = r { Some(d.clone()) } else { None }).expect("compose window requested");
+        w.requests.clear();
+        let mut cw = WindowModel::compose_window(self.shared.clone(), *d);
+        cw.run("riffle.compose.tick");
+        cw
+    }
+
+    fn advance(&self, ms: i64) {
+        self.eng.borrow_mut().advance(ms);
+    }
+
+    /// Wait for autosave and run every provider call.
+    fn settle(&self, w: &mut WindowModel) {
+        w.run("riffle.compose.tick");
+        self.advance(compose::engine::AUTOSAVE_MS + 1);
+        w.run("riffle.compose.tick");
+        self.pump();
+    }
+
+    fn drafts(&self, a: &Account) -> Vec<(String, Vec<u8>)> {
+        self.rt.block_on(async {
+            let mut out = vec![];
+            for d in a.provider.list_drafts().await.unwrap() {
+                out.push((d.provider_draft_id.clone(), a.provider.get_raw(&d.provider_message_id).await.unwrap()));
+            }
+            out
+        })
+    }
+
+    fn sent(&self, a: &Account) -> Vec<Vec<u8>> {
+        a.send.sent_raw()
+    }
+
+    fn select(&self, w: &mut WindowModel, thread: &str) {
+        let i = w.rows().iter().position(|r| r.thread.as_str() == thread).expect("row");
+        w.cursor = i;
+        w.run("riffle.open");
+    }
+
+    /// Give a synced message raw bytes (the reader's cache) and matching headers.
+    fn original(&self, thread: &str, raw: &str) {
+        let mid = MessageId::new(format!("{thread}-m1"));
+        let raw = raw.replace('\n', "\r\n");
+        let p = mail_parser::MessageParser::new().parse(raw.as_bytes()).unwrap();
+        {
+            let mut s = self.shared.borrow_mut();
+            let m = s.mailbox.messages.get_mut(&mid).unwrap();
+            if let Some(id) = p.message_id() {
+                m.rfc822_id = Some(format!("<{id}>"));
+            }
+        }
+        self.eng.borrow_mut().originals.insert(mid, raw.into_bytes());
+    }
+
+    fn active(&self, w: &WindowModel) -> compose::composer::ComposerId {
+        let e = self.eng.borrow();
+        let host = w.compose.as_ref().expect("composer open");
+        e.composers
+            .values()
+            .filter(|c| !e.closed.contains(&c.id))
+            .find(|c| c.body == host.draft.body.text && c.reply_thread == host.draft.reply_to)
+            .map(|c| c.id)
+            .expect("composer for host")
+    }
+
+    fn type_body(&self, w: &mut WindowModel, s: &str) {
+        if let Some(h) = w.compose.as_mut() {
+            h.draft.focus = ComposeFocus::Body;
+        }
+        w.edit(Some(s));
+        w.run("riffle.compose.tick");
+    }
+
+    fn type_field(&self, w: &mut WindowModel, s: &str) {
+        if let Some(h) = w.compose.as_mut() {
+            h.draft.focus = ComposeFocus::Recipients;
+        }
+        w.edit(Some(s));
+        w.run("riffle.compose.tick");
+    }
+}
+
+fn parse(raw: &[u8]) -> riffle_mime::ParsedMessage {
+    riffle_mime::ParsedMessage::parse(raw)
+}
+
+fn header(raw: &[u8], name: &str) -> Option<String> {
+    parse(raw).headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map(|h| h.value.clone())
+}
+
+fn text_part(raw: &[u8]) -> String {
+    parse(raw).text_bodies.first().map(|t| t.text.clone()).unwrap_or_default()
+}
+
+fn html_part(raw: &[u8]) -> Option<String> {
+    parse(raw).html_bodies.first().cloned()
+}
+
+/// Content types of every part, in order.
+fn part_types(raw: &[u8]) -> Vec<String> {
+    let m = mail_parser::MessageParser::new().parse(raw).unwrap();
+    m.parts()
+        .filter_map(|p| p.content_type().map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("")).to_ascii_lowercase()))
+        .collect()
+}
+
+const HTML_ORIGINAL: &str = "From: Kate Client <kate@client.example>
+To: Pat <pat@example.com>
+Subject: Invoice 42
+Date: Mon, 8 Dec 2026 09:00:00 +1100
+Message-ID: <orig-42@client.example>
+References: <earlier-1@client.example>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary=\"rel\"
+
+--rel
+Content-Type: text/html; charset=utf-8
+
+<div dir=\"ltr\"><p>Hi Pat,</p><p>Please find <b>invoice 42</b>.</p><img src=\"cid:logo@client\" alt=\"logo\"><p>Second sentence here.</p></div>
+--rel
+Content-Type: image/png
+Content-ID: <logo@client>
+Content-Disposition: inline
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--rel--
+";
+
+fn sent_one(env: &Env, a: &Account) -> Vec<u8> {
+    let v = env.sent(a);
+    assert_eq!(v.len(), 1, "exactly one message sent");
+    v[0].clone()
+}
+
+/// Press Send, let the hold expire, run the send.
+fn send_and_release(env: &Env, w: &mut WindowModel) {
+    w.run("riffle.send");
+    env.advance(10_001);
+    w.run("riffle.compose.tick");
+    env.pump();
+}
+
+// ---------------------------------------------------------------- surfaces
+
+#[test]
+fn cmp_01_r_opens_inline_reply_with_body_focus() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.focus = Pane::Reader;
+    let start = std::time::Instant::now();
+    w.run("riffle.reply");
+    assert!(start.elapsed() < std::time::Duration::from_millis(100));
+    let host = w.compose.as_ref().expect("inline composer");
+    assert_eq!(host.placement, Placement::Inline);
+    assert_eq!(host.draft.reply_to, Some(ThreadId::new("t1")));
+    assert_eq!(host.draft.focus, ComposeFocus::Body);
+    assert_eq!(w.focus, Pane::Compose);
+    // Typed characters reach the body with no click.
+    w.edit(Some("Thanks Kate"));
+    assert_eq!(w.compose.as_ref().unwrap().draft.body.text, "Thanks Kate");
+    // A and F open reply-all and forward inline too.
+    w.run("riffle.compose.discard");
+    w.run("riffle.forward");
+    assert_eq!(w.compose.as_ref().unwrap().placement, Placement::Inline);
+}
+
+#[test]
+fn cmp_02_c_three_times_three_windows_three_drafts() {
+    let env = env();
+    let mut w = env.window();
+    let mut windows = vec![];
+    for i in 0..3 {
+        w.run("riffle.compose");
+        let mut cw = env.compose_window(&mut w);
+        env.type_body(&mut cw, &format!("draft number {i}"));
+        windows.push(cw);
+    }
+    env.pump();
+    for cw in &mut windows {
+        env.settle(cw);
+    }
+    let drafts = env.drafts(&env.me);
+    assert_eq!(drafts.len(), 3, "three distinct provider drafts");
+    let bodies: Vec<String> = drafts.iter().map(|(_, r)| text_part(r)).collect();
+    for i in 0..3 {
+        assert!(bodies.iter().any(|b| b.contains(&format!("draft number {i}"))), "{bodies:?}");
+    }
+}
+
+#[test]
+fn cmp_03_pop_out_keeps_text_recipients_attachments_cursor() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Inline text here");
+    w.compose.as_mut().unwrap().draft.body.set_cursor(6);
+    w.run("riffle.compose.field");
+    env.type_field(&mut w, ", extra@example.com");
+    let dir = std::env::temp_dir().join(format!("riffle-cmp03-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("notes.pdf");
+    std::fs::write(&f, b"%PDF-1.4 notes").unwrap();
+    w.run_arg("riffle.compose.attach", Some(f.to_str().unwrap()));
+    let before = env.eng.borrow().get(env.active(&w)).unwrap().clone();
+    w.compose.as_mut().unwrap().draft.body.set_cursor(6);
+    w.run("riffle.compose.pop_out");
+    assert!(w.compose.is_none(), "inline composer gone");
+    let cw = env.compose_window(&mut w);
+    let host = cw.compose.as_ref().unwrap();
+    assert_eq!(host.placement, Placement::Window);
+    assert_eq!(host.draft.body.text, "Inline text here");
+    assert_eq!(host.draft.body.cursor, 6);
+    let e = env.eng.borrow();
+    let c = e.composers.values().find(|c| c.id == before.id).unwrap();
+    assert_eq!(c.to, before.to);
+    assert!(c.to.contains("extra@example.com"));
+    assert_eq!(c.attachments.len(), 1);
+    assert_eq!(c.attachments[0].name, "notes.pdf");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn cmp_04_leaving_thread_keeps_draft_marker_and_restores() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Half-written reply");
+    w.run("riffle.compose.close"); // Esc
+    assert!(w.compose.is_none());
+    w.run("riffle.next"); // J: leave the thread
+    w.run("riffle.next");
+    let row = w.rows().into_iter().find(|r| r.thread.as_str() == "t1").unwrap();
+    let has_marker = env.shared.borrow().mailbox.thread_messages(&row.thread).iter().any(|m| m.labels.contains(&Label::Draft));
+    assert!(has_marker, "thread row shows the draft marker");
+    env.select(&mut w, "t1"); // return to it
+    let host = w.compose.as_ref().expect("composer reopens");
+    assert_eq!(host.draft.body.text, "Half-written reply");
+    env.pump();
+    assert_eq!(env.drafts(&env.me).len(), 1, "saved as a provider draft on close");
+}
+
+// --------------------------------------------------- reply, reply-all, forward
+
+#[test]
+fn cmp_05_reply_sets_in_reply_to_references_and_thread() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Paid, thanks.");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    assert_eq!(header(&raw, "In-Reply-To").unwrap().trim(), "<orig-42@client.example>");
+    let refs = header(&raw, "References").unwrap();
+    assert!(refs.contains("<earlier-1@client.example>") && refs.contains("<orig-42@client.example>"), "{refs}");
+    let req = &env.me.send.sent()[0];
+    assert_eq!(req.body["threadId"], "t1", "sent into the provider thread");
+    assert!(header(&raw, "Subject").unwrap().starts_with("Re: Invoice 42"));
+}
+
+#[test]
+fn cmp_06_reply_all_drops_every_connected_address() {
+    let env = env();
+    env.original(
+        "t2",
+        "From: Sam Vendor <sam@vendor.example>
+To: pat@deverge.example, billing@deverge.example, colleague@vendor.example
+Cc: pat@example.com, sam@vendor.example
+Subject: Contract
+Message-ID: <c1@vendor.example>
+Content-Type: text/plain
+
+Here is the contract.
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t2");
+    w.run("riffle.reply_all");
+    let e = env.eng.borrow();
+    let c = e.get(env.active(&w)).unwrap();
+    let all: Vec<String> = compose::addr::addresses(&format!("{}, {}", c.to, c.cc)).into_iter().map(|a| a.email).collect();
+    assert_eq!(all, vec!["sam@vendor.example", "colleague@vendor.example"]);
+}
+
+#[test]
+fn cmp_07_bcc_only_reply_all_needs_second_send() {
+    let env = env();
+    env.original(
+        "t1",
+        "From: Kate Client <kate@client.example>
+To: team@client.example
+Subject: Invoice 42
+Message-ID: <bcc1@client.example>
+Content-Type: text/plain
+
+Secret list.
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply_all");
+    env.type_body(&mut w, "Noted");
+    w.run("riffle.send");
+    assert!(w.compose.is_some(), "warning instead of sending");
+    assert!(w.hint.as_deref().unwrap().contains("Bcc"));
+    assert!(env.eng.borrow().sends.is_empty());
+    w.run("riffle.send");
+    assert!(w.compose.is_none());
+    env.advance(10_001);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1);
+}
+
+#[test]
+fn cmp_08_forward_header_block_and_removable_attachments() {
+    let env = env();
+    env.original(
+        "t1",
+        "From: Kate Client <kate@client.example>
+To: pat@example.com
+Subject: Invoice 42
+Date: Mon, 8 Dec 2026 09:00:00 +1100
+Message-ID: <f1@client.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=\"mix\"
+
+--mix
+Content-Type: text/plain
+
+Two invoices attached.
+--mix
+Content-Type: application/pdf; name=\"a.pdf\"
+Content-Disposition: attachment; filename=\"a.pdf\"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgYQ==
+--mix
+Content-Type: application/pdf; name=\"b.pdf\"
+Content-Disposition: attachment; filename=\"b.pdf\"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgYg==
+--mix--
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.forward");
+    assert_eq!(w.compose.as_ref().unwrap().draft.attachments, vec!["a.pdf", "b.pdf"], "two removable chips");
+    env.type_field(&mut w, "accounts@deverge.example");
+    w.run_arg("riffle.compose.remove_attachment", Some("1"));
+    assert_eq!(w.compose.as_ref().unwrap().draft.attachments, vec!["a.pdf"]);
+    w.run_arg("riffle.compose.attach", None);
+    // Put b back by re-forwarding: instead check both in a fresh forward.
+    w.run("riffle.compose.discard");
+    w.run("riffle.forward");
+    env.type_field(&mut w, "accounts@deverge.example");
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Body;
+    w.focus = Pane::Compose;
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    let m = mail_parser::MessageParser::new().parse(&raw).unwrap();
+    let names: Vec<String> = m.root().attachments().filter_map(|p| p.attachment_name().map(str::to_string)).collect();
+    assert_eq!(names, vec!["a.pdf", "b.pdf"]);
+    let text = text_part(&raw);
+    assert!(text.contains("---------- Forwarded message ---------"));
+    assert!(text.contains("From: Kate Client <kate@client.example>"));
+    assert!(text.contains("Subject: Invoice 42"));
+    assert!(text.contains("To: pat@example.com"));
+    assert!(text.contains("Date: Mon, 8 Dec 2026"));
+}
+
+// ------------------------------------------------------------------ drafts
+
+#[test]
+fn cmp_09_draft_created_on_first_edit_saved_after_two_seconds() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "H");
+    env.pump();
+    assert_eq!(env.drafts(&env.me).len(), 1, "created on the first edit");
+    env.type_body(&mut w, "ello there");
+    env.advance(1_000);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert!(!text_part(&env.drafts(&env.me)[0].1).contains("Hello there"), "not yet: typing continues");
+    env.advance(2_000);
+    w.run("riffle.compose.tick");
+    env.pump();
+    let d = env.drafts(&env.me);
+    assert_eq!(d.len(), 1, "updated, not duplicated");
+    assert!(text_part(&d[0].1).contains("Hello there"));
+    // Blur saves at once.
+    env.type_body(&mut w, "!");
+    w.focus = Pane::List;
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert!(text_part(&env.drafts(&env.me)[0].1).contains("Hello there!"));
+}
+
+#[test]
+fn cmp_10_remote_edit_applies_and_conflict_offers_both() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Original text");
+    env.settle(&mut cw);
+    let id = env.active(&cw);
+    // Edited in Gmail iOS while closed in Riffle: shown after the next sync.
+    cw.run("window.close");
+    env.pump();
+    let (draft_id, raw) = env.drafts(&env.me).remove(0);
+    assert!(text_part(&raw).starts_with("Original text"));
+    let edited = String::from_utf8(raw.clone()).unwrap().replace("Original text", "Edited on phone");
+    env.rt.block_on(env.me.provider.update_draft(&draft_id, &DraftContent { rfc822: edited.into_bytes(), thread_id: None })).unwrap();
+    env.eng.borrow_mut().sync_drafts();
+    env.pump();
+    assert_eq!(env.eng.borrow().get(id).unwrap().body, "Edited on phone");
+    // Both changed: a banner offers both versions.
+    let mut w2 = env.window();
+    w2.run_arg("riffle.draft.open", Some(&draft_id));
+    let mut cw2 = env.compose_window(&mut w2);
+    env.eng.borrow_mut().online = false;
+    env.type_body(&mut cw2, " plus desk");
+    let raw2 = env.drafts(&env.me).remove(0).1;
+    let other = String::from_utf8(raw2).unwrap().replace("Edited on phone", "Phone again");
+    env.rt.block_on(env.me.provider.update_draft(&draft_id, &DraftContent { rfc822: other.into_bytes(), thread_id: None })).unwrap();
+    // Our autosave has not reached the provider yet (offline): drop the queued write.
+    env.eng.borrow_mut().jobs.clear();
+    env.eng.borrow_mut().get_mut(id).unwrap().saving = false;
+    env.eng.borrow_mut().online = true;
+    env.eng.borrow_mut().sync_drafts();
+    env.pump();
+    let conflict = env.eng.borrow().get(id).unwrap().conflict.clone().expect("banner");
+    assert_eq!(conflict.other_body, "Phone again");
+    cw2.run("riffle.compose.use_other");
+    env.settle(&mut cw2);
+    let d = env.drafts(&env.me);
+    assert_eq!(d.len(), 1);
+    assert_eq!(compose::engine::strip_added(&text_part(&d[0].1)), "Phone again");
+    assert!(env.eng.borrow().get(id).unwrap().conflict.is_none());
+}
+
+#[test]
+fn cmp_10_conflict_keep_this_writes_local_text() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Mine");
+    env.settle(&mut cw);
+    let (draft_id, raw) = env.drafts(&env.me).remove(0);
+    let id = env.active(&cw);
+    env.type_body(&mut cw, " edited offline");
+    env.eng.borrow_mut().jobs.clear();
+    let other = String::from_utf8(raw).unwrap().replace("Mine", "Theirs");
+    env.rt.block_on(env.me.provider.update_draft(&draft_id, &DraftContent { rfc822: other.into_bytes(), thread_id: None })).unwrap();
+    env.eng.borrow_mut().sync_drafts();
+    env.pump();
+    assert!(env.eng.borrow().get(id).unwrap().conflict.is_some());
+    cw.run("riffle.compose.keep_this");
+    env.pump();
+    assert!(text_part(&env.drafts(&env.me)[0].1).contains("Mine edited offline"));
+}
+
+// ------------------------------------------------------------- identity
+
+#[test]
+fn cmp_11_reply_from_is_the_alias_it_was_delivered_to() {
+    let env = env();
+    env.original(
+        "t2",
+        "Delivered-To: billing@deverge.example
+From: Sam Vendor <sam@vendor.example>
+To: accounts@deverge.example
+Subject: Contract
+Message-ID: <d1@vendor.example>
+Content-Type: text/plain
+
+Invoice query.
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t2");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Looking into it");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.dev);
+    assert!(header(&raw, "From").unwrap().contains("billing@deverge.example"));
+}
+
+#[test]
+fn cmp_12_from_lists_every_alias_grouped_and_keyboard_picks() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    cw.run("riffle.compose.from"); // Cmd-Shift-M
+    let list = env.eng.borrow().identities.picker();
+    let emails: Vec<(String, String)> = list.iter().map(|(a, al)| (a.to_string(), al.email.clone())).collect();
+    assert_eq!(
+        emails,
+        vec![
+            ("me".into(), "pat@example.com".into()),
+            ("me".into(), "alias@example.com".into()),
+            ("dev".into(), "pat@deverge.example".into()),
+            ("dev".into(), "billing@deverge.example".into()),
+            ("dev".into(), "empty@deverge.example".into()),
+        ],
+        "all aliases from all accounts, grouped by account"
+    );
+    assert_eq!(cw.context(), "Autocomplete", "arrows and Enter drive the list");
+    cw.run("autocomplete.next");
+    cw.run("autocomplete.next");
+    cw.run("autocomplete.next");
+    cw.run("autocomplete.accept");
+    let id = env.active(&cw);
+    let e = env.eng.borrow();
+    assert_eq!(e.get(id).unwrap().from, "billing@deverge.example");
+    assert!(e.picker.is_none());
+}
+
+#[test]
+fn cmp_13_cross_account_from_moves_draft_and_warns() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Moving this");
+    env.settle(&mut w);
+    assert_eq!(env.drafts(&env.me).len(), 1);
+    w.run_arg("riffle.compose.from.choose", Some("pat@deverge.example"));
+    env.pump();
+    assert!(env.drafts(&env.me).is_empty(), "deleted from the old account");
+    let d = env.drafts(&env.dev);
+    assert_eq!(d.len(), 1, "exists only in Deverge's Drafts");
+    assert_eq!(header(&d[0].1, "In-Reply-To").unwrap().trim(), "<orig-42@client.example>");
+    let id = env.active(&w);
+    let e = env.eng.borrow();
+    let c = e.get(id).unwrap();
+    assert!(c.thread.is_none(), "provider thread id dropped");
+    assert!(c.warnings.iter().any(|x| x.starts_with("Sending from DEV starts a new thread in DEV's mailbox")), "{:?}", c.warnings);
+}
+
+#[test]
+fn cmp_14_refresh_signatures_picks_up_gmail_change() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let cw = env.compose_window(&mut w);
+    let id = env.active(&cw);
+    assert_eq!(env.eng.borrow().get(id).unwrap().signature_html.as_deref(), Some(ME_SIG));
+    // Changed in Gmail web.
+    env.me.gmail.with(|s| s.send_as[0].signature = Some("<div>New sig v2</div>".into()));
+    w.run("riffle.signatures.refresh");
+    env.pump();
+    w.run("riffle.compose");
+    let cw2 = env.compose_window(&mut w);
+    let id2 = env.active(&cw2);
+    assert_eq!(env.eng.borrow().get(id2).unwrap().signature_html.as_deref(), Some("<div>New sig v2</div>"));
+}
+
+#[test]
+fn cmp_15_from_switch_swaps_signature_keeps_body() {
+    let env = env();
+    let mut w = env.window();
+    w.run_arg("riffle.account.n", Some("2"));
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_body(&mut cw, "Body stays *exactly*");
+    let id = env.active(&cw);
+    assert_eq!(env.eng.borrow().get(id).unwrap().signature_html.as_deref(), Some(DEV_SIG));
+    cw.run_arg("riffle.compose.from.choose", Some("billing@deverge.example"));
+    let e = env.eng.borrow();
+    let c = e.get(id).unwrap();
+    assert_eq!(c.signature_html.as_deref(), Some(BILLING_SIG));
+    assert_eq!(c.body, "Body stays *exactly*");
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "Body stays *exactly*");
+}
+
+// ------------------------------------------------------- body and quoting
+
+#[test]
+fn cmp_17_markdown_sent_as_multipart_alternative() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "**bold** and a [link](https://example.com)");
+    send_and_release(&env, &mut cw);
+    let raw = sent_one(&env, &env.me);
+    assert!(part_types(&raw).contains(&"multipart/alternative".to_string()));
+    assert!(text_part(&raw).starts_with("**bold** and a [link](https://example.com)"));
+    let html = html_part(&raw).unwrap();
+    assert!(html.contains("<strong>bold</strong>"));
+    assert!(html.contains("<a href=\"https://example.com\">link</a>"));
+}
+
+#[test]
+fn cmp_18_preview_toggle_and_plain_text_only() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Plain *please*");
+    cw.run("riffle.compose.preview");
+    let id = env.active(&cw);
+    {
+        let e = env.eng.borrow();
+        let c = e.get(id).unwrap();
+        assert!(c.preview);
+        let preview = compose::mime::html_part(c);
+        assert!(preview.contains("<em>please</em>") && preview.contains("gmail_signature"), "preview includes signature");
+    }
+    cw.run("riffle.compose.preview");
+    cw.run("riffle.compose.plain_text");
+    send_and_release(&env, &mut cw);
+    let raw = sent_one(&env, &env.me);
+    assert_eq!(part_types(&raw), vec!["text/plain"], "a single text/plain part");
+    assert!(html_part(&raw).is_none());
+}
+
+#[test]
+fn cmp_19_cmd_b_i_k_wrap_selection() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_body(&mut cw, "a word here");
+    let id = env.active(&cw);
+    env.eng.borrow_mut().get_mut(id).unwrap().selection = Some(2..6);
+    cw.run("riffle.compose.bold");
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "a **word** here");
+    cw.run_arg("riffle.compose.italic", Some("11..15"));
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "a **word** *here*");
+    cw.run_arg("riffle.compose.link", Some("0..1"));
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "[a]() **word** *here*");
+}
+
+#[test]
+fn cmp_20_quote_is_byte_identical_collapsed_block() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let original_html = parse(&env.eng.borrow().originals[&MessageId::new("t1-m1")]).html_bodies[0].clone();
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    let q = w.compose.as_ref().unwrap().draft.quote.clone().expect("one quote block");
+    assert!(!q.expanded, "collapsed");
+    // Space expands it when the block is focused.
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Quote;
+    assert_eq!(w.context(), "QuoteBlock");
+    w.run("riffle.quote.toggle");
+    assert!(w.compose.as_ref().unwrap().draft.quote.as_ref().unwrap().expanded);
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Body;
+    env.type_body(&mut w, "See below");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    let html = html_part(&raw).unwrap();
+    assert!(html.contains("class=\"gmail_quote\""));
+    assert!(html.contains(&original_html), "quoted HTML byte-identical");
+}
+
+#[test]
+fn cmp_20_delete_removes_quote_and_cmd_z_restores() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Quote;
+    w.run("riffle.quote.remove");
+    w.run("riffle.compose.tick");
+    let id = env.active(&w);
+    assert!(env.eng.borrow().get(id).unwrap().live_quote().is_none());
+    w.run("text.undo");
+    w.run("riffle.compose.tick");
+    assert!(env.eng.borrow().get(id).unwrap().live_quote().is_some());
+}
+
+#[test]
+fn cmp_21_reader_selection_limits_quote() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    env.eng.borrow_mut().reader_selection = Some("Second sentence here.".into());
+    w.run("riffle.reply");
+    env.type_body(&mut w, "On that point");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    let html = html_part(&raw).unwrap();
+    let quote = &html[html.find("gmail_quote").unwrap()..];
+    assert!(quote.contains("Second sentence here."));
+    assert!(!quote.contains("Hi Pat"), "only the selection");
+    assert!(text_part(&raw).contains("> Second sentence here."));
+}
+
+// ------------------------------------------------------------ attachments
+
+#[test]
+fn cmp_22_pasted_image_is_inline_cid_part() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Screenshot: ");
+    let id = env.active(&cw);
+    let cid = env.eng.borrow_mut().paste_image(id, "image/png", vec![0x89, b'P', b'N', b'G']).unwrap();
+    {
+        let e = env.eng.borrow();
+        let preview = compose::mime::html_part(e.get(id).unwrap());
+        assert!(preview.contains(&format!("src=\"cid:{cid}\"")), "inline in the preview");
+    }
+    cw.run("riffle.compose.tick");
+    let body = env.eng.borrow().get(id).unwrap().body.clone();
+    cw.compose.as_mut().unwrap().draft.body = riffle_app::state::text::TextBuffer::new(&body);
+    send_and_release(&env, &mut cw);
+    let raw = sent_one(&env, &env.me);
+    assert!(part_types(&raw).contains(&"multipart/related".to_string()));
+    let p = parse(&raw);
+    assert!(p.inline_part(&cid).is_some(), "Content-ID part");
+    let m = mail_parser::MessageParser::new().parse(&raw).unwrap();
+    assert_eq!(m.root().attachments().filter(|a| a.content_id().is_none()).count(), 0, "not a separate file");
+}
+
+#[test]
+fn cmp_23_over_limit_blocks_send_and_names_sizes() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Big files");
+    let id = env.active(&cw);
+    for i in 0..2 {
+        env.eng.borrow_mut().attach(id, Attachment { name: format!("f{i}.bin"), mime: "application/octet-stream".into(), bytes: vec![7u8; 10 * 1024 * 1024], inline_cid: None });
+    }
+    let line = compose::engine::size_line(env.eng.borrow().get(id).unwrap().encoded_attachment_bytes());
+    assert_eq!(line, "27 MB of 25 MB limit");
+    cw.run("riffle.send");
+    assert!(cw.compose.is_some(), "Send disabled");
+    assert!(cw.hint.as_deref().unwrap().ends_with("MB of 25 MB limit"));
+    assert!(env.eng.borrow().sends.is_empty());
+}
+
+#[test]
+fn cmp_24_attachment_word_asks_once() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Please see attached");
+    cw.run("riffle.send");
+    assert!(cw.compose.is_some());
+    assert!(cw.hint.as_deref().unwrap().contains("nothing is attached"));
+    cw.run("riffle.send");
+    assert!(cw.compose.is_none(), "second ⌘↩ sends");
+    assert_eq!(env.eng.borrow().sends.len(), 1);
+}
+
+// ------------------------------------------------------------- recipients
+
+fn add_message(env: &Env, id: &str, account: &str, from: &str, to: &str, date: i64, sent: bool) {
+    let mut s = env.shared.borrow_mut();
+    let mut m = riffle_core::mail::Message::fixture(id, &format!("x-{id}"), account);
+    m.from = Address::new(None, from);
+    m.to = vec![compose::addr::addresses(to).remove(0)];
+    m.date_ms = date;
+    if sent {
+        m.labels.insert(Label::Sent);
+    }
+    s.mailbox.messages.insert(MessageId::new(id), m);
+}
+
+#[test]
+fn cmp_25_autocomplete_ranks_most_sent_first_across_accounts() {
+    let env = env();
+    // Kai: received often in ME. Karen: sent to most often, in DEV.
+    for i in 0..5 {
+        add_message(&env, &format!("r{i}"), "me", "kai@ex.example", "pat@example.com", 10 + i, false);
+    }
+    for i in 0..3 {
+        add_message(&env, &format!("s{i}"), "dev", "pat@deverge.example", "Karen Smith <karen@ex.example>", 5 + i, true);
+    }
+    add_message(&env, "s9", "me", "pat@example.com", "kate@client.example", 50, true);
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "ka");
+    assert_eq!(cw.context(), "Autocomplete");
+    cw.run("autocomplete.next");
+    cw.run("autocomplete.previous");
+    let book = env.eng.borrow().contacts(&env.shared.borrow().mailbox);
+    let s = book.suggest("ka", 5);
+    assert_eq!(s[0].address.email, "karen@ex.example", "most sent-to first, whichever account");
+    assert_eq!(s[0].account().unwrap().as_str(), "dev", "shows the account that knows them");
+    let pos = |e: &str| s.iter().position(|k| k.address.email == e).unwrap();
+    assert!(pos("karen@ex.example") < pos("kate@client.example"), "more sends rank higher");
+    assert!(pos("kate@client.example") < pos("kai@ex.example"), "sent-to ranks above received-only");
+    assert!(pos("kai@ex.example") < pos("kate.client@example.com"), "then by how often received");
+    cw.run("autocomplete.accept");
+    let id = env.active(&cw);
+    assert!(env.eng.borrow().get(id).unwrap().to.contains("karen@ex.example"));
+}
+
+#[test]
+fn cmp_26_pasted_list_tokens_and_invalid_blocks_send() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "a@x.com; \"B\" <b@y.com>, bad@");
+    env.type_body(&mut cw, "hello");
+    let id = env.active(&cw);
+    let toks = env.eng.borrow().get(id).unwrap().tokens(Field::To);
+    assert_eq!(toks.len(), 3);
+    assert!(toks[0].is_valid() && toks[1].is_valid());
+    assert!(!toks[2].is_valid(), "red token");
+    assert_eq!(toks[1].text(), "B <b@y.com>");
+    cw.run("riffle.send");
+    assert!(cw.compose.is_some(), "Send disabled");
+    // Fix the red token.
+    cw.compose.as_mut().unwrap().draft.recipients = riffle_app::state::text::TextBuffer::new("a@x.com; \"B\" <b@y.com>, bad@y.com");
+    cw.run("riffle.compose.tick");
+    cw.compose.as_mut().unwrap().draft.focus = ComposeFocus::Body;
+    cw.run("riffle.send");
+    assert!(cw.compose.is_none());
+}
+
+#[test]
+fn cmp_27_cc_bcc_hidden_until_revealed() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    let id = env.active(&cw);
+    {
+        let e = env.eng.borrow();
+        let c = e.get(id).unwrap();
+        assert!(!c.show_cc && !c.show_bcc, "no Cc or Bcc rows");
+    }
+    cw.run("riffle.compose.bcc");
+    let e = env.eng.borrow();
+    let c = e.get(id).unwrap();
+    assert!(c.show_bcc && c.field == Field::Bcc);
+    assert_eq!(cw.compose.as_ref().unwrap().draft.focus, ComposeFocus::Recipients, "cursor in the Bcc row");
+    drop(e);
+    env.type_field(&mut cw, "secret@ex.example");
+    assert_eq!(env.eng.borrow().get(id).unwrap().bcc, "secret@ex.example");
+    cw.run("riffle.compose.cc");
+    assert!(env.eng.borrow().get(id).unwrap().show_cc);
+}
+
+// ---------------------------------------------------------- send and undo
+
+#[test]
+fn cmp_28_hold_then_send_with_countdown_toast() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Held message");
+    cw.run("riffle.send");
+    assert_eq!(cw.toast.as_deref(), Some("Sending in 10 s · Undo"));
+    for s in 1..10 {
+        env.advance(1_000);
+        w.run("riffle.compose.tick");
+        env.pump();
+        assert!(env.sent(&env.me).is_empty(), "nothing sent at {s} s");
+        assert_eq!(w.toast.as_deref(), Some(format!("Sending in {} s · Undo", 10 - s).as_str()));
+    }
+    env.advance(1_000);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1);
+    w.run("riffle.compose.tick");
+    assert_eq!(w.toast.as_deref(), Some("Message sent"));
+    // Other windows: Off, 5, 20, 30 s.
+    for secs in [5u32, 20, 30] {
+        env.eng.borrow_mut().settings.undo_secs = secs;
+        w.run("riffle.compose");
+        let mut cw = env.compose_window(&mut w);
+        env.type_field(&mut cw, "kate@client.example");
+        env.type_body(&mut cw, "again");
+        cw.run("riffle.send");
+        let rel = env.eng.borrow().sends.last().unwrap().release_at_ms - env.eng.borrow().now();
+        assert_eq!(rel, secs as i64 * 1000);
+    }
+}
+
+#[test]
+fn cmp_29_u_during_hold_cancels_and_reopens_unchanged() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Never arrives");
+    w.compose.as_mut().unwrap().draft.body.set_cursor(5);
+    w.run("riffle.compose.tick");
+    w.run("riffle.send");
+    assert!(w.compose.is_none());
+    env.advance(3_000);
+    w.run("riffle.compose.tick");
+    w.run("riffle.undo"); // U
+    let host = w.compose.as_ref().expect("composer reopened");
+    assert_eq!(host.draft.body.text, "Never arrives");
+    assert_eq!(host.draft.body.cursor, 5);
+    env.advance(60_000);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert!(env.sent(&env.me).is_empty(), "nothing reaches the recipient");
+    assert!(env.store.load_all().is_empty());
+}
+
+trait LoadAll {
+    fn load_all(&self) -> Vec<riffle_app::compose::store::StoredSend>;
+}
+impl LoadAll for MemoryStore {
+    fn load_all(&self) -> Vec<riffle_app::compose::store::StoredSend> {
+        use riffle_app::compose::store::SendStore;
+        self.load()
+    }
+}
+
+#[test]
+fn cmp_30_send_and_done_then_undo_restores_both() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Done with this");
+    w.run("riffle.send_and_done");
+    assert!(!env.shared.borrow().mailbox.in_inbox(&ThreadId::new("t3")), "thread leaves the inbox");
+    w.run("riffle.undo");
+    assert!(env.shared.borrow().mailbox.in_inbox(&ThreadId::new("t3")), "back in the inbox");
+    assert_eq!(w.compose.as_ref().unwrap().draft.body.text, "Done with this");
+    // Without undo: sent, and Done stays.
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Body;
+    w.focus = Pane::Compose;
+    w.run("riffle.send_and_done");
+    env.advance(10_001);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1);
+    assert!(!env.shared.borrow().mailbox.in_inbox(&ThreadId::new("t3")));
+}
+
+#[test]
+fn cmp_31_offline_send_waits_in_outbox_then_delivers() {
+    let env = env();
+    // Networking off: the send endpoint cannot be reached.
+    let offline = Arc::new(GmailSendProvider::with_base_url(offline_url(), Arc::new(StaticTokens("ya29.test"))));
+    env.eng.borrow_mut().backends.get_mut(&AccountId::new("me")).unwrap().send = offline;
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Offline send");
+    send_and_release(&env, &mut cw);
+    let outbox = env.eng.borrow().outbox();
+    assert_eq!(outbox, vec![(String::new(), "Offline — will send".to_string())]);
+    assert!(matches!(env.store.load_all()[0].state, SendState::Queued { .. }), "never silently dropped");
+    // Networking on.
+    let online = Arc::new(GmailSendProvider::with_base_url(env.me.send.url.clone(), Arc::new(StaticTokens("ya29.test"))));
+    env.eng.borrow_mut().backends.get_mut(&AccountId::new("me")).unwrap().send = online;
+    env.shared.borrow_mut().mailbox.online = false;
+    w.run("riffle.toggle_offline");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1, "delivered");
+    assert!(env.eng.borrow().outbox().is_empty(), "Outbox empties");
+}
+
+#[test]
+fn cmp_31_rejected_send_shows_provider_error() {
+    let env = env();
+    *env.me.send.fail_status.lock().unwrap() = Some(400);
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Refused");
+    send_and_release(&env, &mut cw);
+    let ob = env.eng.borrow().outbox();
+    assert_eq!(ob.len(), 1);
+    assert!(ob[0].1.contains("Gmail 400") && ob[0].1.contains("mock failure"), "{ob:?}");
+    // Backoff retry once the failure clears.
+    *env.me.send.fail_status.lock().unwrap() = None;
+    env.advance(60_001);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1);
+}
+
+#[test]
+fn cmp_38_hold_persisted_before_toast_and_quit_choices() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Quit test");
+    cw.run("riffle.send");
+    let stored = env.store.load_all();
+    assert_eq!(stored.len(), 1, "Outbox entry exists once the toast shows");
+    assert_eq!(stored[0].state, SendState::Held);
+    assert!(cw.toast.is_some());
+    env.advance(2_000);
+    w.run("app.quit");
+    assert!(w.requests.is_empty(), "quit confirmation instead of quitting");
+    assert_eq!(env.eng.borrow().quit, Some(compose::engine::QuitState::Asking));
+    w.run("riffle.quit.send_now"); // the default button
+    env.pump();
+    w.run("riffle.compose.tick");
+    assert!(w.requests.contains(&Request::Quit));
+    assert_eq!(env.sent(&env.me).len(), 1, "in Gmail Sent before quitting");
+    assert!(env.store.load_all().is_empty(), "Outbox empty on relaunch");
+
+    // Quit and Send at Next Launch.
+    w.requests.clear();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Next launch");
+    cw.run("riffle.send");
+    env.advance(2_000);
+    w.run("app.quit");
+    w.run("riffle.quit.later");
+    assert!(w.requests.contains(&Request::Quit));
+    assert_eq!(env.sent(&env.me).len(), 1, "nothing more sent while closed");
+    // Relaunch 5 minutes later with the same store.
+    let relaunch = relaunch(&env, 5 * 60_000);
+    assert_eq!(env.sent(&env.me).len(), 2, "sent at once on relaunch");
+    drop(relaunch);
+}
+
+/// A fresh engine on the same store and mocks, `later` ms after the old clock.
+fn relaunch(env: &Env, later: i64) -> (SharedRef, EngineRef) {
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mailbox(), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let eng = compose::engine(&shared);
+    let now = env.eng.borrow().now();
+    {
+        let mut e = eng.borrow_mut();
+        e.set_store(Box::new(env.store.clone()));
+        e.set_clock(now + later);
+        for (id, a) in [("me", &env.me), ("dev", &env.dev)] {
+            let send = Arc::new(GmailSendProvider::with_base_url(a.send.url.clone(), Arc::new(StaticTokens("ya29.test"))));
+            e.register(AccountId::new(id), Backend { drafts: a.provider.clone(), send });
+        }
+    }
+    let mut w = WindowModel::new(shared.clone(), WindowKind::Viewer);
+    w.run("riffle.compose.tick");
+    env.rt.block_on(compose::pump(&eng));
+    w.run("riffle.compose.tick");
+    (shared, eng)
+}
+
+#[test]
+fn cmp_39_one_undo_stack_shared_with_triage() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Reply first");
+    w.run("riffle.send");
+    // E on another thread.
+    let i = w.rows().iter().position(|r| r.thread.as_str() == "t1").unwrap();
+    w.cursor = i;
+    w.focus = Pane::List;
+    w.run("riffle.done");
+    assert!(!env.shared.borrow().mailbox.in_inbox(&ThreadId::new("t1")));
+    w.run("riffle.undo");
+    assert!(env.shared.borrow().mailbox.in_inbox(&ThreadId::new("t1")), "that thread returns");
+    assert_eq!(env.eng.borrow().held_keys().len(), 1, "send still counting down");
+    assert!(w.compose.is_none());
+    w.run("riffle.undo");
+    assert!(env.eng.borrow().held_keys().is_empty(), "send cancelled");
+    assert_eq!(w.compose.as_ref().unwrap().draft.body.text, "Reply first");
+    // A hold that expires leaves the stack.
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Body;
+    w.focus = Pane::Compose;
+    w.run("riffle.send");
+    assert!(matches!(env.shared.borrow().mailbox.undo.peek(), Some(riffle_core::undo::UndoEntry::SendHold { .. })));
+    env.advance(10_001);
+    w.run("riffle.compose.tick");
+    assert!(!matches!(env.shared.borrow().mailbox.undo.peek(), Some(riffle_core::undo::UndoEntry::SendHold { .. })));
+}
+
+#[test]
+fn cmp_40_overdue_rule_after_crash_or_sleep() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Crash soon");
+    cw.run("riffle.send");
+    // Force quit 2 s later; relaunch after 1 minute: sent at launch.
+    let _r = relaunch(&env, 60_000);
+    assert_eq!(env.sent(&env.me).len(), 1);
+
+    // Sleep 20 minutes: not sent, the prompt appears.
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "Sleep through it");
+    cw.run("riffle.send");
+    let (_s, eng) = relaunch(&env, 20 * 60_000);
+    assert_eq!(env.sent(&env.me).len(), 1, "Gmail Sent does not contain it");
+    let key = {
+        let e = eng.borrow();
+        let s = e.sends.iter().find(|s| s.state == SendState::Overdue).expect("prompt: Send now, Edit, Discard");
+        s.key.clone()
+    };
+    eng.borrow_mut().overdue(&key, "send_now");
+    env.rt.block_on(compose::pump(&eng));
+    assert_eq!(env.sent(&env.me).len(), 2);
+}
+
+// ------------------------------------------------------------- signatures
+
+#[test]
+fn cmp_41_signature_placement_and_delimiter_rule() {
+    let env = env();
+    env.original(
+        "t2",
+        "Delivered-To: billing@deverge.example
+From: Sam Vendor <sam@vendor.example>
+To: billing@deverge.example
+Subject: Contract
+Message-ID: <s41@vendor.example>
+Content-Type: text/plain
+
+Line one
+Line two
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t2");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Reply body");
+    w.run("riffle.compose.plain_text");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.dev);
+    assert_eq!(part_types(&raw), vec!["text/plain"]);
+    let text = text_part(&raw);
+    assert!(!text.contains('<') || !text.contains("<b>"), "no tags");
+    assert!(!text.lines().any(|l| l == "-- " || l == "--"), "{text}");
+    let body = text.find("Reply body").unwrap();
+    let sig = text.find("Deverge Billing").unwrap();
+    let quote = text.find("> Line one").unwrap();
+    assert!(body < sig && sig < quote, "{text}");
+    assert!(text.contains("Deverge <https://deverge.example>"), "link as text <url>: {text}");
+    for l in text.lines() {
+        assert!(!(l.contains('<') && l.contains('>') && (l.contains("<b") || l.contains("<div") || l.contains("<a "))), "tag in {l}");
+    }
+
+    // A new message from the same alias ends with "-- " and the signature.
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    cw.run_arg("riffle.compose.from.choose", Some("billing@deverge.example"));
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "New message");
+    send_and_release(&env, &mut cw);
+    let text = text_part(&env.sent(&env.dev)[1]);
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let dash = lines.iter().position(|l| *l == "-- ").expect("delimiter");
+    assert_eq!(lines[dash + 1], "Deverge Billing");
+
+    // A reply whose quote was removed ends with the delimiter and signature too.
+    env.select(&mut w, "t2");
+    w.run("riffle.reply");
+    w.compose.as_mut().unwrap().draft.focus = ComposeFocus::Quote;
+    w.run("riffle.quote.remove");
+    env.type_body(&mut w, "No quote");
+    send_and_release(&env, &mut w);
+    let text = text_part(&env.sent(&env.dev)[2]);
+    assert!(text.lines().any(|l| l == "-- "), "{text}");
+    assert!(!text.contains("> Line one"));
+}
+
+#[test]
+fn cmp_42_remove_or_convert_signature_per_message() {
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, "No signature please");
+    cw.run("riffle.signature.remove");
+    // Cmd-Z restores, remove again.
+    cw.run("text.undo");
+    let id = env.active(&cw);
+    assert_eq!(env.eng.borrow().get(id).unwrap().sig, SigState::Block);
+    cw.run("riffle.signature.remove");
+    send_and_release(&env, &mut cw);
+    let raw = sent_one(&env, &env.me);
+    assert!(!text_part(&raw).contains("Pat Example"));
+    assert!(!html_part(&raw).unwrap().contains("gmail_signature"));
+    // The next draft from that alias has it again.
+    w.run("riffle.compose");
+    let cw2 = env.compose_window(&mut w);
+    let id2 = env.active(&cw2);
+    assert_eq!(env.eng.borrow().get(id2).unwrap().sig, SigState::Block);
+    assert_eq!(env.eng.borrow().get(id2).unwrap().signature_html.as_deref(), Some(ME_SIG));
+    // Convert to text: editable in the body; the stored signature is unchanged.
+    let mut cw2 = cw2;
+    cw2.run("riffle.signature.to_text");
+    assert!(cw2.compose.as_ref().unwrap().draft.body.text.contains("Pat Example"));
+    assert_eq!(env.eng.borrow().identities.account(&AccountId::new("me")).unwrap().aliases[0].signature_html.as_deref(), Some(ME_SIG));
+    // An alias with an empty signature adds nothing.
+    let mut w3 = env.window();
+    w3.run("riffle.compose");
+    let mut cw3 = env.compose_window(&mut w3);
+    cw3.run_arg("riffle.compose.from.choose", Some("empty@deverge.example"));
+    env.type_field(&mut cw3, "kate@client.example");
+    env.type_body(&mut cw3, "Plain");
+    env.settle(&mut cw3);
+    let d = env.drafts(&env.dev);
+    let raw = &d.last().unwrap().1;
+    assert!(!text_part(raw).lines().any(|l| l == "-- "));
+    assert!(!html_part(raw).unwrap().contains("gmail_signature"));
+}
+
+#[test]
+fn cmp_43_quoted_cid_parts_carried_with_original_ids() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "With logo");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    assert!(part_types(&raw).contains(&"multipart/related".to_string()));
+    let p = parse(&raw);
+    let logo = p.inline_part("logo@client").expect("inline part with the original Content-ID");
+    assert_eq!(logo.mime_type, "image/png");
+    assert!(html_part(&raw).unwrap().contains("src=\"cid:logo@client\""));
+}
+
+#[test]
+fn cmp_44_plain_text_original_escaped_and_prefixed() {
+    let env = env();
+    env.original(
+        "t1",
+        "From: Kate Client <kate@client.example>
+To: pat@example.com
+Subject: Invoice 42
+Message-ID: <p44@client.example>
+Content-Type: text/plain
+
+Look: <b>hi</b>
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Literal");
+    send_and_release(&env, &mut w);
+    let raw = sent_one(&env, &env.me);
+    let html = html_part(&raw).unwrap();
+    assert!(html.contains("<blockquote class=\"gmail_quote\" style=\"white-space:pre-wrap\">Look: &lt;b&gt;hi&lt;/b&gt;"), "{html}");
+    assert!(text_part(&raw).lines().any(|l| l == "> Look: <b>hi</b>"));
+}
+
+#[test]
+fn cmp_45_quote_preview_blocks_remote_content() {
+    use riffle_render::fetch::Fetcher;
+    use std::sync::Mutex;
+    struct Log(Mutex<Vec<String>>);
+    impl Fetcher for Log {
+        fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+            self.0.lock().unwrap().push(url.to_string());
+            Ok(vec![])
+        }
+    }
+    let env = env();
+    env.original(
+        "t1",
+        "From: Kate Client <kate@client.example>
+To: pat@example.com
+Subject: Invoice 42
+Message-ID: <r45@client.example>
+Content-Type: text/html
+
+<p>Hi</p><img src=\"https://images.tracker.example/pixel.png\" width=\"600\" height=\"200\">
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    w.run("riffle.compose.preview");
+    let id = env.active(&w);
+    let log = Log(Mutex::new(vec![]));
+    let e = env.eng.borrow();
+    let c = e.get(id).unwrap();
+    let preview = compose::mime::html_part(c);
+    let allowed = compose::quote_remote::fetch_allowed(&preview, c.live_quote().unwrap(), &riffle_render::remote::RemotePolicy::default(), &log);
+    assert_eq!(allowed, 0);
+    assert!(log.0.lock().unwrap().is_empty(), "no request to the image host");
+    // Allowed sender: the same code path fetches.
+    let mut policy = riffle_render::remote::RemotePolicy::default();
+    policy.senders.insert("kate@client.example".into());
+    let n = compose::quote_remote::fetch_allowed(&preview, c.live_quote().unwrap(), &policy, &log);
+    assert_eq!(n, 1);
+}
+
+// ------------------------------------------------------------ lifecycle
+
+#[test]
+fn cmp_46_discard_deletes_and_undo_recreates() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t1");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "To be discarded");
+    env.settle(&mut w);
+    assert_eq!(env.drafts(&env.me).len(), 1);
+    w.run("riffle.compose.discard"); // Cmd-Shift-Delete
+    env.pump();
+    assert!(w.compose.is_none());
+    assert!(env.drafts(&env.me).is_empty(), "gone from Drafts");
+    w.focus = Pane::Reader;
+    w.run("riffle.undo"); // U in the reader
+    env.pump();
+    let d = env.drafts(&env.me);
+    assert_eq!(d.len(), 1, "back in Drafts");
+    assert!(text_part(&d[0].1).contains("To be discarded"));
+    let host = w.compose.as_ref().expect("inline composer reopened");
+    assert_eq!(host.placement, Placement::Inline);
+    assert_eq!(host.draft.body.text, "To be discarded");
+}
+
+#[test]
+fn cmp_47_existing_draft_opens_in_its_surface() {
+    let env = env();
+    env.original("t1", HTML_ORIGINAL);
+    // Drafts created in Gmail web: a reply into t1, and a new message.
+    let reply = "From: pat@example.com\r\nTo: kate@client.example\r\nSubject: Re: Invoice 42\r\nIn-Reply-To: <orig-42@client.example>\r\nContent-Type: text/plain\r\n\r\nWeb reply\r\n";
+    let fresh = "From: pat@example.com\r\nTo: x@y.example\r\nSubject: Hello\r\nContent-Type: text/plain\r\n\r\nWeb new\r\n";
+    let (r, n) = env.rt.block_on(async {
+        let r = env.me.provider.create_draft(&DraftContent { rfc822: reply.as_bytes().to_vec(), thread_id: None }).await.unwrap();
+        let n = env.me.provider.create_draft(&DraftContent { rfc822: fresh.as_bytes().to_vec(), thread_id: None }).await.unwrap();
+        (r, n)
+    });
+    env.eng.borrow_mut().sync_drafts();
+    env.pump();
+    let mut w = env.window();
+    w.go(View::Drafts);
+    w.run_arg("riffle.draft.open", Some(&r.provider_draft_id));
+    let host = w.compose.as_ref().expect("inline");
+    assert_eq!(host.placement, Placement::Inline);
+    assert_eq!(host.draft.reply_to, Some(ThreadId::new("t1")));
+    assert_eq!(host.draft.body.text, "Web reply");
+    w.run_arg("riffle.draft.open", Some(&n.provider_draft_id));
+    assert!(w.requests.iter().any(|r| matches!(r, Request::OpenCompose(_))), "compose window");
+    let cw = env.compose_window(&mut w);
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "Web new");
+    // Choosing either again focuses the open composer.
+    w.run_arg("riffle.draft.open", Some(&n.provider_draft_id));
+    assert!(!w.requests.iter().any(|r| matches!(r, Request::OpenCompose(_))), "not opened twice");
+    assert_eq!(env.eng.borrow().focus_requests.len(), 1);
+    w.focus = Pane::List;
+    w.run_arg("riffle.draft.open", Some(&r.provider_draft_id));
+    assert_eq!(w.focus, Pane::Compose);
+}
+
+#[test]
+fn cmp_48_reply_to_own_message_addresses_original_recipients() {
+    let env = env();
+    env.original(
+        "t2",
+        "From: Deverge Billing <billing@deverge.example>
+To: Client <client@acme.example>
+Cc: pat@example.com, cfo@acme.example
+Subject: Contract
+Message-ID: <own48@deverge.example>
+Content-Type: text/plain
+
+Our invoice.
+",
+    );
+    let mut w = env.window();
+    env.select(&mut w, "t2");
+    w.run("riffle.reply");
+    let id = env.active(&w);
+    {
+        let e = env.eng.borrow();
+        let c = e.get(id).unwrap();
+        assert_eq!(compose::addr::addresses(&c.to).iter().map(|a| a.email.clone()).collect::<Vec<_>>(), vec!["client@acme.example"]);
+        assert_eq!(c.from, "billing@deverge.example");
+        assert!(c.cc.is_empty());
+    }
+    w.run("riffle.compose.discard");
+    w.run("riffle.reply_all");
+    let id = env.active(&w);
+    let e = env.eng.borrow();
+    let c = e.get(id).unwrap();
+    assert!(c.cc.contains("cfo@acme.example"), "reply all adds Cc");
+    assert_eq!(c.from, "billing@deverge.example");
+}
+
+#[test]
+fn cmp_50_mailto_prefills_and_never_sends() {
+    let env = env();
+    let mut w = env.window();
+    w.run_arg("riffle.mailto", Some("mailto:a@x.com?subject=Hi&body=Test&from=evil@x.com&in-reply-to=%3Cx%40y%3E"));
+    let cw = env.compose_window(&mut w);
+    assert_eq!(cw.kind, WindowKind::Compose);
+    let id = env.active(&cw);
+    {
+        let e = env.eng.borrow();
+        let c = e.get(id).unwrap();
+        assert_eq!(c.to, "a@x.com");
+        assert_eq!(c.subject, "Hi");
+        assert_eq!(c.body, "Test");
+        assert_eq!(c.from, "pat@example.com", "From stays the default account");
+        assert!(c.in_reply_to.is_none());
+    }
+    env.advance(60_000);
+    w.run("riffle.compose.tick");
+    env.pump();
+    assert!(env.sent(&env.me).is_empty());
+    assert!(env.eng.borrow().sends.is_empty(), "no Outbox entry");
+    // Cc, Bcc and percent-decoding.
+    w.run_arg("riffle.mailto", Some("mailto:?to=b%40x.com&cc=c@x.com&bcc=d@x.com&subject=A%20B"));
+    let cw2 = env.compose_window(&mut w);
+    let id2 = env.active(&cw2);
+    let e = env.eng.borrow();
+    let c = e.get(id2).unwrap();
+    assert_eq!((c.to.as_str(), c.cc.as_str(), c.bcc.as_str(), c.subject.as_str()), ("b@x.com", "c@x.com", "d@x.com", "A B"));
+}
+
+#[test]
+fn cmp_51_spelling_underlines_and_replaces_skipping_urls() {
+    use riffle_app::platform::spelling::WordList;
+    let env = env();
+    let mut w = env.window();
+    w.run("riffle.compose");
+    let mut cw = env.compose_window(&mut w);
+    env.type_body(&mut cw, "I recieve mail at https://x.example/recieve and `recieve`");
+    let body = cw.compose.as_ref().unwrap().draft.body.text.clone();
+    let start = std::time::Instant::now();
+    let marks = compose::spell::check(&WordList::default(), &body, true);
+    assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(marks.len(), 1, "the URL and code span are not underlined");
+    assert_eq!(&body[marks[0].range.clone()], "recieve");
+    assert_eq!(marks[0].suggestions, vec!["receive"]);
+    let arg = format!("{}:{}:receive", marks[0].range.start, marks[0].range.end);
+    cw.run_arg("riffle.compose.spelling", Some(&arg));
+    assert_eq!(cw.compose.as_ref().unwrap().draft.body.text, "I receive mail at https://x.example/recieve and `recieve`");
+    assert!(compose::spell::check(&WordList::default(), "write to recieve@x.example", true).is_empty(), "addresses skipped");
+}
+
+#[test]
+fn win_12_card_composer_closes_on_esc() {
+    let env = env();
+    let mut w = env.window();
+    w.full_screen = true;
+    w.run("riffle.compose");
+    assert_eq!(w.compose.as_ref().unwrap().placement, Placement::Card);
+    env.type_body(&mut w, "card text");
+    w.run("riffle.compose.close"); // Esc
+    assert!(w.compose.is_none(), "Esc closes the card");
+    env.pump();
+    assert_eq!(env.drafts(&env.me).len(), 1, "closing saved the draft");
+}
+
+/// The app's executor path: provider calls run as `Send` futures on a tokio
+/// multi-thread runtime (as `integration::spawn` does) and their results
+/// are applied back on the UI thread.
+#[test]
+fn cmp_09_drafts_save_through_spawned_executor() {
+    let env = env();
+    let mut w = env.window();
+    env.select(&mut w, "t3");
+    w.run("riffle.reply");
+    env.type_body(&mut w, "Via the executor");
+    loop {
+        let futs = compose::job_futures(&env.eng);
+        if futs.is_empty() {
+            break;
+        }
+        for f in futs {
+            let done = env.rt.block_on(env.rt.spawn(f)).unwrap();
+            if let Some(d) = done {
+                env.eng.borrow_mut().apply(d);
+            }
+        }
+    }
+    let d = env.drafts(&env.me);
+    assert_eq!(d.len(), 1);
+    assert!(text_part(&d[0].1).starts_with("Via the executor"));
+}

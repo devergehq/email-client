@@ -1,0 +1,1142 @@
+//! The compose engine: one per set of windows (it lives beside the shell's
+//! `Shared`). It owns every composer, the draft writes, the undo-send holds,
+//! the Outbox and the signature cache. Provider calls are queued as
+//! [`Job`]s and run by [`pump`], so the engine itself is synchronous and
+//! testable step by step.
+
+use super::composer::{Composer, ComposerId, Conflict, Field, Kind, SigState};
+use super::identity::{subject, AccountIdentity, Identities};
+use super::original::{Attachment, Original};
+use super::store::{MemoryStore, SendState, SendStore, Snapshot, StoredSend};
+use super::{addr, contacts::ContactBook, mime, quote};
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::{HumanCaller, OutgoingMessage, SendError, SendProvider, SendReceipt};
+use riffle_provider::model::{Draft as ProviderDraft, DraftContent, SendAsAlias};
+use riffle_provider::{Provider, ProviderError};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub type EngineRef = Rc<RefCell<ComposeEngine>>;
+
+/// Gmail's limit on an encoded message (05 L4).
+pub const GMAIL_LIMIT: u64 = 25 * 1024 * 1024;
+/// Autosave after typing stops (05 D4).
+pub const AUTOSAVE_MS: i64 = 2_000;
+/// Held sends overdue by more than this are not sent automatically (05 D5, L2).
+pub const OVERDUE_MS: i64 = 15 * 60 * 1000;
+/// "Send Now and Quit" waits this long for the provider.
+pub const QUIT_WAIT_MS: i64 = 10_000;
+
+/// How compose reaches one account's provider: drafts and send-as through
+/// the `Provider` trait, sending through riffle-send's `SendProvider`.
+#[derive(Clone)]
+pub struct Backend {
+    pub drafts: Arc<dyn Provider>,
+    pub send: Arc<dyn SendProvider>,
+}
+
+/// Compose settings (12 "Signatures & Compose").
+#[derive(Clone, Debug)]
+pub struct ComposeSettings {
+    /// Undo-send window in seconds: 0 (Off), 5, 10, 20 or 30 (REQ-CMP-28).
+    pub undo_secs: u32,
+    /// *Default account for new mail* in the unified view (05 D6).
+    pub default_account: Option<AccountId>,
+    pub spellcheck: bool,
+}
+
+impl Default for ComposeSettings {
+    fn default() -> Self {
+        ComposeSettings { undo_secs: 10, default_account: None, spellcheck: true }
+    }
+}
+
+#[derive(Debug)]
+pub enum Job {
+    SaveDraft { composer: ComposerId, account: AccountId, draft: Option<String>, content: DraftContent, rev: u64 },
+    DeleteDraft { account: AccountId, draft: String },
+    Send { key: String, account: AccountId, msg: OutgoingMessage },
+    ListSendAs { account: AccountId },
+    ListDrafts { account: AccountId },
+}
+
+#[derive(Debug)]
+pub enum Done {
+    DraftSaved { composer: ComposerId, account: AccountId, rev: u64, result: Result<ProviderDraft, ProviderError> },
+    DraftDeleted { account: AccountId, draft: String, result: Result<(), ProviderError> },
+    Sent { key: String, result: Result<SendReceipt, SendError> },
+    SendAs { account: AccountId, result: Result<Vec<SendAsAlias>, ProviderError> },
+    Drafts { account: AccountId, result: Result<Vec<(ProviderDraft, Vec<u8>)>, ProviderError> },
+}
+
+/// A draft known at the provider, for the Drafts view and remote edits (REQ-CMP-10/47).
+#[derive(Clone, Debug)]
+pub struct KnownDraft {
+    pub account: AccountId,
+    pub draft: String,
+    pub message: String,
+    pub thread: Option<String>,
+    pub raw: Vec<u8>,
+}
+
+/// The quit confirmation while a send is held (REQ-CMP-38).
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuitState {
+    Asking,
+    /// Waiting for the provider until this time, then quitting.
+    Sending { until_ms: i64 },
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PickerKind {
+    From,
+    Recipients,
+}
+
+/// The From picker or recipient suggestions, opened in a composer.
+#[derive(Clone, Debug)]
+pub struct Picker {
+    pub composer: ComposerId,
+    pub kind: PickerKind,
+    pub index: usize,
+}
+
+pub struct ComposeEngine {
+    pub identities: Identities,
+    pub backends: HashMap<AccountId, Backend>,
+    pub composers: BTreeMap<ComposerId, Composer>,
+    next_id: u64,
+    /// Composers waiting for the compose window that will show them.
+    pub unclaimed: VecDeque<ComposerId>,
+    /// Inline drafts left in a thread (REQ-CMP-04).
+    pub parked: HashMap<ThreadId, ComposerId>,
+    /// Raw bytes of synced messages, by message id (reader/sync fill this).
+    pub originals: HashMap<MessageId, Vec<u8>>,
+    /// Text selected in the reader when R/A/F is pressed (REQ-CMP-21).
+    pub reader_selection: Option<String>,
+    pub sends: Vec<StoredSend>,
+    store: Box<dyn SendStore>,
+    /// Composers of sends in their hold, to reopen on Undo.
+    held: HashMap<String, Composer>,
+    /// Discarded drafts, kept while their undo entry lives (05 D4).
+    discarded: HashMap<String, Composer>,
+    pub known_drafts: Vec<KnownDraft>,
+    pub settings: ComposeSettings,
+    pub online: bool,
+    pub picker: Option<Picker>,
+    pub quit: Option<QuitState>,
+    pub jobs: Vec<Job>,
+    /// A compose window to bring forward instead of opening a second copy.
+    pub focus_requests: Vec<ComposerId>,
+    /// Errors to show (failed provider writes).
+    pub notices: Vec<String>,
+    /// Composers whose surface was closed (their draft is saved).
+    pub closed: std::collections::HashSet<ComposerId>,
+    /// Holds left from the last run were looked at (REQ-CMP-40).
+    pub recovered: bool,
+    /// The compose view should show the file picker (`Cmd-Shift-A` with no paths).
+    pub want_file_picker: bool,
+    clock: Option<i64>,
+    seq: u64,
+}
+
+impl Default for ComposeEngine {
+    fn default() -> Self {
+        ComposeEngine::with_store(Box::new(MemoryStore::default()))
+    }
+}
+
+fn snapshot(c: &Composer) -> Snapshot {
+    Snapshot {
+        from: c.from.clone(),
+        to: c.to.clone(),
+        cc: c.cc.clone(),
+        bcc: c.bcc.clone(),
+        subject: c.subject.clone(),
+        body: c.body.clone(),
+        reply_thread: c.reply_thread.as_ref().map(|t| t.to_string()),
+    }
+}
+
+impl ComposeEngine {
+    /// Use another store (the app's file store at startup). Entries it holds are loaded.
+    pub fn set_store(&mut self, store: Box<dyn SendStore>) {
+        self.sends = store.load();
+        self.store = store;
+        self.recovered = false;
+    }
+
+    pub fn with_store(store: Box<dyn SendStore>) -> ComposeEngine {
+        let sends = store.load();
+        ComposeEngine {
+            identities: Identities::default(),
+            backends: HashMap::new(),
+            composers: BTreeMap::new(),
+            next_id: 1,
+            unclaimed: VecDeque::new(),
+            parked: HashMap::new(),
+            originals: HashMap::new(),
+            reader_selection: None,
+            sends,
+            store,
+            held: HashMap::new(),
+            discarded: HashMap::new(),
+            known_drafts: vec![],
+            settings: ComposeSettings::default(),
+            online: true,
+            picker: None,
+            quit: None,
+            jobs: vec![],
+            focus_requests: vec![],
+            notices: vec![],
+            closed: Default::default(),
+            recovered: false,
+            want_file_picker: false,
+            clock: None,
+            seq: 0,
+        }
+    }
+
+    // ---------------------------------------------------------------- time
+
+    /// Milliseconds since the epoch; tests set a fixed clock.
+    pub fn now(&self) -> i64 {
+        self.clock.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0))
+    }
+
+    pub fn set_clock(&mut self, ms: i64) {
+        self.clock = Some(ms);
+    }
+
+    pub fn advance(&mut self, ms: i64) {
+        let n = self.now();
+        self.clock = Some(n + ms);
+    }
+
+    // ---------------------------------------------------------- identities
+
+    /// Keep accounts in step with the shell's account list; aliases fetched
+    /// with `users.settings.sendAs` stay (REQ-CMP-12/14).
+    pub fn sync_accounts(&mut self, accounts: &[crate::state::mailbox::AccountEntry]) {
+        let mut out = vec![];
+        for a in accounts {
+            let aliases = self.identities.account(a.id()).map(|x| x.aliases.clone()).unwrap_or_default();
+            out.push(AccountIdentity {
+                account: a.id().clone(),
+                label: a.short_label.clone(),
+                colour: a.color,
+                primary: a.account.email.clone(),
+                display_name: a.account.display_name.clone(),
+                aliases,
+            });
+        }
+        self.identities.accounts = out;
+    }
+
+    /// Fetch every account's send-as aliases and signatures (at connect,
+    /// launch and *Refresh signatures*, REQ-CMP-14).
+    pub fn refresh_signatures(&mut self) {
+        let ids: Vec<AccountId> = self.backends.keys().cloned().collect();
+        for account in ids {
+            self.jobs.push(Job::ListSendAs { account });
+        }
+    }
+
+    pub fn register(&mut self, account: AccountId, backend: Backend) {
+        self.backends.insert(account.clone(), backend);
+        self.jobs.push(Job::ListSendAs { account });
+    }
+
+    // ------------------------------------------------------------ composers
+
+    fn alloc(&mut self) -> ComposerId {
+        let id = ComposerId(self.next_id);
+        self.next_id += 1;
+        id
+    }
+
+    fn apply_alias(c: &mut Composer, al: &SendAsAlias) {
+        c.from = al.email.clone();
+        c.from_name = al.display_name.clone().filter(|n| !n.is_empty());
+        c.signature_html = al.signature_html.clone().filter(|s| !s.trim().is_empty());
+    }
+
+    /// A new message from an account's default send-as (05 D6).
+    pub fn new_message(&mut self, account: &AccountId) -> ComposerId {
+        let id = self.alloc();
+        let now = self.now();
+        let al = self.identities.account(account).map(|a| a.default_alias());
+        let mut c = Composer::new(id, Kind::New, account.clone(), al.as_ref().map(|a| a.email.clone()).unwrap_or_default(), now);
+        if let Some(al) = &al {
+            Self::apply_alias(&mut c, al);
+        }
+        self.composers.insert(id, c);
+        id
+    }
+
+    /// The original a reply quotes: its raw bytes if synced, else its metadata.
+    pub fn original(&self, m: &riffle_core::mail::Message) -> Original {
+        match self.originals.get(&m.id) {
+            Some(raw) => {
+                let mut o = Original::parse(m.account_id.clone(), m.id.clone(), m.thread_id.clone(), raw);
+                if o.from.email.is_empty() {
+                    o.from = m.from.clone();
+                }
+                o
+            }
+            None => Original::from_meta(m),
+        }
+    }
+
+    /// Reply, reply all or forward (REQ-CMP-01/05/06/07/08/11/20/21/48).
+    pub fn respond(&mut self, kind: Kind, o: &Original, selection: Option<&str>) -> ComposerId {
+        let id = self.alloc();
+        let now = self.now();
+        let (account, alias) = self.identities.reply_from(o);
+        let mut c = Composer::new(id, kind, account, alias.email.clone(), now);
+        Self::apply_alias(&mut c, &alias);
+        c.thread_onto(o);
+        c.reply_thread = Some(o.thread.clone());
+        match kind {
+            Kind::Forward => {
+                c.subject = subject("Fwd", &o.subject);
+                let q = quote::forward(o, selection);
+                c.forward_headers = q.headers(o);
+                c.quote = Some(q);
+                c.attachments = o.attachments.clone();
+            }
+            _ => {
+                let (to, cc) = self.identities.reply_recipients(o, kind == Kind::ReplyAll);
+                c.to = addr::join(&to);
+                c.cc = addr::join(&cc);
+                c.show_cc = !cc.is_empty();
+                c.subject = subject("Re", &o.subject);
+                c.quote = Some(quote::reply(o, selection));
+                c.bcc_only = kind == Kind::ReplyAll && self.identities.bcc_only(o);
+                if c.bcc_only {
+                    c.warnings.push("You received this as Bcc. Replying to everyone reveals that you were Bcc'd.".into());
+                }
+            }
+        }
+        self.composers.insert(id, c);
+        id
+    }
+
+    pub fn get(&self, id: ComposerId) -> Option<&Composer> {
+        self.composers.get(&id)
+    }
+
+    pub fn get_mut(&mut self, id: ComposerId) -> Option<&mut Composer> {
+        self.composers.get_mut(&id)
+    }
+
+    /// Record an edit (REQ-CMP-09: the provider draft is created on the first edit).
+    pub fn edited(&mut self, id: ComposerId) {
+        let now = self.now();
+        let Some(c) = self.composers.get_mut(&id) else { return };
+        c.touch(now);
+        if c.draft_id.is_none() && !c.saving && c.has_content() {
+            self.save_now(id);
+        }
+    }
+
+    /// Change From (REQ-CMP-13, REQ-CMP-15): the signature block follows the
+    /// alias; a move to another account recreates the draft there.
+    pub fn set_from(&mut self, id: ComposerId, email: &str) -> bool {
+        let Some((acc, alias)) = self.identities.owner(email).map(|(a, al)| (a.clone(), al)) else { return false };
+        let now = self.now();
+        let Some(c) = self.composers.get_mut(&id) else { return false };
+        Self::apply_alias(c, &alias);
+        if acc.account != c.account {
+            let old_account = std::mem::replace(&mut c.account, acc.account.clone());
+            if c.thread.take().is_some() {
+                c.warnings.retain(|w| !w.starts_with("Sending from"));
+                c.warnings.push(format!(
+                    "Sending from {} starts a new thread in {}'s mailbox. Recipients will still see it in the same conversation.",
+                    acc.label, acc.label
+                ));
+            }
+            if let Some(d) = c.draft_id.take() {
+                self.jobs.push(Job::DeleteDraft { account: old_account, draft: d });
+            }
+        }
+        let c = self.composers.get_mut(&id).unwrap();
+        c.touch(now);
+        self.save_now(id);
+        true
+    }
+
+    // --------------------------------------------------------------- drafts
+
+    fn content(c: &Composer, now: i64) -> DraftContent {
+        DraftContent { rfc822: mime::build(c, now / 1000), thread_id: c.thread.as_ref().map(|t| t.to_string()) }
+    }
+
+    /// Queue a provider write of this composer now (blur, close, first edit).
+    pub fn save_now(&mut self, id: ComposerId) {
+        let now = self.now();
+        let Some(c) = self.composers.get_mut(&id) else { return };
+        if !c.has_content() && c.draft_id.is_none() {
+            return;
+        }
+        if c.saving || !c.dirty() {
+            return;
+        }
+        if !self.backends.contains_key(&c.account) {
+            return;
+        }
+        c.saving = true;
+        let job = Job::SaveDraft { composer: id, account: c.account.clone(), draft: c.draft_id.clone(), content: Self::content(c, now), rev: c.rev };
+        self.jobs.push(job);
+    }
+
+    /// Debounced autosave: 2 s after typing stops (REQ-CMP-09).
+    pub fn autosave(&mut self) {
+        let now = self.now();
+        let due: Vec<ComposerId> = self
+            .composers
+            .values()
+            .filter(|c| c.dirty() && !c.saving && c.edited_at_ms.is_some_and(|t| now - t >= AUTOSAVE_MS))
+            .map(|c| c.id)
+            .collect();
+        for id in due {
+            self.save_now(id);
+        }
+    }
+
+    /// Sync the provider's drafts (REQ-CMP-10).
+    pub fn sync_drafts(&mut self) {
+        for account in self.backends.keys().cloned().collect::<Vec<_>>() {
+            self.jobs.push(Job::ListDrafts { account });
+        }
+    }
+
+    fn apply_remote(c: &mut Composer, raw: &[u8]) {
+        let (mut body, subject, to) = remote_fields(raw);
+        if let Some(sig) = c.live_signature().map(super::signature::html_to_text) {
+            if let Some(b) = body.trim_end().strip_suffix(sig.trim_end()) {
+                body = b.trim_end().to_string();
+            }
+        }
+        c.body = body;
+        c.subject = subject;
+        c.to = to;
+        c.cursor = c.cursor.min(c.body.chars().count());
+    }
+
+    /// The user chose a version after a conflict (REQ-CMP-10).
+    pub fn resolve_conflict(&mut self, id: ComposerId, keep_mine: bool) {
+        let now = self.now();
+        let Some(c) = self.composers.get_mut(&id) else { return };
+        let Some(other) = c.conflict.take() else { return };
+        if !keep_mine {
+            c.body = other.other_body;
+            c.subject = other.other_subject;
+            c.to = other.other_to;
+            c.cursor = c.body.chars().count();
+        }
+        c.touch(now);
+        self.save_now(id);
+    }
+
+    /// Discard (REQ-CMP-46): the provider draft is deleted; the composer is
+    /// kept while its undo entry lives. Returns the undo key.
+    pub fn discard(&mut self, id: ComposerId) -> Option<String> {
+        let c = self.composers.remove(&id)?;
+        self.parked.retain(|_, v| *v != id);
+        self.unclaimed.retain(|v| *v != id);
+        if let Some(d) = &c.draft_id {
+            self.jobs.push(Job::DeleteDraft { account: c.account.clone(), draft: d.clone() });
+        }
+        self.seq += 1;
+        let key = c.draft_id.clone().unwrap_or_else(|| format!("local-discard-{}", self.seq));
+        self.discarded.insert(key.clone(), c);
+        Some(key)
+    }
+
+    /// Undo a discard: recreate the provider draft with the same content.
+    pub fn restore_discard(&mut self, key: &str) -> Option<ComposerId> {
+        let mut c = self.discarded.remove(key)?;
+        let now = self.now();
+        c.draft_id = None;
+        c.saving = false;
+        c.touch(now);
+        let id = c.id;
+        self.composers.insert(id, c);
+        self.save_now(id);
+        Some(id)
+    }
+
+    /// A discard whose undo entry is gone for good.
+    pub fn forget_discard(&mut self, key: &str) {
+        self.discarded.remove(key);
+    }
+
+    /// Open a provider draft (REQ-CMP-47). `Ok(id)` with where it belongs:
+    /// `Some(thread)` inline in that thread, `None` in a compose window.
+    /// `Err(id)` when it is already open: focus it.
+    pub fn open_draft(&mut self, draft: &str, synced_thread: impl Fn(&str, Option<&str>) -> Option<ThreadId>) -> Option<Result<(ComposerId, Option<ThreadId>), ComposerId>> {
+        if let Some(c) = self.composers.values().find(|c| c.draft_id.as_deref() == Some(draft)) {
+            let id = c.id;
+            if self.closed.remove(&id) {
+                return Some(Ok((id, c.reply_thread.clone())));
+            }
+            return Some(Err(id));
+        }
+        let k = self.known_drafts.iter().find(|k| k.draft == draft)?.clone();
+        let id = self.alloc();
+        let now = self.now();
+        let p = riffle_mime::ParsedMessage::parse(&k.raw);
+        let first = |n: &str| p.headers.iter().find(|h| h.name.eq_ignore_ascii_case(n)).map(|h| h.value.clone());
+        let from = first("From").map(|f| addr::addresses(&f).into_iter().next().map(|a| a.email).unwrap_or_default()).unwrap_or_default();
+        let mut c = Composer::new(id, Kind::New, k.account.clone(), from.clone(), now);
+        if let Some(al) = self.identities.account(&k.account).and_then(|a| a.alias(&from)) {
+            Self::apply_alias(&mut c, &al);
+        }
+        Self::apply_remote(&mut c, &k.raw);
+        c.cc = first("Cc").unwrap_or_default();
+        c.show_cc = !c.cc.is_empty();
+        c.in_reply_to = first("In-Reply-To").map(|v| v.trim().to_string());
+        c.references = first("References").map(|v| v.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
+        if let Some(mid) = first("Message-ID") {
+            c.message_id = mid.trim().to_string();
+        }
+        c.draft_id = Some(k.draft.clone());
+        // The draft body carries its signature and quote as text already.
+        c.sig = SigState::Converted;
+        let thread = synced_thread(k.thread.as_deref().unwrap_or(""), c.in_reply_to.as_deref());
+        if let Some(t) = &thread {
+            c.kind = Kind::Reply;
+            c.thread = k.thread.as_deref().map(ThreadId::new);
+            c.reply_thread = Some(t.clone());
+        }
+        self.composers.insert(id, c);
+        Some(Ok((id, thread)))
+    }
+
+    // ----------------------------------------------------------------- send
+
+    /// Why Send cannot go ahead, or must ask first (REQ-CMP-07/23/24/26).
+    /// `Err(msg)` blocks; `Ok(Some(msg))` asks once; `Ok(None)` sends.
+    pub fn preflight(&mut self, id: ComposerId) -> Result<Option<String>, String> {
+        let c = self.composers.get_mut(&id).ok_or("no composer")?;
+        if c.has_invalid_recipient() {
+            return Err("Fix the address shown in red before sending.".into());
+        }
+        if !c.has_recipient() {
+            return Err("Add a recipient before sending.".into());
+        }
+        let size = mime::build(c, 0).len() as u64;
+        if size > GMAIL_LIMIT {
+            return Err(size_line(size));
+        }
+        let confirm = |c: &mut Composer, key: &str, text: String| -> Option<String> {
+            if c.confirm_pending.as_deref() == Some(key) {
+                c.confirm_pending = None;
+                None
+            } else {
+                c.confirm_pending = Some(key.to_string());
+                Some(text)
+            }
+        };
+        if c.bcc_only {
+            if let Some(t) = confirm(c, "bcc", "You were Bcc'd on this message. Replying to all reveals that. Press ⌘↩ again to send.".into()) {
+                return Ok(Some(t));
+            }
+            c.bcc_only = false;
+        }
+        let words = ["attached", "attachment", "enclosed"];
+        let mentions = {
+            let t = format!("{} {}", c.subject, c.body).to_lowercase();
+            words.iter().any(|w| t.split(|ch: char| !ch.is_alphanumeric()).any(|x| x.starts_with(w)))
+        };
+        if mentions && c.attachments.iter().all(|a| a.inline_cid.is_some()) && c.forward_headers.is_empty() {
+            if let Some(t) = confirm(c, "attach", "You mentioned an attachment, but nothing is attached. Press ⌘↩ again to send anyway.".into()) {
+                return Ok(Some(t));
+            }
+        }
+        Ok(None)
+    }
+
+    fn persist(&mut self) {
+        if let Err(e) = self.store.save(&self.sends) {
+            self.notices.push(format!("Could not save the Outbox: {e}"));
+        }
+    }
+
+    /// Put a message into its undo-send hold (05 D5, REQ-CMP-28/38): the
+    /// entry is written to the store before this returns, so before the
+    /// toast. Returns the key and release time.
+    pub fn hold(&mut self, id: ComposerId, done_thread: Option<ThreadId>) -> Option<(String, i64)> {
+        let mut c = self.composers.remove(&id)?;
+        self.parked.retain(|_, v| *v != id);
+        let now = self.now();
+        // Pending draft writes would race the send: the draft is superseded.
+        c.saving = false;
+        self.seq += 1;
+        let key = c.draft_id.clone().unwrap_or_else(|| format!("local-{}-{}", now, self.seq));
+        let release = now + self.settings.undo_secs as i64 * 1000;
+        let entry = StoredSend {
+            key: key.clone(),
+            account: c.account.to_string(),
+            draft: c.draft_id.clone(),
+            thread: c.thread.as_ref().map(|t| t.to_string()),
+            rfc822: mime::build(&c, now / 1000),
+            release_at_ms: release,
+            state: SendState::Held,
+            done_thread: done_thread.map(|t| t.to_string()),
+            snapshot: snapshot(&c),
+            attempts: 0,
+            next_try_ms: release,
+        };
+        self.sends.push(entry);
+        self.persist();
+        self.held.insert(key.clone(), c);
+        Some((key, release))
+    }
+
+    /// Cancel a held send (REQ-CMP-29): the composer comes back unchanged.
+    pub fn cancel_hold(&mut self, key: &str) -> Option<(ComposerId, Option<ThreadId>)> {
+        let pos = self.sends.iter().position(|s| s.key == key && s.state == SendState::Held)?;
+        let s = self.sends.remove(pos);
+        self.persist();
+        let c = self.held.remove(key).unwrap_or_else(|| self.from_snapshot(&s));
+        let id = c.id;
+        self.closed.remove(&id);
+        self.composers.insert(id, c);
+        Some((id, s.done_thread.as_deref().map(ThreadId::new)))
+    }
+
+    fn from_snapshot(&mut self, s: &StoredSend) -> Composer {
+        let id = self.alloc();
+        let now = self.now();
+        let mut c = Composer::new(id, Kind::New, AccountId::new(s.account.clone()), s.snapshot.from.clone(), now);
+        c.to = s.snapshot.to.clone();
+        c.cc = s.snapshot.cc.clone();
+        c.bcc = s.snapshot.bcc.clone();
+        c.subject = s.snapshot.subject.clone();
+        c.body = s.snapshot.body.clone();
+        c.cursor = c.body.chars().count();
+        c.draft_id = s.draft.clone();
+        c.thread = s.thread.as_deref().map(ThreadId::new);
+        c.reply_thread = s.snapshot.reply_thread.as_deref().map(ThreadId::new);
+        c.sig = SigState::Converted;
+        c
+    }
+
+    pub fn held_keys(&self) -> Vec<String> {
+        self.sends.iter().filter(|s| s.state == SendState::Held).map(|s| s.key.clone()).collect()
+    }
+
+    /// Release every hold that has expired (or all of them for Send Now and
+    /// Quit). Returns the released keys, whose undo entries leave the stack.
+    pub fn release_due(&mut self, all: bool) -> Vec<String> {
+        let now = self.now();
+        let mut out = vec![];
+        for i in 0..self.sends.len() {
+            let s = &self.sends[i];
+            let due = match &s.state {
+                SendState::Held => all || s.release_at_ms <= now,
+                SendState::Queued { .. } => self.online && s.next_try_ms <= now,
+                _ => false,
+            };
+            if due {
+                let s = &mut self.sends[i];
+                if s.state == SendState::Held {
+                    out.push(s.key.clone());
+                }
+                s.state = SendState::Sending;
+                s.attempts += 1;
+                let msg = OutgoingMessage {
+                    account: AccountId::new(s.account.clone()),
+                    // Riffle sends the frozen bytes; the draft is deleted after.
+                    draft: None,
+                    thread: s.thread.as_deref().map(ThreadId::new),
+                    rfc822: s.rfc822.clone(),
+                };
+                self.jobs.push(Job::Send { key: s.key.clone(), account: msg.account.clone(), msg });
+            }
+        }
+        for k in &out {
+            self.held.remove(k);
+        }
+        if !out.is_empty() || self.sends.iter().any(|s| s.state == SendState::Sending) {
+            self.persist();
+        }
+        out
+    }
+
+    /// At launch or wake (REQ-CMP-40): overdue holds at most 15 minutes late
+    /// go at once; later ones wait for *Send now*, *Edit* or *Discard*.
+    /// Holds still in the future resume (their keys are returned so the
+    /// window can put them back on the undo stack).
+    pub fn recover(&mut self) -> Vec<(String, AccountId, i64)> {
+        self.recovered = true;
+        let now = self.now();
+        let mut resume = vec![];
+        for s in &mut self.sends {
+            match s.state {
+                SendState::Held | SendState::Sending => {
+                    if s.release_at_ms > now {
+                        s.state = SendState::Held;
+                        resume.push((s.key.clone(), AccountId::new(s.account.clone()), s.release_at_ms));
+                    } else if now - s.release_at_ms > OVERDUE_MS {
+                        s.state = SendState::Overdue;
+                    } else {
+                        s.state = SendState::Held;
+                        s.release_at_ms = now;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.persist();
+        self.release_due(false);
+        resume
+    }
+
+    /// The overdue prompt's answers.
+    pub fn overdue(&mut self, key: &str, choice: &str) -> Option<ComposerId> {
+        let pos = self.sends.iter().position(|s| s.key == key && s.state == SendState::Overdue)?;
+        match choice {
+            "send_now" => {
+                let now = self.now();
+                let s = &mut self.sends[pos];
+                s.state = SendState::Held;
+                s.release_at_ms = now;
+                self.release_due(false);
+                None
+            }
+            "edit" => {
+                let s = self.sends.remove(pos);
+                self.persist();
+                let c = self.from_snapshot(&s);
+                let id = c.id;
+                self.composers.insert(id, c);
+                Some(id)
+            }
+            _ => {
+                self.sends.remove(pos);
+                self.persist();
+                None
+            }
+        }
+    }
+
+    /// What the Outbox view lists: (subject line, status text) (REQ-CMP-31).
+    pub fn outbox(&self) -> Vec<(String, String)> {
+        self.sends
+            .iter()
+            .filter(|s| !matches!(s.state, SendState::Held))
+            .map(|s| {
+                let status = match &s.state {
+                    SendState::Queued { error } if error.starts_with("Offline") => error.clone(),
+                    SendState::Queued { error } => format!("Not sent — {error}"),
+                    SendState::Sending => "Sending…".into(),
+                    SendState::Overdue => "Overdue — Send now, Edit or Discard".into(),
+                    SendState::Held => String::new(),
+                };
+                (s.snapshot.subject.clone(), status)
+            })
+            .collect()
+    }
+
+    pub fn set_online(&mut self, online: bool) {
+        self.online = online;
+        if online {
+            let now = self.now();
+            for s in &mut self.sends {
+                if matches!(s.state, SendState::Queued { .. }) {
+                    s.next_try_ms = now;
+                }
+            }
+            self.release_due(false);
+        }
+    }
+
+    // ----------------------------------------------------------------- jobs
+
+    pub fn take_jobs(&mut self) -> Vec<Job> {
+        std::mem::take(&mut self.jobs)
+    }
+
+    /// Apply a finished provider call.
+    pub fn apply(&mut self, done: Done) {
+        match done {
+            Done::DraftSaved { composer, account, rev, result } => {
+                let now = self.now();
+                let Some(c) = self.composers.get_mut(&composer) else {
+                    // Sent or discarded meanwhile: a draft created now is orphaned.
+                    if let Ok(d) = result {
+                        let still_needed = self.discarded.values().any(|c| c.id == composer);
+                        if let Some(c) = self.discarded.values_mut().find(|c| c.id == composer) {
+                            c.draft_id = Some(d.provider_draft_id.clone());
+                        }
+                        if !still_needed {
+                            self.jobs.push(Job::DeleteDraft { account, draft: d.provider_draft_id });
+                        }
+                    }
+                    return;
+                };
+                c.saving = false;
+                match result {
+                    Ok(d) => {
+                        if c.account != account {
+                            // Moved meanwhile: drop the copy in the old account.
+                            self.jobs.push(Job::DeleteDraft { account, draft: d.provider_draft_id });
+                            return;
+                        }
+                        c.draft_id = Some(d.provider_draft_id.clone());
+                        c.saved_rev = c.saved_rev.max(rev);
+                        let known = KnownDraft { account, draft: d.provider_draft_id.clone(), message: d.provider_message_id.clone(), thread: d.thread_id.clone(), raw: Self::content(c, now).rfc822 };
+                        self.known_drafts.retain(|k| k.draft != known.draft);
+                        self.known_drafts.push(known);
+                        let id = c.id;
+                        if self.composers[&id].dirty() {
+                            let c = self.composers.get_mut(&id).unwrap();
+                            c.edited_at_ms = c.edited_at_ms.or(Some(now));
+                            // Typing stopped long enough ago: don't wait for the next tick.
+                            if c.edited_at_ms.is_some_and(|t| now - t >= AUTOSAVE_MS) {
+                                self.save_now(id);
+                            }
+                        }
+                    }
+                    Err(ProviderError::NotFound) if c.draft_id.is_some() => {
+                        // Deleted elsewhere: recreate on the next save.
+                        c.draft_id = None;
+                    }
+                    Err(e) => self.notices.push(format!("Draft not saved: {e}")),
+                }
+            }
+            Done::DraftDeleted { draft, result, .. } => {
+                self.known_drafts.retain(|k| k.draft != draft);
+                if let Err(e) = result {
+                    if e != ProviderError::NotFound {
+                        self.notices.push(format!("Draft not deleted: {e}"));
+                    }
+                }
+            }
+            Done::Sent { key, result } => {
+                let now = self.now();
+                let Some(pos) = self.sends.iter().position(|s| s.key == key) else { return };
+                match result {
+                    Ok(_) => {
+                        let s = self.sends.remove(pos);
+                        if let Some(d) = s.draft {
+                            self.jobs.push(Job::DeleteDraft { account: AccountId::new(s.account), draft: d });
+                        }
+                    }
+                    Err(e) => {
+                        let s = &mut self.sends[pos];
+                        let error = match &e {
+                            SendError::Transient(m) if !self.online || m.starts_with("network") => "Offline — will send".to_string(),
+                            SendError::Transient(m) => format!("{m} — will retry"),
+                            SendError::AuthExpired => "Sign in again to send".to_string(),
+                            SendError::Rejected(m) => m.clone(),
+                        };
+                        s.state = SendState::Queued { error };
+                        // Backoff: 30 s doubling, at most 15 minutes (REQ-CMP-31).
+                        let delay = (30_000i64 << s.attempts.min(5)).min(15 * 60 * 1000);
+                        s.next_try_ms = now + delay;
+                        if matches!(e, SendError::Transient(_)) && e.to_string().contains("network") {
+                            self.online = false;
+                        }
+                    }
+                }
+                self.persist();
+                if let Some(QuitState::Sending { .. }) = self.quit {
+                    if !self.sends.iter().any(|s| s.state == SendState::Sending) {
+                        self.quit = Some(QuitState::Ready);
+                    }
+                }
+            }
+            Done::SendAs { account, result } => match result {
+                Ok(aliases) => {
+                    if let Some(a) = self.identities.account_mut(&account) {
+                        a.aliases = aliases;
+                    }
+                    // Open composers on an untouched signature show the new one.
+                    let ids: Vec<ComposerId> = self.composers.keys().copied().collect();
+                    for id in ids {
+                        let al = {
+                            let c = &self.composers[&id];
+                            self.identities.account(&c.account).and_then(|a| a.alias(&c.from))
+                        };
+                        if let (Some(al), Some(c)) = (al, self.composers.get_mut(&id)) {
+                            if c.account == account {
+                                c.signature_html = al.signature_html.filter(|s| !s.trim().is_empty());
+                            }
+                        }
+                    }
+                }
+                Err(e) => self.notices.push(format!("Signatures not refreshed: {e}")),
+            },
+            Done::Drafts { account, result } => {
+                let Ok(list) = result else { return };
+                let mut known: Vec<KnownDraft> = self.known_drafts.iter().filter(|k| k.account != account).cloned().collect();
+                for (d, raw) in list {
+                    let prev = self.known_drafts.iter().find(|k| k.draft == d.provider_draft_id);
+                    // Gmail mints a new message id per update; compare content too.
+                    let changed = prev.is_some_and(|p| p.message != d.provider_message_id || remote_fields(&p.raw) != remote_fields(&raw));
+                    if changed {
+                        if let Some(c) = self.composers.values_mut().find(|c| c.draft_id.as_deref() == Some(d.provider_draft_id.as_str())) {
+                            if c.dirty() || c.saving {
+                                let (body, subject, to) = remote_fields(&raw);
+                                c.conflict = Some(Conflict { other_body: body, other_subject: subject, other_to: to });
+                            } else {
+                                Self::apply_remote(c, &raw);
+                            }
+                        }
+                    }
+                    known.push(KnownDraft { account: account.clone(), draft: d.provider_draft_id, message: d.provider_message_id, thread: d.thread_id, raw });
+                }
+                self.known_drafts = known;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- mailto
+
+    /// A `mailto:` URL (RFC 6068, REQ-CMP-50): To, Cc, Bcc, Subject and Body
+    /// only; From is the default account for new mail; nothing is sent.
+    pub fn mailto(&mut self, url: &str, default_account: &AccountId) -> Option<ComposerId> {
+        let rest = url.strip_prefix("mailto:").or_else(|| url.strip_prefix("MAILTO:"))?;
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let id = self.new_message(default_account);
+        let c = self.composers.get_mut(&id).unwrap();
+        let mut to: Vec<String> = vec![];
+        let p = pct_decode(path);
+        if !p.is_empty() {
+            to.push(p);
+        }
+        for kv in query.split('&').filter(|s| !s.is_empty()) {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            let v = pct_decode(v);
+            match k.to_ascii_lowercase().as_str() {
+                "to" => to.push(v),
+                "cc" => {
+                    c.cc = v;
+                    c.show_cc = true;
+                }
+                "bcc" => {
+                    c.bcc = v;
+                    c.show_bcc = true;
+                }
+                "subject" => c.subject = v,
+                "body" => {
+                    c.body = v.replace("\r\n", "\n");
+                    c.cursor = 0;
+                }
+                _ => {} // from, in-reply-to, attachments …: ignored (05 D10)
+            }
+        }
+        c.to = to.join(", ");
+        Some(id)
+    }
+
+    // ---------------------------------------------------------- attachments
+
+    pub fn attach(&mut self, id: ComposerId, a: Attachment) {
+        let now = self.now();
+        if let Some(c) = self.composers.get_mut(&id) {
+            c.attachments.push(a);
+            c.touch(now);
+        }
+    }
+
+    /// Paste an image: an inline `cid:` part at the cursor (REQ-CMP-22).
+    pub fn paste_image(&mut self, id: ComposerId, mime: &str, bytes: Vec<u8>) -> Option<String> {
+        let now = self.now();
+        self.seq += 1;
+        let cid = format!("riffle-{}-{}@riffle", now, self.seq);
+        let c = self.composers.get_mut(&id)?;
+        let tag = format!("![image](cid:{cid})");
+        let b = c.body.char_indices().nth(c.cursor).map(|(b, _)| b).unwrap_or(c.body.len());
+        c.body.insert_str(b, &tag);
+        c.cursor += tag.chars().count();
+        let ext = mime.split('/').nth(1).unwrap_or("png");
+        c.attachments.push(Attachment { name: format!("image.{ext}"), mime: mime.to_string(), bytes, inline_cid: Some(cid.clone()) });
+        c.touch(now);
+        Some(cid)
+    }
+
+    pub fn contacts(&self, mailbox: &crate::state::mailbox::Mailbox) -> ContactBook {
+        ContactBook::build(mailbox.messages.values(), |e| self.identities.is_mine(e))
+    }
+
+    pub fn composer_for_draft(&self, draft: &str) -> Option<ComposerId> {
+        self.composers.values().find(|c| c.draft_id.as_deref() == Some(draft)).map(|c| c.id)
+    }
+
+    pub fn field_focus(&mut self, id: ComposerId, f: Field) {
+        if let Some(c) = self.composers.get_mut(&id) {
+            c.field = f;
+            match f {
+                Field::Cc => c.show_cc = true,
+                Field::Bcc => c.show_bcc = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// "27 MB of 25 MB limit" (REQ-CMP-23).
+pub fn size_line(bytes: u64) -> String {
+    let mb = (bytes as f64 / (1024.0 * 1024.0)).round() as u64;
+    format!("{mb} MB of {} MB limit", GMAIL_LIMIT / (1024 * 1024))
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Body text, subject and To of a raw draft.
+/// The text a person wrote, without what compose adds when it builds the
+/// plain part: the `-- ` signature block, a forward header block, a reply
+/// attribution and its `> ` quote.
+pub fn strip_added(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    let lines: Vec<&str> = text.lines().collect();
+    let mut end = lines.len();
+    for (i, l) in lines.iter().enumerate() {
+        let quote_follows = lines.get(i + 1).is_some_and(|n| n.starts_with('>'));
+        if *l == "-- " || l.starts_with("---------- Forwarded message") || (l.ends_with("wrote:") && quote_follows) {
+            end = i;
+            break;
+        }
+    }
+    lines[..end].join("\n").trim_end().to_string()
+}
+
+pub fn remote_fields(raw: &[u8]) -> (String, String, String) {
+    let p = riffle_mime::ParsedMessage::parse(raw);
+    let body = p.text_bodies.first().map(|t| strip_added(&t.text)).unwrap_or_default();
+    let to = p.headers.iter().find(|h| h.name.eq_ignore_ascii_case("To")).map(|h| h.value.clone()).unwrap_or_default();
+    (body, p.subject.unwrap_or_default(), to)
+}
+
+// ------------------------------------------------------------------ pump
+
+static HUMAN: std::sync::OnceLock<HumanCaller> = std::sync::OnceLock::new();
+
+/// riffle-app's startup hands the process's one `HumanCaller` to compose
+/// (decisions D119). Sends need it; without it they wait in the Outbox.
+pub fn install_human(h: HumanCaller) {
+    let _ = HUMAN.set(h);
+}
+
+pub fn human() -> Option<&'static HumanCaller> {
+    HUMAN.get()
+}
+
+async fn run_job(job: Job, backends: &HashMap<AccountId, Backend>) -> Option<Done> {
+    let missing = || ProviderError::Protocol("account has no provider".into());
+    Some(match job {
+        Job::SaveDraft { composer, account, draft, content, rev } => {
+            let result = match backends.get(&account) {
+                None => Err(missing()),
+                Some(b) => match &draft {
+                    Some(d) => b.drafts.update_draft(d, &content).await,
+                    None => b.drafts.create_draft(&content).await,
+                },
+            };
+            Done::DraftSaved { composer, account, rev, result }
+        }
+        Job::DeleteDraft { account, draft } => {
+            let result = match backends.get(&account) {
+                None => Err(missing()),
+                Some(b) => b.drafts.delete_draft(&draft).await,
+            };
+            Done::DraftDeleted { account, draft, result }
+        }
+        Job::Send { key, account, msg } => {
+            let result = match (backends.get(&account), human()) {
+                (Some(b), Some(h)) => riffle_core::send(h, b.send.as_ref(), msg).await,
+                (None, _) => Err(SendError::Rejected("this account cannot send".into())),
+                (_, None) => Err(SendError::Transient("waiting for the app to start".into())),
+            };
+            Done::Sent { key, result }
+        }
+        Job::ListSendAs { account } => {
+            let result = match backends.get(&account) {
+                None => Err(missing()),
+                Some(b) => b.drafts.list_send_as().await,
+            };
+            Done::SendAs { account, result }
+        }
+        Job::ListDrafts { account } => {
+            let result = match backends.get(&account) {
+                None => Err(missing()),
+                Some(b) => {
+                    let mut out = vec![];
+                    match b.drafts.list_drafts().await {
+                        Ok(list) => {
+                            for d in list {
+                                let raw = b.drafts.get_raw(&d.provider_message_id).await.unwrap_or_default();
+                                out.push((d, raw));
+                            }
+                            Ok(out)
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
+            };
+            Done::Drafts { account, result }
+        }
+    })
+}
+
+/// One queued provider call, owned and `Send`, for the app's tokio
+/// executor (`integration::spawn`). Apply its result on the UI thread with
+/// `engine.borrow_mut().apply(done)`, then hand any new jobs over again.
+pub type JobFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Option<Done>> + Send + 'static>>;
+
+/// Take every queued provider call as an independent future.
+pub fn job_futures(engine: &EngineRef) -> Vec<JobFuture> {
+    let (jobs, backends) = {
+        let mut e = engine.borrow_mut();
+        (e.take_jobs(), Arc::new(e.backends.clone()))
+    };
+    jobs.into_iter()
+        .map(|j| {
+            let b = backends.clone();
+            Box::pin(async move { run_job(j, &b).await }) as JobFuture
+        })
+        .collect()
+}
+
+/// Run queued provider calls until none remain. Never holds the engine
+/// borrowed across an await.
+pub async fn pump(engine: &EngineRef) {
+    loop {
+        let (jobs, backends) = {
+            let mut e = engine.borrow_mut();
+            (e.take_jobs(), e.backends.clone())
+        };
+        if jobs.is_empty() {
+            break;
+        }
+        for j in jobs {
+            if let Some(done) = run_job(j, &backends).await {
+                engine.borrow_mut().apply(done);
+            }
+        }
+    }
+}
