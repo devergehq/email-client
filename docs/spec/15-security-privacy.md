@@ -297,7 +297,7 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
   - AGT should add read auditing (REQ-SEC-31), read rate limits (REQ-SEC-33) and the network-tools warning (REQ-SEC-32).
   - The stdio relay's token sources and the ban on argv (REQ-SEC-34) bind REQ-AGT-02.
   - The transports in AGT's table match D6 and decisions.md D30, and SEC owns them.
-  - Batch size is 100 IDs per call (REQ-AGT-14 and REQ-SEC-22 agree).
+  - Batch size is `mcp.max_batch` (1–100, default 50) under 08's fixed 100-ID ceiling (D56). REQ-SEC-22's 100 is that ceiling (REQ-AGT-14 and REQ-SEC-22 agree).
 - **`03-inbox-triage.md`:** a lowered class (an `ai/class/*` below critical, `riffle/muted`, `riffle/screened-out`) on a Critical message from an agent is queued, never applied (REQ-SEC-22). This backs TRI-12's promise that Critical mail cannot be buried.
 - **`04-reading-rendering.md`:**
   - (1) Only the provider verdict anchored on the provider's boundary hop is trusted: the topmost `Received` by the boundary host in 02's "Provider trust boundaries" table, read top-down past the provider's internal hops (D4, REQ-SEC-13, decisions.md D48). REQ-RDR-21 anchors on that boundary hop as 02's REQ-PRV-38 "Provider trust boundaries" table defines it, with the same ARC rule as REQ-SEC-13: for Google the provider ARC set above the hop, or else the header directly below it; for Microsoft the topmost header above the hop, or else the provider ARC set above it. Every other header is shown under "Claimed by sender" and never as the result (decisions.md D46, D62), which matches RDR.
