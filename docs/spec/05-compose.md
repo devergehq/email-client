@@ -2,7 +2,7 @@
 
 Writing mail in Riffle: new messages, reply, reply-all, forward, drafts, signatures per alias, choosing the From address, send and undo-send, send-later, Markdown compose, quoting, attachments while composing, recipient autocomplete across accounts, and the review flow for drafts written by agents.
 
-Related: shortcuts in `09-keyboard-commands.md` (KEY), compose window geometry in `10-window-layout.md` (WIN), attachment handling in depth in `06-attachments.md` (ATT), the MCP `create_draft` tool in `08-agents-mcp.md` (AGT), provider tiers in `02-accounts-providers.md` (PRV), signature and compose settings in `12-settings.md` (SET).
+Related: every key binding is owned by `09-keyboard-commands.md` (KEY, decisions.md D29); keys quoted here are for readability and follow 09's table. Also compose window geometry in `10-window-layout.md` (WIN), attachment handling in depth in `06-attachments.md` (ATT), the MCP `create_draft` tool in `08-agents-mcp.md` (AGT), provider tiers in `02-accounts-providers.md` (PRV), signature and compose settings in `12-settings.md` (SET).
 
 ## Context
 
@@ -13,7 +13,7 @@ Patrick's mail is mostly machine mail. He keeps conversations in chat apps, so c
 - **Consistent with Gmail.** Apple Mail ignores Gmail signatures, which is one of the stated pain points. Riffle uses the signature Gmail holds for each send-as alias. Drafts are Gmail drafts, so the Gmail iOS app sees them.
 - **Safe with agents.** Agents may draft. Only a human, inside a compose view that shows the whole message, can send. VISION.md states this as a principle: Riffle has no code path that lets an agent send.
 
-v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Graph, IMAP/SMTP or JMAP differ, this file states the equivalent so the `Provider` trait has the right shape from the start.
+v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Graph, IMAP/SMTP or JMAP differ, this file states the equivalent (D9) so the `Provider` trait has the right shape from the start.
 
 ## Behaviour overview
 
@@ -27,7 +27,10 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 | Send | either | `Cmd-Enter` | Held for the undo window, then sent |
 | Send and mark done | either | `Cmd-Shift-Enter` | as Send, plus Done on the thread |
 | Send later *(Later)* | either | `Cmd-Shift-L` | Provider-dependent (see Limitations) |
-| Review agent drafts | Agent Drafts view | `G A` | Local queue until approved |
+| Discard draft | either | `Cmd-Shift-Delete` | Provider draft deleted; undoable (REQ-CMP-46) |
+| Open an existing draft | inline if it replies into a thread, else window | `Enter` in Drafts | Provider draft (REQ-CMP-47) |
+| `mailto:` link | Compose window | (system) | Provider draft once edited (REQ-CMP-50) |
+| Review agent drafts | Agent Drafts view | `G A`, then `Enter` / `I` / `Delete` / `Shift-Delete` | Local queue until approved (D8) |
 
 ## Decisions
 
@@ -59,6 +62,15 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 | IMAP/SMTP | addresses the user adds in Settings | Riffle-held signature per address |
 | JMAP | `Identity/get` | `Identity.htmlSignature` / `textSignature` |
 
+**Representation and placement** (all providers):
+
+- **HTML part:** the alias's HTML signature is passed through the same sanitiser as the reader (RDR) and inserted as `<div class="gmail_signature">`, preceded by `<br>`, after the body.
+- **Plain part, and *Plain text only*:** the signature is converted to text (block elements and `<br>` become line breaks, links become `text <url>`, images become their `alt` text or nothing) and preceded by the RFC 3676 delimiter line `-- ` (dash, dash, space), as Gmail does in plain-text mode. No HTML tag ever reaches the `text/plain` part.
+- **Position in a reply or forward:** above the quoted text, directly after the body, as Gmail's default does. The quote follows the signature.
+- **In the editor:** a read-only block under the body, rendered. It can be **removed** for this message (the block's × or the palette command *Remove Signature*, undone with `Cmd-Z`), or **converted to text** (*Convert Signature to Text*), which inserts its plain-text form into the Markdown body where it can be edited for this message only. The alias's stored signature is never changed from compose.
+- **Empty signature:** if the alias has no signature, nothing is inserted: no block, no `-- ` line, no extra blank lines.
+- **Changing From** swaps the block for the new alias's signature (REQ-CMP-15). A signature that was removed or converted stays removed for that message.
+
 **Rejected:**
 - *Riffle-only signatures for every provider.* This is the Apple Mail failure Patrick named: signatures drift from Gmail and differ between the phone and the desktop.
 - *Editing Gmail signatures from Riffle in v1.* It needs the `gmail.settings.basic` scope as well, which widens the consent screen, and Gmail's web settings already do the job. Planned for later.
@@ -67,17 +79,34 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 **Chosen:** every draft, inline or windowed, is a provider draft (Gmail `users.drafts`), created on the first keystroke and updated 2 seconds after typing stops, on blur, and on close. A draft started in Riffle can be finished in the Gmail iOS app, and the reverse. Agent drafts are the one exception (D8).
 
+**Lifecycle:**
+
+- **Open.** A draft opened from Drafts (`Enter`), from a thread row's draft marker, or created elsewhere (Gmail web, Gmail iOS) resumes in the surface that matches it: a draft that replies into a thread (it has a provider thread id shared with other messages, or `In-Reply-To` matching a synced message) opens inline at the foot of that thread in the reader; any other draft opens in a compose window. If the draft is already open in some window, that window is focused instead of opening a second copy.
+- **Discard** (`Cmd-Shift-Delete`, File › Discard Draft) closes the composer and deletes the provider draft (Gmail `drafts.delete`). Riffle keeps the draft's MIME locally for as long as its entry stays on the undo stack, and a toast offers Undo; undo recreates the provider draft with the same content and reopens it where it was.
+- **Move between accounts** (changing From to another account, REQ-CMP-13): the draft is recreated in the new account and deleted from the old one. A reply keeps `In-Reply-To` and `References`, so the recipients' clients still thread it, but it loses the provider thread id, because that thread does not exist in the other account. The composer shows a warning: "Sending from Deverge starts a new thread in Deverge's mailbox. Recipients will still see it in the same conversation."
+
 **Rejected:** *local-only drafts that are uploaded at send.* They would break the "Gmail is the source of truth" principle and lose work if the Mac dies.
 
 ### D5. Undo-send is a local hold
 
 **Chosen:** pressing Send puts the message into a local hold for the undo window (default 10 s; options Off, 5, 10, 20 and 30 s). The provider send call happens only when the hold expires. Undo within the window cancels the send and reopens the draft where it was.
 
-**Rejected:** *relying on Gmail's Undo Send.* It is a feature of the Gmail web UI. The API's `drafts.send` and `messages.send` send at once.
+**Durability.** A held message is not an in-memory timer. Pressing Send writes an Outbox entry to the local store (state `held`, the frozen MIME, the account, `release_at`) before the toast appears; the hold is that entry. When the hold expires the entry moves to `sending`, then is removed once the provider confirms. So:
+
+- **Quit during a hold (`Cmd-Q`).** The quit confirmation that 14 REQ-PLT-12 shows while an outbox send is pending offers **Send Now and Quit** (the default button), **Quit and Send at Next Launch**, and Cancel. *Send Now and Quit* ends the hold early, sends, and waits up to 10 s for the provider before quitting; a message that cannot be sent in that time (offline, provider error) stays in the Outbox and is retried at next launch. *Quit and Send at Next Launch* leaves the entry `held`.
+- **Crash, force quit, or sleep during a hold.** On the next launch, or on wake, every `held` entry whose `release_at` has passed follows the overdue rule of L2: sent at once if it is no more than 15 minutes overdue, otherwise not sent automatically, and the user is asked to *Send now*, *Edit* or *Discard*. An entry whose `release_at` has not yet passed resumes its countdown with the toast.
+- **One undo stack.** A send in its hold is an entry on the same undo stack as triage actions (03 REQ-TRI-25), so `U` (or `Cmd-Z` outside a text field) reverses the most recent action whatever its kind. If the user sends, then presses `E` on another thread, the first `U` restores that thread and leaves the send pending; a second `U`, while the hold lasts, cancels the send. When a hold expires its entry leaves the stack, because a sent message cannot be recalled.
+
+**Rejected:**
+- *Relying on Gmail's Undo Send.* It is a feature of the Gmail web UI. The API's `drafts.send` and `messages.send` send at once.
+- *Holding in memory only.* A quit, crash or sleep during the hold either drops the message silently or sends it without the user knowing.
+- *A separate undo key or stack for sends.* Two undo models for one `U` key; the user would have to know which one the last action belonged to.
 
 ### D6. From address is inferred, and always visible
 
 **Chosen:** a reply is sent from the address the original was sent to, matched in order against `Delivered-To`, `To` and `Cc` across every alias of the receiving account. If none matches, the account's default send-as is used. A new message uses the account currently in focus. In the unified view it uses the *Default account for new mail* setting. The From field is always shown, coloured with the account colour (APP), and never hidden behind a disclosure.
+
+**Replying to your own message.** When the original's `From` is one of the user's connected addresses (a follow-up from Sent, or a reply in a thread whose last message is the user's own), Riffle does what Gmail does: Reply addresses the original's `To` (and Reply all adds its `Cc`), not the user, and From is that same address, not the result of the delivered-to match, which would otherwise match nothing or match the user.
 
 **Rejected:** *always using the account default* (wrong alias on client mail); *asking every time* (slow, and people learn to click through it).
 
@@ -85,15 +114,46 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 **Chosen:** a reply quotes the original's HTML byte for byte inside a Gmail-compatible `<div class="gmail_quote">` with an attribution line ("On {date}, {name} <{addr}> wrote:"). In the editor the quote is a single collapsed block that can be expanded to read, removed whole, or cut down to a selection: if text is selected in the reader when `R`, `A` or `F` is pressed, only that selection is quoted. The quoted HTML is not editable in v1.
 
-**Rejected:** *converting the quote to Markdown so it can be edited.* That loses the sender's formatting, and a converted quote misrepresents what they wrote.
+**What travels with the quote:**
+
+- **Inline images.** Every `cid:` part that the quoted HTML references is fetched from the original and attached to the reply or forward as an inline part of `multipart/related`, with its original `Content-ID`, so the quoted HTML stays byte-identical and the recipient sees the images. Parts the quote does not reference are not carried (a cut-down quote from a selection carries only what the selection references).
+- **Plain-text originals.** If the original has no HTML part, the quote's HTML is its text, HTML-escaped, inside `<blockquote class="gmail_quote" style="white-space:pre-wrap">`. In the reply's `text/plain` part every quoted line is prefixed with `> `, whatever the original's format (for an HTML-only original, its text is derived the same way as the signature's).
+- **Remote content.** The editor and the HTML preview render the quote under the same remote-content policy as the reader (RDR, 15 SEC): remote images stay blocked unless the user has allowed that sender or message, and tracking pixels never load. Sending does not change the quoted HTML; only Riffle's own rendering is blocked.
+
+**Rejected:**
+- *Converting the quote to Markdown so it can be edited.* That loses the sender's formatting, and a converted quote misrepresents what they wrote.
+- *Rewriting `cid:` references to data URLs.* Many clients block `data:` images, and it changes the quoted bytes.
 
 ### D8. Agent drafts are held in a local review queue
 
 **Chosen:** a draft created through MCP `create_draft` goes into Riffle's Agent Drafts queue in the local store. It does not become a Gmail draft. When a human approves it, it becomes an ordinary provider draft open in compose, and the human sends it from there with the normal keys. No send action exists in the queue itself.
 
+**The queue, by keyboard** (bindings in 09's `AgentDrafts` context): `J`/`K` move between drafts; `Enter` **Approve** opens the draft as an ordinary provider draft in compose (the provider write happens only here, decisions.md D34); `I` **Edit** edits the draft in place, where it stays local and pending; `Delete` or `#` **Discard** removes it; `Shift-Delete` **Reject** asks for an optional reason in a one-line field (`Enter` confirms, `Esc` cancels) and removes it. Approve is never `Cmd-Enter`, and `Cmd-Enter` does nothing in the queue.
+
+**Outcomes** returned to the authoring agent as a `draft_reviewed` event (08 REQ-AGT-19, decisions.md D81): `approved` when the draft is approved unchanged; `edited` when it was edited in the queue or changed in compose before it was saved or sent; `discarded` for Discard, with no reason; `rejected` for Reject, carrying the reason if one was typed. Discard and Reject both leave nothing at the provider.
+
 **Rejected:**
 - *Writing agent drafts straight to Gmail drafts.* An unreviewed draft would then show in Gmail iOS beside the human's own drafts, where one tap sends it. That breaks "agents draft, humans send" in practice, even though it holds in the code.
 - *An "Approve and send" button in the queue.* A send must happen where the whole message (recipients, From, body, attachments, quote) is in view.
+
+### D9. One `Provider` draft-and-send shape, with per-provider equivalents
+
+**Chosen:** the `Provider` trait exposes `create_draft`, `update_draft`, `delete_draft` and `send(draft, thread_ref) -> SentRef`, and each provider declares `sent_copy: ServerSaves | ClientAppends`. The undo-send hold, Outbox and retry are above the trait and identical for every provider.
+
+| Provider | Draft create / update / delete | Send | Copy in Sent |
+|---|---|---|---|
+| Gmail / Workspace | `users.drafts.create` / `update` / `delete`, with `threadId` for replies | `users.drafts.send` (or `messages.send` with `threadId`) | Server saves it (`ServerSaves`) |
+| Microsoft Graph | New: `POST /me/messages`. Reply / reply all / forward: `createReply` / `createReplyAll` / `createForward`, which create the draft in Drafts; update `PATCH /me/messages/{id}`; delete `DELETE` | `POST /me/messages/{id}/send` | Server saves it in Sent Items (`ServerSaves`) |
+| IMAP/SMTP | `APPEND` to the Drafts mailbox (special-use `\Drafts`, RFC 6154) with the `\Draft` flag; an update appends the new version, then flags the old one `\Deleted` and `UID EXPUNGE`s it | SMTP submission (port 587 STARTTLS or 465) | Riffle `APPEND`s the sent message to the `\Sent` mailbox with `\Seen`, then deletes the draft (`ClientAppends`). Servers known to save submitted mail themselves (Gmail IMAP, iCloud) are marked `ServerSaves` so no duplicate appears |
+| JMAP | `Email/set` in the Drafts mailbox with the `$draft` keyword | `EmailSubmission/set` with `onSuccessUpdateEmail` moving it to Sent and removing `$draft` | Server, via that update (`ServerSaves`) |
+
+**Rejected:** *a Gmail-shaped trait with other providers adapted later.* IMAP's client-side Sent copy and Graph's server-created reply drafts do not fit a `messages.send` shape, and retrofitting them would change the Outbox.
+
+### D10. `mailto:` opens a prefilled compose window and never sends
+
+**Chosen:** a `mailto:` URL (RFC 6068), delivered by the system once Riffle is the default mail app (14 REQ-PLT-10), opens a compose window with To (the path plus any `to=`), Cc, Bcc, Subject and Body filled from the URL, percent-decoded. From is the *Default account for new mail*. `body` becomes plain Markdown text in the body, above the signature. Other header fields (including `in-reply-to` and any attachment-like field) are ignored. Nothing is ever sent without a human pressing Send in that window.
+
+**Rejected:** *honouring arbitrary headers from the URL.* RFC 6068 warns against it; a web page could set `From` or reply-threading headers.
 
 ## Limitations and how they are overcome
 
@@ -129,6 +189,16 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 **Overcome by:** compose measures the encoded size (base64 adds about 33%) as files are added and refuses to send over the limit, with a clear message. Offering a Drive or OneDrive link instead is specified in ATT.
 
+### L5. GPUI text input has no spell checking
+
+**Limitation:** GPUI's text input bridges to `NSTextInputClient` for IME, but it is not an `NSTextView`, so it gets no spell checking, autocorrect or grammar marks. Every macOS mail client underlines misspellings; their absence is a visible regression from Apple Mail and Superhuman.
+
+**Plan:**
+1. **macOS (MVP):** `riffle-platform` calls `NSSpellChecker` through `objc2` (`checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:` and `guessesForWordRange:…`), with one spell-document tag per composer and automatic language detection. Checking runs off the main thread on the paragraph being edited, debounced 300 ms. Misspelt ranges are drawn as a red dotted underline with the text element's highlight runs; the context menu (right-click or `Ctrl`-click) lists up to five guesses, *Learn Spelling* and *Ignore Spelling*. `Cmd-;` moves to the next misspelling and `Cmd-:` shows the spelling panel, as in the Edit menu (MNU).
+2. **Skipped ranges:** the quoted block, the signature block, Markdown code spans and blocks, URLs and email addresses.
+3. **Windows:** the Windows Spelling Checking API (`ISpellCheckerFactory` / `ISpellChecker`, Windows 8 and later) behind the same `riffle-platform` trait; `F7` moves to the next misspelling.
+4. **Fallback** where neither is available (CI, tests): a Hunspell-compatible Rust dictionary crate behind the same trait.
+
 ## Requirements
 
 ### Surfaces
@@ -158,7 +228,7 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 - **REQ-CMP-09** Drafts are stored as provider drafts. They are created on the first edit and saved 2 s after typing stops, on blur and on close.
   Acceptance: Type a reply and wait 3 s; the draft text appears in Gmail web Drafts with no further action in Riffle.
 - **REQ-CMP-10** A draft edited on another device updates in Riffle on the next sync if Riffle holds no unsaved local edits. If both changed, Riffle keeps both versions and shows a banner to choose one.
-  Acceptance: Edit a draft in Gmail iOS while it is closed in Riffle, and Riffle shows the new text within one sync interval. Edit it in both at once, and the banner offers "Keep this" and "Use other".
+  Acceptance: Edit a draft in Gmail iOS while it is closed in Riffle, and Riffle shows the new text within one sync interval. Then open the draft in Riffle, turn networking off, edit it in Riffle; edit the same draft in Gmail iOS; turn Riffle's networking back on: the banner appears and offers "Keep this" and "Use other", and choosing either leaves exactly that text in Gmail web Drafts.
 
 ### Identity: From, aliases, signatures
 
@@ -166,8 +236,8 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
   Acceptance: A message addressed to `billing@` (an alias of the Deverge account) gets a reply whose From is `billing@`, not the account's primary address.
 - **REQ-CMP-12** The From field is always visible, shows the account colour, and lists every send-as address of every connected account. `Cmd-Shift-M` focuses it for keyboard selection.
   Acceptance: `Cmd-Shift-M` opens a list containing all aliases from all accounts, grouped by account. Choosing one with arrows and `Enter` updates the field.
-- **REQ-CMP-13** Changing From to an address in a different account moves the draft: it is created in the new account's drafts and deleted from the old one.
-  Acceptance: After switching From from the personal account to the Deverge account, the draft exists only in Deverge's Gmail Drafts.
+- **REQ-CMP-13** Changing From to an address in a different account moves the draft: it is created in the new account's drafts and deleted from the old one. A moved reply keeps `In-Reply-To` and `References`, drops the provider thread id, and the composer shows the new-thread warning (D4).
+  Acceptance: After switching a reply's From from the personal account to the Deverge account, the draft exists only in Deverge's Gmail Drafts, its raw source still has the original `In-Reply-To`, and the warning "Sending from Deverge starts a new thread in Deverge's mailbox" is visible.
 - **REQ-CMP-14** For Gmail accounts, the signature appended for each From address is that alias's `users.settings.sendAs` signature, fetched at connect, at each launch and on *Refresh signatures*.
   Acceptance: Change an alias's signature in Gmail web, choose *Refresh signatures*, and a new draft from that alias shows the new signature.
 - **REQ-CMP-15** Changing From replaces the current signature with the new address's signature and leaves the body text unchanged.
@@ -210,7 +280,7 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 - **REQ-CMP-28** `Cmd-Enter` sends the message after a local hold equal to the undo window (default 10 s; Off, 5, 10, 20 or 30 s). During the hold a toast counts down with an Undo action.
   Acceptance: After `Cmd-Enter`, no message appears in Gmail Sent for 10 s, and the toast is visible for that time.
-- **REQ-CMP-29** During the hold, `U`, `Cmd-Z` or the toast's Undo cancels the send and reopens the draft with its content and cursor position unchanged.
+- **REQ-CMP-29** During the hold, Undo (`U`, or `Cmd-Z` outside a text field, or the toast's Undo) cancels the send when the send is the most recent entry on the undo stack, and reopens the draft with its content and cursor position unchanged. In a text field `Cmd-Z` undoes typing (09 REQ-KEY-25).
   Acceptance: Pressing `U` 3 s after Send reopens the composer, and nothing ever reaches the recipient.
 - **REQ-CMP-30** `Cmd-Shift-Enter` sends and marks the thread Done (removes `INBOX`) once the send completes. Undo reverses both.
   Acceptance: After Send-and-Done the thread leaves the inbox. Undo within the window restores the thread to the inbox and reopens the draft.
@@ -223,14 +293,73 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 ### Agent drafts
 
-- **REQ-CMP-34** Drafts created through MCP `create_draft` go to the local Agent Drafts queue (`G A`), not to provider drafts. Each entry shows the agent's name, the thread, the recipients and the full rendered body.
+- **REQ-CMP-34** Drafts created through MCP `create_draft` go to the local Agent Drafts queue (`G A`), not to provider drafts; the provider write happens only on Approve (decisions.md D34). Each entry shows the agent's name, the thread, the recipients and the full rendered body.
   Acceptance: After an MCP client creates a draft, it appears in Agent Drafts with the agent name, and it is absent from Gmail web Drafts.
-- **REQ-CMP-35** The Agent Drafts queue offers Approve (opens the draft as an ordinary provider draft in compose), Edit and Discard, and has no send action. Sending happens only from compose, by a human key or click.
+- **REQ-CMP-35** The Agent Drafts queue offers Approve (opens the draft as an ordinary provider draft in compose), Edit, Discard and Reject with an optional reason, and has no send action. Sending happens only from compose, by a human key or click.
   Acceptance: No control in the Agent Drafts view sends mail, and `Cmd-Enter` there does nothing. After Approve the draft is in Gmail Drafts and in a composer.
 - **REQ-CMP-36** In an agent draft, any recipient not present in the original thread's headers is highlighted, and Approve asks for confirmation of those recipients.
   Acceptance: An agent draft replying to a thread between A and B but addressed to C shows C highlighted, and Approve displays "C was not in this thread".
 - **REQ-CMP-37** An agent cannot set a From address outside the account that owns the thread. Riffle chooses From by the same rule as for human replies.
   Acceptance: An MCP `create_draft` naming a From address from another account is stored with the inferred From of the owning account, and the audit log records the override.
+
+### Undo-send durability
+
+- **REQ-CMP-38** A message in its undo-send hold is persisted in the local store as an Outbox entry before the countdown toast appears. `Cmd-Q` during a hold shows the quit confirmation with *Send Now and Quit* (default), *Quit and Send at Next Launch* and Cancel.
+  Acceptance: Press `Cmd-Q` 2 s after Send and accept the default: within 10 s Riffle quits and the message is in Gmail Sent; on relaunch the Outbox is empty. Repeat choosing *Quit and Send at Next Launch*: nothing is in Gmail Sent while Riffle is closed, and on relaunch within 15 minutes the message is sent at once.
+- **REQ-CMP-39** Sends during their hold and discarded drafts are entries on the one undo stack shared with triage (03 REQ-TRI-25); Undo reverses the most recent entry whatever its kind, and an entry leaves the stack when its hold expires.
+  Acceptance: Send a reply, then press `E` on another thread, then `U`: that thread returns to the inbox and the send is still counting down; press `U` again within the hold: the send is cancelled and the draft reopens.
+- **REQ-CMP-40** After a crash, force quit or sleep, a held message whose release time has passed is sent at once if it is at most 15 minutes overdue; otherwise it is not sent, and the user is asked to *Send now*, *Edit* or *Discard*.
+  Acceptance: Send, force-quit Riffle within 2 s, and relaunch after 1 minute: the message is sent at launch. Send, sleep the Mac within 2 s for 20 minutes, and wake: the prompt appears and Gmail Sent does not contain the message.
+
+### Signatures
+
+- **REQ-CMP-41** The signature sits after the body and above any quoted text. In the `text/plain` part, and with *Plain text only*, it is the HTML signature converted to text and preceded by a `-- ` line, with no HTML tags.
+  Acceptance: A reply from an alias whose signature is HTML with a link and a bold name, sent with *Plain text only*, has a single `text/plain` part in which the signature appears as readable text after `-- ` and above the `> ` quoted lines, and the part contains no `<` tags.
+- **REQ-CMP-42** The signature block can be removed or converted to editable text for one message without changing the alias's stored signature; an alias with no signature adds nothing.
+  Acceptance: Removing the block and sending gives a message with no signature, and the next new draft from that alias has it again. A draft from an alias with an empty Gmail signature contains no `-- ` line and no `gmail_signature` element.
+
+### Quoting
+
+- **REQ-CMP-43** A reply or forward carries every `cid:` part that its quoted HTML references, as inline `multipart/related` parts with the original `Content-ID`s.
+  Acceptance: Replying to a message with an inline logo delivers a message in which the logo renders inline inside the quote in Gmail web and Apple Mail, and the quoted HTML is byte-identical to the original's.
+- **REQ-CMP-44** A plain-text-only original is quoted as escaped text in a `gmail_quote` blockquote in the HTML part, and every quoted line is prefixed `> ` in the `text/plain` part.
+  Acceptance: Replying to a `text/plain` message containing `<b>hi</b>` shows the literal text `<b>hi</b>` in the quote, and the reply's plain part contains the line `> <b>hi</b>`.
+- **REQ-CMP-45** The composer and the HTML preview render quoted content under the reader's remote-content blocking.
+  Acceptance: Replying to a message with a remote image from an unallowed sender makes no request to the image host while composing and previewing (verified with a proxy log).
+
+### Draft lifecycle
+
+- **REQ-CMP-46** Discard closes the composer and deletes the provider draft; Undo recreates it with the same content and reopens it.
+  Acceptance: `Cmd-Shift-Delete` on a reply draft removes it from Gmail web Drafts within one sync; `U` in the reader brings it back in Gmail Drafts and reopens the inline composer with the text intact.
+- **REQ-CMP-47** Opening an existing draft resumes it in its surface: a draft that replies into a synced thread opens inline in that thread, any other draft opens in a compose window, and a draft already open is focused rather than opened twice.
+  Acceptance: A reply draft created in Gmail web opens inline at the foot of its thread when chosen with `Enter` in Drafts; a new-message draft from Gmail web opens in a compose window; choosing either again focuses the open composer.
+
+### Replying to your own message
+
+- **REQ-CMP-48** When the original's `From` is a connected address, Reply addresses the original's `To` (Reply all adds its `Cc`), and From is that same address.
+  Acceptance: Selecting a message in Sent that Patrick sent from `billing@` to a client and pressing `R` gives a draft addressed to the client, not to Patrick, with From `billing@`.
+
+### Providers
+
+- **REQ-CMP-49** Drafts and sends use each provider's mechanism in D9's table, and a provider marked `ClientAppends` gets a copy of every sent message in its Sent mailbox.
+  Acceptance: A message sent from an IMAP account appears in that account's Sent folder (seen from another IMAP client) exactly once, and its draft is gone from Drafts.
+
+### `mailto:`
+
+- **REQ-CMP-50** A `mailto:` URL (RFC 6068) opens a compose window with To, Cc, Bcc, Subject and Body prefilled and From set to the *Default account for new mail*; other header fields are ignored, and nothing is sent automatically.
+  Acceptance: `open "mailto:a@x.com?subject=Hi&body=Test"` opens a compose window with To `a@x.com`, Subject "Hi" and body "Test", and after 60 s with no input nothing has been sent and no Outbox entry exists; `mailto:a@x.com?from=evil@x.com` leaves From at the default account.
+
+### Spelling
+
+- **REQ-CMP-51** The compose body and subject are spell-checked as the user types (L5): misspelt words are underlined and the context menu offers corrections, skipping quotes, signatures, code, URLs and addresses.
+  Acceptance: Typing "recieve" in the body underlines it within 1 s, and the context menu offers "receive", which replaces it when chosen; a URL containing "recieve" is not underlined.
+
+### Agent drafts by keyboard
+
+- **REQ-CMP-52** The Agent Drafts queue is operable with the keyboard alone (09 `AgentDrafts`), and Approve is never bound to `Cmd-Enter`.
+  Acceptance: From the inbox, `G A`, `J`, `Enter` opens the second agent draft in a composer as a provider draft, with no mouse use; pressing `Cmd-Enter` in the queue beforehand left every draft in the queue.
+- **REQ-CMP-53** Reject takes an optional one-line reason and removes the draft; the authoring agent receives `draft_reviewed` with outcome `rejected` and the reason. Approving a draft that was edited in the queue or in compose reports `edited`.
+  Acceptance: `Shift-Delete`, typing "too formal" and `Enter` removes the draft and yields a `rejected` event with that reason; editing a draft with `I`, then approving and saving it, yields an `edited` event; nothing is written to the provider by Reject.
 
 ## References
 
@@ -247,6 +376,13 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 - RFC 8621, JMAP for Mail (Identity, EmailSubmission): https://www.rfc-editor.org/rfc/rfc8621
 - RFC 5322, Internet Message Format (§3.6.4 identification fields): https://www.rfc-editor.org/rfc/rfc5322
 - RFC 2392, Content-ID and Message-ID URLs: https://www.rfc-editor.org/rfc/rfc2392
+- RFC 2387, `multipart/related`: https://www.rfc-editor.org/rfc/rfc2387
+- RFC 3676, `text/plain` format and the signature delimiter: https://www.rfc-editor.org/rfc/rfc3676
+- RFC 6068, the `mailto` URI scheme: https://www.rfc-editor.org/rfc/rfc6068
+- RFC 6154, IMAP special-use mailboxes (`\Drafts`, `\Sent`): https://www.rfc-editor.org/rfc/rfc6154
+- Microsoft Graph, `message: send`: https://learn.microsoft.com/en-us/graph/api/message-send
+- Apple, `NSSpellChecker`: https://developer.apple.com/documentation/appkit/nsspellchecker
+- Microsoft, Spell Checking API (`ISpellChecker`): https://learn.microsoft.com/en-us/windows/win32/intl/spell-checker-api
 - CommonMark spec: https://spec.commonmark.org/ — GitHub Flavored Markdown spec: https://github.github.com/gfm/
 - `pulldown-cmark`: https://github.com/pulldown-cmark/pulldown-cmark
 - Mimestream, using aliases (From selection and preference): https://mimestream.com/help/user-guide/aliases
