@@ -1,5 +1,6 @@
-Reviewer-session: ea551de7-936a-4e4f-8b70-312e7b7c646b
-Reviewed: 3a5089232003a80d91af66a0a339c93ec9736388
+Reviewer-session: 3c8da4da-712b-4490-b5e8-5218c8afe528
+Reviewed: c5bbb537014628c30fd78aeb3e82cacb1c500a5b
+Previous reviewer-session: ea551de7-936a-4e4f-8b70-312e7b7c646b at 3a508923.
 Prior review: c40b4c40-7650-425d-949b-d338f0a2a983 at 97829555b2b966529ab7ed83b06dec5b2b000710. This is a re-review after the cross-file alignment pass.
 ## Findings
 - Status: closed — Screener hides machine mail: stages 1–5 bypass the Screener (REQ-TRI-35, fixture GitHub `review_requested` from a never-seen sender lands in Important), seeding adds senders read, starred or replied to (REQ-TRI-36), and existing inbox mail is never screened (REQ-TRI-37); recorded as D15.
@@ -18,5 +19,6 @@ Prior review: c40b4c40-7650-425d-949b-d338f0a2a983 at 97829555b2b966529ab7ed83b0
 - Status: closed — Notification defaults: REQ-TRI-42 and the background-notification section now set Critical: Banner + sound, Important: Banner, Notifications and Marketing: None, matching 12's Notifications pane (`notify.important` = Banner). D37 marks D19's "Important off" as superseded. The Acceptance tests the Important banner without sound.
 - Status: closed — Possibly-critical count scope: REQ-TRI-39 defines N over the Screener, Important, Notifications and Marketing. Its Acceptance adds an Important-class "invoice overdue" fixture that moves the line from 1 to 2, and the Possibly critical view lists both. The view definition (line 51) and the scan section say the same.
 - Status: closed — Re-review after the 09 alignment pass. REQ-TRI-25 now reads "Undo (and `Cmd-Z` outside text fields) reverses the most recent action on the one undo stack (triage actions, a send still in its undo-send hold, a discarded draft; CMP REQ-CMP-29, REQ-CMP-39)", which is 09's change text word for word. It matches 09's Global `riffle.undo` `cmd-z` and the D77 `text.undo` shadows in the text contexts. Every constraint 03 hands to 09 is met by 09's coverage row (Reclassify `Shift-C`, read/unread `Shift-U`, Undo `U`, `G I`/`G O`, `J`/`K`, Possibly critical `W`). 03 binds no keys itself.
+- Status: closed — Re-review at c5bbb537 of the passages edited since (e9aa819, e6667ab). The line 31 diagram ("pinned, critical.bar edge") and REQ-TRI-04 ("a distinct `critical.bar` edge and count") now use 13's `critical.bar`, the 3 pt bar on Critical rows. REQ-TRI-28's sidebar Critical count in `critical.text` matches 13's token table ("sidebar Critical count") and the class-1 row (band header and count in `critical.text`). Both tokens are in 13's REQ-APP-05 critical band, and "accent" no longer appears there, so the class no longer depends on the user's accent set. The Acceptances are unchanged and still hold. 11 REQ-MNU-19 is unaffected, because 03 binds no keys.
 ## Verdict
 Verdict: PASS

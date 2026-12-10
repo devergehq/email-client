@@ -1,6 +1,6 @@
-Reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2
-Reviewed: 2aff9548e2dbd8eddd3927269eeb58b28940e373
-Previous reviewer-session: 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
+Reviewer-session: 3c8da4da-712b-4490-b5e8-5218c8afe528
+Reviewed: c5bbb537014628c30fd78aeb3e82cacb1c500a5b
+Previous reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2 (reviewed 2aff9548); before that 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
 
 Re-review of the revised 14 against GOAL-BRIEF, VISION and decisions D29–D39 and D80–D86.
 
@@ -62,5 +62,6 @@ One inaccuracy turned up. Line 41 says authorisation is requested "on the first 
   - As a result, REQ-PLT-06's positive check fails against a correct implementation, and REQ-PLT-27's negative check passes vacuously.
 
   Fix in **14**: replace both with a signed test binary that has Riffle's access-group entitlement. It runs `SecItemCopyMatching` with `kSecUseDataProtectionKeychain = true` and `kSecAttrAccessGroup` to find the item, and runs it again without the access group (or with `kSecAttrAccessGroup` set to another group) to show that no Riffle item exists elsewhere. This is the approach 15 REQ-SEC-01's Acceptance already takes.
+- Status: closed — Re-review at c5bbb537 of the REQ-PLT-04 Acceptance, edited since (e9aa819) to apply 11's change-list row. Reply has a ⌘ binding (09 Global `cmd-r`; 11 Message › Reply ⌘R), so rebinding it to ⌘⇧Y correctly changes a real key equivalent. 09 has no binding, Kept or reserved entry for `shift-cmd-y`. Done is single-key only (09 Mail `e`; 11 Message › Done has a blank ⌘ cell and `E`), so the Acceptance now asserts that only the drawn hint changes and no key equivalent is registered. That is exactly 11 REQ-MNU-19 and its Acceptance (rebinding Done from `E` to `D`). The greyed-when-no-selection clause matches 11's *selection* predicate.
 ## Verdict
 Verdict: PASS
