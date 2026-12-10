@@ -57,6 +57,16 @@ fn prv_01_ui_and_mcp_source_never_call_a_provider_crate() {
     for p in PROVIDER_CRATES {
         assert!(!seen.contains(*p), "riffle-mcp reaches {p} via {seen:?}");
     }
+    // D120: neither riffle-app nor riffle-mcp lists a provider crate as a direct dependency.
+    for c in ["riffle-app", "riffle-mcp"] {
+        let m = manifest(c);
+        assert!(!m.is_empty(), "{c}/Cargo.toml not found");
+        let deps = m.split("[dependencies]").nth(1).unwrap_or("").split("\n[").next().unwrap_or("");
+        for line in deps.lines() {
+            let name = line.split('=').next().map(str::trim).unwrap_or("");
+            assert!(!PROVIDER_CRATES.contains(&name), "{c} depends directly on {name}");
+        }
+    }
     // Neither riffle-app nor riffle-mcp source names a provider crate.
     for c in ["riffle-app", "riffle-mcp"] {
         for f in rs_files(&ws.join("crates").join(c), false) {

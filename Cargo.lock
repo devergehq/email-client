@@ -4119,7 +4119,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "riffle-core",
- "riffle-gmail",
  "riffle-mime",
  "riffle-platform",
  "riffle-provider",

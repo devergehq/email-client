@@ -198,8 +198,8 @@ A provider that changes its edge host names breaks verdicts quietly, so this tab
 
 ## Requirements
 
-- **REQ-PRV-01** Riffle implements every provider behind one `Provider` trait in `riffle-core`, and the UI, triage and MCP layers never call a provider crate directly.
-  Acceptance: `cargo tree` and a grep of `riffle-app` and `riffle-mcp` show no dependency on `riffle-gmail` or any other provider crate; they depend only on `riffle-core`.
+- **REQ-PRV-01** Riffle implements every provider behind one `Provider` trait in `riffle-provider` (14 "Crate layout"; D120), and the UI, triage and MCP layers never call a provider crate directly.
+  Acceptance: `cargo tree --depth 1` of `riffle-app` and of `riffle-mcp`, and a grep of their sources, show no direct dependency on `riffle-gmail` or any other provider crate (`riffle-imap`, `riffle-graph`, `riffle-jmap`); providers reach the app only through `riffle-sync`, and `riffle-mcp`'s full tree contains no provider crate (D120).
 - **REQ-PRV-02** The MVP supports Gmail and Google Workspace accounts through the Gmail REST API only, and never opens an IMAP connection to Google.
   Acceptance: with two Gmail accounts connected, a packet capture over a full sync and triage session shows TLS connections to `gmail.googleapis.com` and `oauth2.googleapis.com` and none to `imap.gmail.com:993`.
 - **REQ-PRV-03** Adding a Google account requires a user-supplied OAuth client ID (and its desktop client secret); Riffle ships no embedded Google client ID.
