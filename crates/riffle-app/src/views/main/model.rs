@@ -360,6 +360,9 @@ impl WindowModel {
             let s = self.shared.borrow();
             return s.mailbox.thread(t).map(|th| vec![Row { thread: t.clone(), account: th.account_id.clone(), critical_band: false }]).unwrap_or_default();
         }
+        if let Some(rows) = self.areas.iter().find_map(|a| a.rows(&self.view, self)) {
+            return rows;
+        }
         self.shared.borrow().mailbox.rows(&self.view, &self.filter)
     }
 
@@ -395,6 +398,9 @@ impl WindowModel {
         }
         if self.dialog.as_ref().is_some_and(|d| matches!(d, Dialog::Revoke { .. })) {
             return "TextInput".into();
+        }
+        if let Some(c) = self.areas.iter().find_map(|a| a.context(self)) {
+            return c.into();
         }
         match self.focus {
             Pane::Search => "SearchText".into(),
