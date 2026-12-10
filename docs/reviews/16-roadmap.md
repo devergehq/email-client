@@ -1,5 +1,7 @@
-Reviewer-session: cd972fdf-df06-46f8-9597-eb9a4e059678
-Reviewed: `docs/spec/16-roadmap.md` at `1e1cdab` (merged from `pasted-content-5c8a-always-5053aab3`), against GOAL-BRIEF.md, VISION.md and decisions.md (D39, D49, D60 and D110 to D117 binding). This is a re-review of the six findings from session 9c71863c. The embedded coverage script was extracted as the file describes and run in check mode, with `--google-half` and with `--propose`. It was also run on a scratch copy with one id removed from the tables and a bad override row added, to confirm the PROPOSED and override_bad paths.
+Reviewer-session: a1a6af7d-91db-48f3-8ce7-3a1c1c27290b
+Second re-review (session a1a6af7d): `docs/spec/16-roadmap.md` at `72ea95c`, against decisions.md (D49, D92, D106, D110 to D118 binding), closing the two findings still open from session cd972fdf. The coverage script was extracted as the file describes and run in plain, `--google-half`, `--macos-half` and `--propose` modes. Plain mode prints `MAP-COVERAGE spec_reqs=492 assigned=492 unassigned=0 duplicated=0 unknown=0 rule_mismatch=0 windows_outside_m4=0 provider_outside_m3=0 override_bad=0 google_half=13 macos_half=2 RESULT=PASS` and exits 0. `--google-half` prints the same 13 ids as before. `--macos-half` prints REQ-MNU-15 and REQ-WIN-21. `--propose` prints 492 lines: REQ-APP-07 and REQ-KEY-02 are `M1 1-override`. Six ids are `4-windows`: ATT-11, KEY-17, MNU-14 and SEC-03 begin "On Windows", and MNU-15 and WIN-21 do not.
+
+Earlier review (session cd972fdf) — Reviewed: `docs/spec/16-roadmap.md` at `1e1cdab` (merged from `pasted-content-5c8a-always-5053aab3`), against GOAL-BRIEF.md, VISION.md and decisions.md (D39, D49, D60 and D110 to D117 binding). This is a re-review of the six findings from session 9c71863c. The embedded coverage script was extracted as the file describes and run in check mode, with `--google-half` and with `--propose`. It was also run on a scratch copy with one id removed from the tables and a bad override row added, to confirm the PROPOSED and override_bad paths.
 
 Check mode output: `MAP-COVERAGE spec_reqs=491 assigned=491 unassigned=0 duplicated=0 unknown=0 rule_mismatch=0 windows_outside_m4=0 provider_outside_m3=0 override_bad=0 google_half=13 RESULT=PASS`.
 
@@ -49,7 +51,17 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
 - Status: closed — **Two exit criteria depend on things the plan does not control or define.** Resolved:
   - Client consent is R10, with a kill criterion and pivots for both M1 and M2 (D115), and REQ-MAP-16 checks the row.
   - "No data loss" is defined as the `riffle-diag reconcile` record. REQ-MAP-17 checks it with `jq` for zero message-count, label-set, draft-count and lost-outbox mismatches over five or more dates (D116).
-- Status: open — **Two of the five regenerated moves are wrong.**
+- Status: open — **Two of the five regenerated moves are wrong.** Re-review (a1a6af7d):
+  - **Resolved, REQ-APP-07.**
+    - An override row `REQ-APP-07 | M1` cites D92, and D92 exists. `--propose` gives `M1 1-override`.
+    - Rule 5 and the provider heuristic both use `(^|[^A-Za-z])Graph([^A-Za-z]|$)`. Tested with awk, it matches "Microsoft Graph", "Graph." and "(Graph)", and does not match "Graphite", "GraphQL" or "graph".
+  - **Still missing, REQ-KEY-02.** Its override reason is false as the spec stands.
+    - The row says the Windows half "runs in the REQ-PLT-02 CI job".
+    - But REQ-PLT-02's acceptance runs `cargo test --workspace --exclude riffle-app`. The crate layout in 14-platform-architecture.md puts the keymap in `riffle-app` ("GPUI views, keymap, menus").
+    - So the test that "loads the `riffle` preset" never runs on Windows. Counted fully in M1 by override, KEY-02's "zero differences … on Windows" case is tested in no milestone.
+  - **Fix: either of these.**
+    - (a) Drop the KEY-02 override. Rule 4 then places it in M4, and because its text does not begin "On Windows" it joins `--macos-half` automatically (D118). Also remove KEY-02 from REQ-MAP-04's exception list.
+    - (b) Move the binding table and preset loading into a non-UI crate (for example `riffle-core` or a new `riffle-keymap`), with a decisions row and the 14 layout updated, so the PLT-02 job really runs the test.
   - **REQ-APP-07 (accent sets, "Follow system accent") → M3 is a regex false positive.** Rule 5's `Graph` matches "Graphite" in its acceptance. The requirement has no provider content at all, and it is not in the google-half set. As placed, the accent settings are never tested before the M1 dogfood.
   - **REQ-KEY-02 (the default keymap equals 09's binding table) → M4 is wrong.** It went to M4 because its acceptance says "on macOS and on Windows". But the check is a fixture-comparison unit test, and REQ-PLT-02 (D106) runs the non-UI crates' tests on `windows-latest` from the first pull request. So the whole acceptance can pass in M1. As placed, the central keyboard requirement of a keyboard-first daily driver is not counted until M4.
   - **Missing:**
@@ -57,11 +69,19 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
     - an override row `| REQ-KEY-02 | M1 | … Windows half runs in the REQ-PLT-02 CI job (D106) |`
     - then a rerun of `--write`
   - Optionally, anchor rule 5's `Graph` (and the matching provider heuristic) so it no longer matches "Graphite". Otherwise the next accent edit moves APP-07 again.
-- Status: open — **REQ-WIN-21's macOS case has no M1 evidence.**
+- Status: closed — **REQ-WIN-21's macOS case has no M1 evidence.** Resolved (a1a6af7d):
+  - D118 and the "macOS-half evidence" section add the `macos-half` kind (only in `M1.md`).
+  - The script's `macos_half` selects ids whose deciding rule is `4-windows` and whose requirement text does not match `\*\* On Windows`. `--macos-half` prints exactly REQ-MNU-15 and REQ-WIN-21. The other four rule-4 ids (ATT-11, KEY-17, MNU-14, SEC-03) all begin "On Windows" and are correctly left out.
+  - REQ-MAP-15's acceptance adds a second `comm -3` between `--macos-half` and the `macos-half` lines with non-empty evidence. The M1 exit criterion requires those lines before the dogfood starts.
+  - A future "(on Windows, X does the same)" acceptance joins the set without any edit.
+
+  The original finding follows.
   - Counting WIN-21 in M4 is correct by the rules: its acceptance includes "on Windows, `F6` does the same", which needs a running Windows UI.
   - But its macOS behaviour, `Ctrl-Tab` pane focus with the inactive selection colour, ships and is relied on in M1. Nothing requires it to be tested there.
   - D112 closed exactly this gap for Google cases counted in M2 or M3, but it does not cover M4.
   - **Missing:** extend the M1 half-evidence rule and the script to rule-4 ids whose requirement text does not begin "On Windows". Today that is WIN-21, and KEY-02 if it is not overridden. Record them as `macos-half` (or `google-half`) lines in `M1.md`, and widen REQ-MAP-15's `comm` to that set. A future "(on Windows, X does the same)" acceptance would otherwise also drop silently to M4.
+
+Final scan (a1a6af7d): beyond REQ-KEY-02 above, I found no other real defect. D118 exists in decisions.md, every override cites an existing D row (`override_bad=0`), and the google-half set is unchanged at 13 ids.
 
 ## Verdict
 
