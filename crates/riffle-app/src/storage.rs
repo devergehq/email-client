@@ -146,4 +146,8 @@ impl BodySource for StoreBodySource {
     fn local_auth(&self, id: &MessageId) -> LocalAuthResult {
         self.hub.as_ref().and_then(|h| h.local_auth.lock().unwrap().get(id).cloned()).unwrap_or_default()
     }
+    /// The facts of the message in its own account (the reader passes it).
+    fn facts_for(&self, account: &riffle_core::ids::AccountId, id: &MessageId) -> riffle_mime::metadata::ProviderFacts {
+        crate::reader::source::store_facts(&self.store, account, id)
+    }
 }

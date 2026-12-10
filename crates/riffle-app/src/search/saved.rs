@@ -55,6 +55,8 @@ pub struct SavedSearches {
     pub list: Vec<SavedSearch>,
     /// Per (search, account): the last count and when it was fetched.
     counts: BTreeMap<(String, AccountId), (u32, bool, i64)>,
+    /// Counts being fetched by the live path (`search::live`), and since when.
+    in_flight: BTreeMap<(String, AccountId), i64>,
 }
 
 impl SavedSearches {
@@ -92,22 +94,56 @@ impl SavedSearches {
         self.list.iter().take(COUNTED).any(|s| s.name == name)
     }
 
-    /// Refresh `name`'s count on the given accounts if each is due, then
-    /// return the summed count. Never reads `resultSizeEstimate`.
-    pub async fn refresh(&mut self, name: &str, accounts: &[(AccountId, Arc<dyn SearchSource>)], _why: Trigger, now_ms: i64) -> Option<Count> {
+    /// The query a count of `name` sends: its query and `is:unread`.
+    /// `None` past the first 10 saved searches.
+    pub fn count_query(&self, name: &str) -> Option<String> {
         if !self.counted(name) {
             return None;
         }
-        let q = format!("{} is:unread", self.get(name)?.query);
+        Some(format!("{} is:unread", self.get(name)?.query))
+    }
+
+    /// Whether `name`'s count on `account` is due: never fetched, or fetched
+    /// at least 5 minutes before `now_ms`.
+    pub fn due(&self, name: &str, account: &AccountId, now_ms: i64) -> bool {
+        let key = (name.to_string(), account.clone());
+        self.counted(name) && self.counts.get(&key).is_none_or(|(_, _, at)| now_ms - at >= COUNT_INTERVAL_MS)
+    }
+
+    /// Claim a due fetch for the live path, so a second refresh while it is
+    /// in flight does not ask again. False when not due or already claimed.
+    pub fn claim(&mut self, name: &str, account: &AccountId, now_ms: i64) -> bool {
+        let key = (name.to_string(), account.clone());
+        if !self.due(name, account, now_ms) || self.in_flight.get(&key).is_some_and(|at| now_ms - at < COUNT_INTERVAL_MS) {
+            return false;
+        }
+        self.in_flight.insert(key, now_ms);
+        true
+    }
+
+    /// A fetched page: `n` unread threads on one page of 100, `more` when the
+    /// provider had a further page.
+    pub fn record(&mut self, name: &str, account: &AccountId, n: u32, more: bool, at_ms: i64) {
+        let key = (name.to_string(), account.clone());
+        self.in_flight.remove(&key);
+        self.counts.insert(key, (n, more, at_ms));
+    }
+
+    /// A claimed fetch failed: the next refresh may try again.
+    pub fn release(&mut self, name: &str, account: &AccountId) {
+        self.in_flight.remove(&(name.to_string(), account.clone()));
+    }
+
+    /// Refresh `name`'s count on the given accounts if each is due, then
+    /// return the summed count. Never reads `resultSizeEstimate`.
+    pub async fn refresh(&mut self, name: &str, accounts: &[(AccountId, Arc<dyn SearchSource>)], _why: Trigger, now_ms: i64) -> Option<Count> {
+        let q = self.count_query(name)?;
         for (a, src) in accounts {
-            let key = (name.to_string(), a.clone());
-            if let Some((_, _, at)) = self.counts.get(&key) {
-                if now_ms - at < COUNT_INTERVAL_MS {
-                    continue;
-                }
+            if !self.due(name, a, now_ms) {
+                continue;
             }
             if let Ok(p) = src.threads(&q, None, COUNT_PAGE).await {
-                self.counts.insert(key, (p.hits.len() as u32, p.next.is_some(), now_ms));
+                self.record(name, a, p.hits.len() as u32, p.next.is_some(), now_ms);
             }
         }
         self.count(name)

@@ -113,6 +113,7 @@ pub fn boot(cx: &mut gpui::App, shared: SharedRef, integration: Integration) -> 
     super::engine::route_notification_clicks(riffle_platform::host().as_ref(), &hub);
     apply_settings(&hub, &shared.borrow().settings);
     install(hub.clone());
+    crate::search::live::install(cx, std::rc::Rc::new(super::search::HubBackend::new(hub.clone())));
     start(integration);
     let ui_hub = hub.clone();
     cx.spawn(async move |cx| {

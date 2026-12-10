@@ -88,6 +88,9 @@ pub fn shared() -> Rc<RefCell<ReaderShared>> {
 /// One card of the open thread.
 pub struct Card {
     pub id: MessageId,
+    /// The account the message belongs to: provider ids are unique only
+    /// within an account, so the body source is asked by both.
+    pub account: riffle_core::ids::AccountId,
     pub state: CardState,
     pub parsed: ParsedMessage,
     pub sender: String,
@@ -315,11 +318,12 @@ impl ReaderState {
         {
             let s = sh.borrow();
             for (m, st) in messages.iter().zip(&plan.cards) {
-                let raw = s.source.raw(&m.id).unwrap_or_else(|| synthesise(m));
+                let raw = s.source.raw_for(&m.account_id, &m.id).unwrap_or_else(|| synthesise(m));
                 let parsed = ParsedMessage::parse(&raw);
                 let mismatch = riffle_mime::metadata::reply_to_mismatch(&parsed.headers);
                 self.cards.push(Card {
                     id: m.id.clone(),
+                    account: m.account_id.clone(),
                     state: *st,
                     parsed,
                     sender: m.from.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| m.from.email.clone()),
@@ -471,7 +475,7 @@ impl ReaderState {
         let c = self.cards.get(self.focus)?;
         let sh = shared();
         let s = sh.borrow();
-        Some(MetadataPanel::build(&c.parsed.headers, &s.boundary, &s.source.local_auth(&c.id), &s.source.facts(&c.id)))
+        Some(MetadataPanel::build(&c.parsed.headers, &s.boundary, &s.source.local_auth_for(&c.account, &c.id), &s.source.facts_for(&c.account, &c.id)))
     }
 
     /// `⌥⌘U`: open or close the raw source of the focused card (REQ-RDR-25).

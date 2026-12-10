@@ -5,11 +5,13 @@
 //!
 //! The async engine (`engine`) runs on the app's tokio runtime; its results
 //! reach a window through [`deliver`], which keeps the selection and the
-//! selected row's screen position (REQ-SRC-28). Queries the window wants
-//! run are queued in [`SearchArea::runs`] for the app to start.
+//! selected row's screen position (REQ-SRC-28). A query the window runs is
+//! started by [`live::start`] against every searchable account's provider
+//! (and recorded in [`SearchArea::runs`]).
 
 pub mod engine;
 pub mod find;
+pub mod live;
 pub mod local;
 pub mod merge;
 pub mod operators;
@@ -78,6 +80,9 @@ pub struct SearchArea {
     pub find_open: bool,
     /// The open thread's text as the reader shows it (set by the reader).
     pub thread_text: Vec<FindMessage>,
+    /// The live search behind the result list (`live::start`); replacing it
+    /// cancels the previous one.
+    pub current: Option<live::Running>,
 }
 
 impl SearchArea {
@@ -174,30 +179,55 @@ impl SearchArea {
                 self.recent_cursor = None;
                 self.remember(&text);
                 self.runs.push(text.clone());
-                w.go(View::Search(text));
+                w.go(View::Search(text.clone()));
                 w.focus = Pane::List;
+                self.start_live(w, &text);
             }
         }
+    }
+
+    /// Start the live search for the view's text (a query, or a saved
+    /// search's name), and refresh an opened saved search's count.
+    pub fn start_live(&mut self, w: &mut WindowModel, view_text: &str) {
+        let q = self.saved.get(view_text).map(|s| s.query.clone()).unwrap_or_else(|| view_text.to_string());
+        live::start(self, w, view_text, &q);
+        if self.saved.get(view_text).is_some() {
+            live::refresh_count(self, view_text, saved::Trigger::Opened);
+        }
+    }
+
+    /// The view shows a search that no live run is serving (opened from the
+    /// sidebar, the palette or a split): start one.
+    pub fn ensure_live(&mut self, w: &mut WindowModel) -> bool {
+        let View::Search(t) = w.view.clone() else { return false };
+        if self.current.as_ref().is_some_and(|r| r.view == t) {
+            return false;
+        }
+        self.start_live(w, &t);
+        true
     }
 }
 
 /// Deliver a merge for query `q` to the window: the result list follows it
 /// without moving the selection (REQ-SRC-28).
 pub fn deliver(w: &mut WindowModel, q: &str, m: &Merge) {
-    with_area::<SearchArea, _>(w, |a, w| {
-        let showing = a.query_of(&w.view).as_deref() == Some(q);
-        let list = a.results.entry(q.to_string()).or_default();
-        if showing {
-            list.cursor = w.cursor;
-            list.scroll_top = w.scroll_top;
-        }
-        list.replace(m.shown());
-        if showing {
-            w.cursor = list.cursor;
-            w.scroll_top = list.scroll_top;
-        }
-        a.merges.insert(q.to_string(), m.clone());
-    });
+    with_area::<SearchArea, _>(w, |a, w| deliver_into(a, w, q, m));
+}
+
+/// [`deliver`] on an area already in hand (inside its own command).
+pub fn deliver_into(a: &mut SearchArea, w: &mut WindowModel, q: &str, m: &Merge) {
+    let showing = a.query_of(&w.view).as_deref() == Some(q);
+    let list = a.results.entry(q.to_string()).or_default();
+    if showing {
+        list.cursor = w.cursor;
+        list.scroll_top = w.scroll_top;
+    }
+    list.replace(m.shown());
+    if showing {
+        w.cursor = list.cursor;
+        w.scroll_top = list.scroll_top;
+    }
+    a.merges.insert(q.to_string(), m.clone());
 }
 
 /// Autocomplete's data from every account: senders and recipients, labels
@@ -260,8 +290,24 @@ impl Area for SearchArea {
             }
             "riffle.search.retry" => {
                 if let (Some(q), Some(a)) = (self.query_of(&w.view), arg) {
+                    if let Some(r) = self.current.as_ref().filter(|r| r.query == q) {
+                        r.send(live::Ctl::Retry(riffle_core::ids::AccountId::new(a)));
+                    }
                     self.retries.push((q, a.to_string()));
                 }
+            }
+            "riffle.search.load_more" => {
+                live::load_more(self);
+            }
+            // Moving within 10 rows of the end loads more (REQ-SRC-27); the
+            // shell still moves the cursor.
+            "riffle.next" | "riffle.last" | "riffle.page_down" if matches!(w.view, View::Search(_)) => {
+                let n = self.query_of(&w.view).and_then(|q| self.results.get(&q)).map(|l| l.rows.len()).unwrap_or(0);
+                let to = if cmd == "riffle.next" { w.cursor + 1 } else { n };
+                if n > 0 && to + live::LOAD_MORE_WITHIN >= n {
+                    live::load_more(self);
+                }
+                return false;
             }
             "riffle.find" => {
                 self.find_open = true;

@@ -136,6 +136,10 @@ pub struct Hub {
     pub removed: Mutex<BTreeSet<AccountId>>,
     /// Bumped whenever the model changes; the UI mirrors on change.
     pub generation: AtomicU64,
+    /// Each connected account's provider, for live search (`search::live`).
+    pub providers: Mutex<BTreeMap<AccountId, Arc<dyn Provider>>>,
+    /// Each account's send-as aliases, primary excluded, once fetched (REQ-SRC-22).
+    pub aliases: Mutex<BTreeMap<AccountId, Vec<String>>>,
 }
 
 impl Hub {
@@ -154,6 +158,8 @@ impl Hub {
             mirrored: Default::default(),
             removed: Mutex::default(),
             generation: AtomicU64::new(1),
+            providers: Mutex::default(),
+            aliases: Mutex::default(),
         })
     }
 
@@ -353,6 +359,8 @@ impl Integration {
         self.hub.status.lock().unwrap().insert(id.clone(), sync.status().clone());
         self.hub.removed.lock().unwrap().remove(&id);
         self.hub.triage.lock().unwrap().add_account(info);
+        self.hub.providers.lock().unwrap().insert(id.clone(), provider.clone());
+        self.hub.aliases.lock().unwrap().remove(&id);
         self.accounts.insert(id, Linked { sync, provider, store, seen: HashMap::new(), pending: vec![], connected: false, own });
         self.hub.bump();
     }
@@ -360,6 +368,7 @@ impl Integration {
     /// Remove an account: its sync engine, status and mail leave the model.
     pub fn remove_account(&mut self, id: &AccountId) {
         self.accounts.remove(id);
+        self.hub.providers.lock().unwrap().remove(id);
         self.hub.removed.lock().unwrap().insert(id.clone());
         self.hub.status.lock().unwrap().remove(id);
         self.hub.triage.lock().unwrap().remove_account(id);
