@@ -1,36 +1,28 @@
-Reviewer-session: 81759493-72a4-4695-ae2d-e2bd26e4186d
-Reviewed: 95a36707062c392939853f8b6abb593edb5c2540
+Reviewer-session: bdca3825-81bf-479f-96b2-a5a39ec55ecd
+Reviewed: 2aff9548e2dbd8eddd3927269eeb58b28940e373
+Prior review: 81759493-72a4-4695-ae2d-e2bd26e4186d at 95a36707062c392939853f8b6abb593edb5c2540 (7 findings, all re-checked below)
+
+Script check on this revision: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` exits 0 with `RESULT=PASS`, and its output matches the check-summary block exactly. `--fixture` emits the resolved mac/win `riffle` keymap as JSON when given after the path, as its usage line says. I read the script, then seeded three faults by hand to confirm it checks what 09 claims:
+- Print rebound to `cmd-w` in Reader gives `kept_violations=8`.
+- A bare `b` in ComposeText gives `text_leaks=8`.
+- Actual size on Windows `ctrl-shift-0` gives `reserved_hits=2`.
+
+Each of the three made the script report `RESULT=FAIL`.
 ## Findings
-- Status: open — Three key conflicts with `03-inbox-triage.md` (Triage table, preset table).
-  - Mute: 03 binds `Shift-M` (action table, REQ-TRI-23, references). 09 binds `M` in the `riffle` preset and `Shift-M` only in `superhuman`.
-  - Screen out: 03 uses `N` in Screener (REQ-TRI-19), and 09 uses `B`.
-  - Reclassify: 03 uses `C` then `1`–`4` (REQ-TRI-15), and 09 has no reclassify command at all while binding `C` to Compose.
-
-  Pick one binding for each action, and record it in 09's tables and in 03. Add a reclassify command with a key that does not collide with Compose; the 03 review asks for the same. REQ-KEY-02's fixture is meaningless while the two files disagree.
-- Status: open — Attachment keys clash with 09, and 09 has no context for them. `06-attachments.md` states its keys are "confirmed in 09", but 09 does not contain them:
-  - `G A` is the attachment library in 06 and the Agent Drafts queue in 09 (and in CMP). That is the same chord in the same contexts.
-  - `V` switches library layout in 06 and is Move in 09's List context.
-  - The strip uses `Space` (preview), `Enter`, `⌘S`, `⇧⌘S` and `⌘Y`. `Space` in Reader is already Page Down in 09.
-
-  Add `AttachmentStrip` and `AttachmentLibrary` contexts with these bindings, and give one of the two views a different chord. Check the Windows side as well:
-  - `⇧⌘S` maps to `Ctrl+Shift+S`, which 09 already gives to Show/hide sidebar.
-  - `⌘Y` maps to `Ctrl+Y`, which is Redo on Windows.
-
-  Extend REQ-KEY-03's test to the new contexts.
-- Status: open — `Cmd-Z` and `Cmd-Shift-Z` break text undo (Triage table, Context model). Both are bound only in `Global` to `riffle.undo` / `riffle.redo`. `TextInput` declares no binding for them, so under "innermost context wins, else Global", `Cmd-Z` in the compose body or the search box reverses a triage action instead of the last typing.
-  - Bind `Cmd-Z` and `Cmd-Shift-Z` in `TextInput` to text undo and redo.
-  - Define what `Cmd-Z` does in a text field during an undo-send hold.
-  - Add Acceptance: type in a reply, archive another thread with the mouse, refocus the body and press `Cmd-Z`; the typing is undone and the thread stays archived.
-- Status: open — `Esc` and the quote keys are missing from the compose text context (Compose table, REQ-CMP-04, REQ-CMP-20). `Esc` (close inline composer) is bound only in `Compose`, which by definition excludes text fields. REQ-CMP-04's Acceptance presses `Esc` while typing in the body, so it cannot pass. REQ-CMP-20's `Space` (expand quote) and `Delete` (remove focused quote) appear nowhere in 09. Bind `Esc` in `TextInput (compose)` for inline drafts, and add a quote-block focus context with `Space` and `Delete`.
-- Status: open — The shortcut map is not complete (brief: full shortcut map; REQ-KEY-01, REQ-KEY-02). Actions defined elsewhere have no key or context here:
-  - `R` re-auth on the account banner (REQ-PRV-10), which collides with Reply unless a banner context is defined.
-  - The "Pause all agents" shortcut (REQ-SEC-24).
-  - Approve, Edit and Discard in the Agent Drafts queue (REQ-CMP-35).
-  - Go-to destinations for Inbox (unified), the Notifications and Marketing sub-views, Snoozed, Muted (03 Views), Outbox (REQ-CMP-31) and the attachment library.
-  - Navigation inside the Screener context: `J`, `K`, `Enter` and `E` are not listed for it.
-
-  Add these, and state explicitly whether an unbound key in an inner context (Screener, Reader) falls back to its parent (List, Global). The model table implies it but never says so.
-- Status: open — The Windows Actual size key is taken by the system (Windows mapping table). `Ctrl+Shift+0` is consumed on systems with more than one input language, where it is the default keyboard-layout hotkey; this is the known reason Excel's Unhide Columns shortcut fails. Choose a different Windows binding, and add a Windows-reserved list, which already exists in prose under "Never bound on Windows", to the REQ-KEY-17 test.
-- Status: open — REQ-KEY-04's Acceptance does not test the "Kept" shortcuts. It checks bindings only against rows marked Reserved or Never bound. The "Kept" rows (`Cmd-H`, `Cmd-Opt-H`, `Cmd-M`, `Cmd-Q`, `Cmd-W`, `Cmd-,`, `Cmd-Shift-/`, `Cmd-C/V/X`) could be rebound to other commands by a default and the test would still pass. That leaves Context goal 2 ("never steal a system shortcut") untested. Extend the Acceptance line: every Kept shortcut resolves to its standard command in every context, apart from the overrides listed in the table (`Cmd-Shift-C` in Compose, `Cmd-0`).
+- Status: closed — Key conflicts with 03 are resolved: Mute `shift-m` in both presets (D70), Screener `y`/`n` (D71), Reclassify `shift-c 1`–`4` and `shift-c s` with `c` kept for Compose (D72). Tested by REQ-KEY-20 and REQ-KEY-02.
+- Status: closed — Attachment keys: there are now `AttachmentStrip` and `AttachmentLibrary` contexts, and `G F` is the library with `G A` for Agent Drafts (D66, D73). `Space` and `⌘Y` on a chip are declared overrides. Save all moved to `⌥⇧⌘S`, Sidebar on Windows to `Ctrl+Shift+E`, and `⌘Y` has no Windows key. REQ-KEY-03 now names these contexts, and REQ-KEY-28 tests them.
+- Status: closed — Text undo: `text.undo` and `text.redo` are bound in ComposeText, SearchText, TextInput and Palette as declared overrides (D77). An undo-send hold is covered too. The prior reviewer's Acceptance is REQ-KEY-25.
+- Status: closed — `Esc` and the quote keys: `escape` is in ComposeText. There is a new `QuoteBlock` context with `space`, `delete`, `up` and `escape`, and an `Autocomplete` context. Tested by REQ-KEY-26 and REQ-KEY-27.
+- Status: closed — Completeness and fallback: the `Banner` context `r`/`enter` and `shift-r` in Mail (D75), `agents.toggle_pause` `cmd-shift-.` (D79), the `AgentDrafts` keys, and every go-to (D73) are all present. Fallback to the parent context is stated in Model and tested by REQ-KEY-24 (Screener `J`/`E`).
+- Status: closed — Windows Actual size is now `ctrl-shift-backspace` (D78). `ctrl-shift-[0-9]` is in the reserved-win block, which the script enforces (seeded `ctrl-shift-0` fails). REQ-KEY-17 states this.
+- Status: closed — Kept shortcuts: the `kept-mac` and `kept-win` blocks are resolved in every context with fallback (script check 6; seeded `cmd-w` fails). REQ-KEY-04's Acceptance now requires `kept_violations=0`, and the only declared overrides are `Cmd-Shift-C` in Compose and `Cmd-0`.
+- Status: open — The context of the in-place agent-draft editor is undefined, and `Cmd-Enter` could send an unapproved draft (AgentDrafts rows, REQ-KEY-29, 05 REQ-CMP-35, decisions.md D34).
+  - `I` "edits the draft in place, where it stays local and pending", but no context in the table covers that editor.
+  - If it reuses the composer, focus is in `ComposeText`, whose parent `Compose` binds `cmd-enter` to `riffle.send`. That would send an agent draft that was never Approved and never became a provider draft. It breaks D34 and REQ-CMP-35 ("`Cmd-Enter` there does nothing").
+  - The table notes only cover the queue list. Fix: name the editor's context. For example, an `AgentDraftEdit` text context whose parent is `AgentDrafts` rather than `Compose`, with no Send binding reachable. Add Acceptance: press `I`, type, then `Cmd-Enter`; nothing is sent and the draft stays pending in the queue.
+- Status: open — REQ-KEY-32's Acceptance cannot be run as written. It says a test "extracts every backticked key from `docs/spec/*.md` … and finds each one in the binding table *with the same command*".
+  - Prose in other files does not tie a backticked key to a command, so no automated test can know which command it means.
+  - Backticks there also enclose many tokens that are not keys: `-- `, `> `, `cid:`, header names.
+  - Fix: either make the other files machine-readable (a key in prose written next to its command name, which the D29 change list already moves toward), or restate the Acceptance as a script check the file can define. For example, every backticked token that parses as a GPUI keystroke in another spec file must appear somewhere in the binding table or in the *Changes other files must make* list. Then add that check to `keymap-check.py`, or name the reviewer checklist that replaces it.
 ## Verdict
 Verdict: CHANGES
