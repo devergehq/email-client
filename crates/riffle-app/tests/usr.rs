@@ -276,3 +276,148 @@ fn usr_07_footer_hints_follow_focus_and_are_never_empty() {
     press(&mut m, "?");
     only(&m, "shortcut overlay");
 }
+
+// ───────────────────── REQ-USR-12, REQ-USR-13 ─────────────────────
+
+mod metadata {
+    use super::*;
+    use gpui::{px, size, TestAppContext};
+    use riffle_app::app;
+    use riffle_app::integration::engine::Hub;
+    use riffle_app::integration::mirror::mirror;
+    use riffle_app::integration::runtime;
+    use riffle_app::reader::{self as reader, MemorySource};
+    use riffle_app::views::main::MainView;
+    use riffle_core::account::{Account, Ownership, ProviderKind};
+    use riffle_core::ids::{AccountId, MessageId};
+    use riffle_core::mail::{Address, Message};
+    use riffle_mime::metadata::ProviderFacts;
+    use riffle_rules::{AuthResults, MailItem};
+    use riffle_triage::{AccountInfo, Triage};
+    use std::time::Duration;
+
+    const NOW: i64 = 1_765_400_000_000;
+
+    fn raw() -> Vec<u8> {
+        "Received: from mx.github.com (mx.github.com [192.30.252.1]) by mx.google.com with ESMTPS id a1; Thu, 11 Dec 2025 09:00:02 +0000\r\n\
+Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=github.com; dkim=pass header.d=github.com header.s=pf2023; dmarc=pass header.from=github.com\r\n\
+Received: from app.github.net (app.github.net [10.0.0.5]) by mx.github.com with ESMTP id b2; Thu, 11 Dec 2025 09:00:00 +0000\r\n\
+From: GitHub <notifications@github.com>\r\nTo: me@example.com\r\nSubject: Review requested\r\nDate: Thu, 11 Dec 2025 09:00:00 +0000\r\n\
+Message-ID: <review-812@github.com>\r\nX-GitHub-Reason: review_requested\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPlease review #812.\r\n"
+            .as_bytes()
+            .to_vec()
+    }
+
+    struct Open<'a> {
+        view: gpui::Entity<MainView>,
+        vcx: &'a mut gpui::VisualTestContext,
+    }
+
+    /// A live hub with one classified GitHub review request, the reader
+    /// serving its raw source and provider facts, in a rendered window.
+    fn open(cx: &mut TestAppContext) -> Open<'_> {
+        let mut t = Triage::with_defaults();
+        t.add_account(AccountInfo::new(Account::new(AccountId::new("me"), "me@example.com", ProviderKind::Gmail, Ownership::Mine), "ME", "account.1"));
+        let mut m = Message::fixture("r1-m", "r1", "me");
+        m.from = Address::new(Some("GitHub".into()), "notifications@github.com");
+        m.subject = "Review requested".into();
+        m.date_ms = NOW;
+        let mut it = MailItem::new(m).with_header("X-GitHub-Reason", "review_requested");
+        it.auth = AuthResults::dkim_pass("github.com");
+        t.ingest(it, NOW);
+        let hub = Hub::new(t);
+        runtime::install(hub.clone());
+        let mut src = MemorySource::default();
+        src.insert(MessageId::new("r1-m"), raw());
+        src.facts.insert(
+            MessageId::new("r1-m"),
+            ProviderFacts { labels: vec!["INBOX".into(), "UNREAD".into(), "riffle/class/important".into()], message_id: Some("r1-m".into()), thread_id: Some("r1".into()), ..Default::default() },
+        );
+        reader::configure(|s| {
+            s.source = Box::new(src);
+            s.scale = 1.0;
+            s.deadline = Duration::from_secs(30);
+        });
+        let shared = shared_with(Mailbox::default());
+        mirror(&hub, &mut shared.borrow_mut().mailbox);
+        let s2 = shared.clone();
+        cx.update(|cx| app::init(cx, s2));
+        let (view, vcx) = cx.add_window_view(move |window, cx| {
+            let mut m = WindowModel::new(shared, WindowKind::Viewer);
+            m.width = 1300.0;
+            MainView::new(m, None, window, cx)
+        });
+        vcx.simulate_resize(size(px(1300.), px(900.)));
+        vcx.run_until_parked();
+        Open { view, vcx }
+    }
+
+    fn close(o: Open) {
+        o.vcx.update(|w, _| w.remove_window());
+        o.vcx.run_until_parked();
+        runtime::uninstall();
+    }
+
+    fn show_metadata(o: &mut Open) {
+        o.view.update(o.vcx, |v, cx| {
+            v.model.focus = Pane::List;
+            v.model.cursor = 0;
+            assert!(v.model.focused_thread().is_some(), "a selected message");
+            v.model.key(Stroke::parse("h").unwrap(), Instant::now());
+            cx.notify();
+        });
+        o.vcx.run_until_parked();
+    }
+
+    /// Opening the metadata panel on a classified message shows a
+    /// "Classified as" line naming the deciding source.
+    #[gpui::test]
+    fn usr_12_metadata_panel_names_the_classification_source(cx: &mut TestAppContext) {
+        let mut o = open(cx);
+        show_metadata(&mut o);
+        assert!(o.vcx.debug_bounds("classified-as").is_some(), "the Classified as line is drawn");
+        let line = reader::classified_as(&MessageId::new("r1-m"), None).unwrap();
+        assert!(line.starts_with("Classified as Important · "), "{line}");
+        let reason = line.split(" · ").nth(1).unwrap();
+        assert!(reason.to_lowercase().contains("github") && reason.to_lowercase().contains("review"), "names the deciding pack or rule: {line}");
+        // A reclassification changes the stated source to the user.
+        o.view.update(o.vcx, |v, cx| {
+            v.model.run("riffle.classify.critical");
+            cx.notify();
+        });
+        o.vcx.run_until_parked();
+        let line = reader::classified_as(&MessageId::new("r1-m"), None).unwrap();
+        assert!(line.contains("Critical") && line.contains("by you"), "{line}");
+        close(o);
+    }
+
+    /// One keystroke (Show metadata, `h` in 09) on a selected message shows
+    /// the headers, SPF/DKIM/DMARC results, the Received chain, the
+    /// Message-ID and the provider labels, without further clicks.
+    #[gpui::test]
+    fn usr_13_one_key_shows_headers_auth_received_message_id_and_labels(cx: &mut TestAppContext) {
+        let mut o = open(cx);
+        assert!(o.vcx.debug_bounds("metadata-panel").is_none(), "closed before the key");
+        show_metadata(&mut o);
+        assert!(o.vcx.debug_bounds("metadata-panel").is_some(), "panel open after one key");
+        let p = reader::states().last().unwrap().borrow().metadata_panel().expect("panel");
+        let auth = p.auth_rows.clone().unwrap_or_default();
+        let methods: Vec<String> = auth.iter().map(|r| format!("{:?}", r.method).to_uppercase()).collect();
+        for m in ["SPF", "DKIM", "DMARC"] {
+            assert!(methods.contains(&m.to_string()), "{m} result: {methods:?}");
+        }
+        for k in 0..3 {
+            assert!(o.vcx.debug_bounds(Box::leak(format!("auth-row-{k}").into_boxed_str())).is_some(), "auth row {k} drawn");
+        }
+        assert_eq!(p.received.len(), 2, "Received chain");
+        assert!(o.vcx.debug_bounds("hop-row-1").is_some());
+        let field = |fs: &[riffle_mime::metadata::Field], label: &str| fs.iter().find(|f| f.label == label).map(|f| f.display.clone());
+        // Headers: the identity and routing headers, each shown (or "none").
+        for h in ["Message-ID", "In-Reply-To", "References", "Return-Path", "Reply-To", "Sender"] {
+            assert!(field(&p.identity, h).is_some(), "header {h}: {:?}", p.identity);
+        }
+        assert!(p.identity.iter().chain(&p.provider).any(|f| f.display.contains("review-812@github.com")), "Message-ID: {:?}", p.identity);
+        assert!(p.provider.iter().any(|f| f.display.contains("INBOX") && f.display.contains("riffle/class/important")), "provider labels: {:?}", p.provider);
+        close(o);
+    }
+}

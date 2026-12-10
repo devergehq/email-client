@@ -117,6 +117,36 @@ impl Area for ReaderArea {
     }
 }
 
+/// The metadata panel's "Classified as" line (REQ-USR-12): the class and
+/// the deciding source (rule, sender memory, header heuristic, detector or
+/// agent) from `MessageMeta.classification.reason`. Without the integration
+/// the shell's mailbox knows only the class label.
+pub fn classified_as(message: &riffle_core::ids::MessageId, shell_class: Option<riffle_core::class::MailClass>) -> Option<String> {
+    if let Some(hub) = crate::integration::hub() {
+        let t = hub.triage.lock().unwrap();
+        let accounts: Vec<riffle_core::ids::AccountId> = t.inbox.accounts.keys().cloned().collect();
+        for account in accounts {
+            let k = riffle_triage::MessageKey { account, message: message.clone() };
+            if let Some(m) = t.inbox.meta(&k) {
+                // A Reclassify on the thread (stage 1) decides over the
+                // message's pipeline verdict; say so in the pipeline's words.
+                let over = t
+                    .inbox
+                    .thread_keys()
+                    .find(|tk| tk.account == k.account && t.inbox.thread_messages(tk).iter().any(|x| x.id == *message))
+                    .and_then(|tk| t.inbox.thread(tk))
+                    .and_then(|th| th.class_override);
+                if let Some(c) = over {
+                    return Some(format!("Classified as {} · Reclassified by you as {}", c.short_name(), c.short_name()));
+                }
+                let c = &m.classification;
+                return Some(format!("Classified as {} · {}", c.class.short_name(), c.reason));
+            }
+        }
+    }
+    shell_class.map(|c| format!("Classified as {} · label riffle/class/{}", c.short_name(), c.short_name().to_lowercase()))
+}
+
 /// The raw view's two modes, for the toggle's label.
 pub fn raw_mode_label(m: RawMode) -> &'static str {
     match m {

@@ -149,8 +149,9 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
             col = col.child(raw_view(area, &t, cx));
         } else {
             let n = area.state.borrow().cards.len();
+            let class = w.shared.borrow().mailbox.class(tid);
             for i in 0..n {
-                col = col.child(card(area, i, &t, dark, cx));
+                col = col.child(card(area, i, &t, dark, class, cx));
             }
         }
     }
@@ -187,7 +188,7 @@ fn ensure_quit_hook(cx: &mut Context<MainView>) {
     .detach();
 }
 
-fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, cx: &mut Context<MainView>) -> AnyElement {
+fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle_core::class::MailClass>, cx: &mut Context<MainView>) -> AnyElement {
     let st = area.state.clone();
     let mut s = area.state.borrow_mut();
     let focus = s.focus;
@@ -313,6 +314,17 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, cx: &mut Context<Mai
     drop(s);
     if metadata && i == focus {
         card = card.child(metadata_panel(area, t, cx));
+        let id = area.state.borrow().cards.get(i).map(|c| c.id.clone());
+        if let Some(line) = id.and_then(|id| crate::reader::classified_as(&id, class)) {
+            card = card.child(
+                div()
+                    .id("classified-as")
+                    .debug_selector(|| "classified-as".into())
+                    .role(Role::Label)
+                    .aria_label(line.clone())
+                    .child(text(t, line, "text.secondary", "font.ui")),
+            );
+        }
     }
     card.into_any_element()
 }
