@@ -25,6 +25,8 @@ pub struct GoogleEndpoints {
     pub token: Url,
     /// Gmail API origin; requests go to `{api}/gmail/v1/users/me/...`.
     pub api: Url,
+    /// Token revocation (REQ-SEC-28).
+    pub revoke: Url,
 }
 
 impl Default for GoogleEndpoints {
@@ -33,17 +35,19 @@ impl Default for GoogleEndpoints {
             authorization: Url::parse("https://accounts.google.com/o/oauth2/v2/auth").expect("static url"),
             token: Url::parse("https://oauth2.googleapis.com/token").expect("static url"),
             api: Url::parse("https://gmail.googleapis.com").expect("static url"),
+            revoke: Url::parse("https://oauth2.googleapis.com/revoke").expect("static url"),
         }
     }
 }
 
 impl GoogleEndpoints {
-    /// All three endpoints on one origin (the mock server).
+    /// All endpoints on one origin (the mock server).
     pub fn on_origin(origin: &Url) -> Self {
         Self {
             authorization: origin.join("/o/oauth2/v2/auth").expect("join"),
             token: origin.join("/token").expect("join"),
             api: origin.clone(),
+            revoke: origin.join("/revoke").expect("join"),
         }
     }
 }

@@ -7,6 +7,7 @@ pub mod credentials;
 pub mod oauth;
 pub mod onboarding;
 pub mod provider;
+pub mod revoke;
 pub mod wire;
 
 #[cfg(feature = "test-support")]
@@ -15,6 +16,7 @@ pub mod mock;
 pub use credentials::{GoogleCredentials, GrantInfo};
 pub use oauth::{GoogleEndpoints, GoogleOAuthClient, BASE_SCOPES};
 pub use provider::GmailProvider;
+pub use revoke::revoke_grant;
 
 /// The HTTP client Riffle uses for Google. TLS via rustls.
 pub fn http_client() -> reqwest::Client {

@@ -12,8 +12,31 @@ use crate::status::{banner_for, likely_testing_expiry, state_for_auth_failure, A
 use crate::store::{FullSyncProgress, FullSyncReason, SyncStore};
 use riffle_provider::model::{Change, LabelOp, MailboxShape, Memberships, MessageMeta, SendAsAlias};
 use riffle_provider::{AccountId, Provider, ProviderError};
+use riffle_mime::localauth::TxtSource;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// A `TxtSource` the engine can hand to a blocking thread.
+pub type SharedTxtSource = Arc<dyn TxtSource + Send + Sync>;
+
+/// One queued label operation the provider refused with a client error (4xx other than 429).
+/// It will never succeed on retry, so it is acknowledged and reported for triage to revert.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RejectedOp {
+    pub op: LabelOp,
+    pub status: u16,
+    pub message: String,
+}
+
+/// A client error that will never succeed on retry; `None` for transient errors (429, 5xx,
+/// offline, auth), which keep the operation queued.
+pub fn is_rejection(e: &ProviderError) -> Option<(u16, String)> {
+    match e {
+        ProviderError::Http { status, message } if (400..500).contains(status) && *status != 429 => Some((*status, message.clone())),
+        ProviderError::NotFound => Some((404, "not found".into())),
+        _ => None,
+    }
+}
 
 /// Poll interval with the window focused (REQ-PRV-12).
 pub const FOCUSED_POLL_MS: u64 = 30_000;
@@ -48,6 +71,9 @@ pub struct AccountSync {
     backoff: Backoff,
     /// Pages a full sync processes per cycle (resumability is per page either way).
     pub pages_per_cycle: u32,
+    /// Local DKIM/DMARC re-verification at sync (REQ-SEC-14); `None` turns it off.
+    local_auth: Option<SharedTxtSource>,
+    rejected: Vec<RejectedOp>,
 }
 
 impl AccountSync {
@@ -72,12 +98,30 @@ impl AccountSync {
             next_due_ms: 0,
             backoff: Backoff::new(1_000, 5 * 60_000, seed),
             pages_per_cycle: u32::MAX,
+            local_auth: None,
+            rejected: Vec::new(),
         };
         s.refresh_pending();
         if let Some(p) = s.store.full_sync(&s.account) {
             s.status.state = full_sync_state(&p);
         }
         s
+    }
+
+    /// Re-verify DKIM signatures and DMARC alignment of every newly synced message with
+    /// `riffle_mime::localauth::verify_at_sync`, asking `dns` for the TXT records **at sync
+    /// time**, and store the result with the message (REQ-SEC-14, REQ-USR-10 (c)). Production
+    /// passes `riffle_mime::localauth::SystemTxtSource`; opening a message later reads the
+    /// stored result and makes no lookup.
+    pub fn with_local_auth(mut self, dns: SharedTxtSource) -> Self {
+        self.local_auth = Some(dns);
+        self
+    }
+
+    /// Operations the provider refused since the last call (oldest first). They have been
+    /// removed from the outbox; the caller reverts them locally and tells the user.
+    pub fn take_rejections(&mut self) -> Vec<RejectedOp> {
+        std::mem::take(&mut self.rejected)
     }
 
     pub fn status(&self) -> &AccountStatus {
@@ -256,12 +300,48 @@ impl AccountSync {
     async fn flush_outbox(&mut self) -> Result<(), ProviderError> {
         let entries = self.store.outbox(&self.account);
         let Some(last) = entries.last().map(|e| e.seq) else { return Ok(()) };
-        let mut ops: Vec<LabelOp> = entries.into_iter().map(|e| e.op).collect();
+        let originals: Vec<LabelOp> = entries.into_iter().map(|e| e.op).collect();
+        let mut ops = originals.clone();
         self.resolve_label_names(&mut ops).await?;
-        self.provider.apply_label_ops(&ops).await?;
+        match self.provider.apply_label_ops(&ops).await {
+            Ok(()) => {}
+            Err(e) if is_rejection(&e).is_some() => {
+                // Something in the batch was refused: replay one at a time, in order, to find
+                // which. A transient error part-way returns with nothing acknowledged; the
+                // operations are idempotent, so the next replay is safe.
+                for (op, original) in ops.iter().zip(originals) {
+                    if let Err(e) = self.provider.apply_label_ops(std::slice::from_ref(op)).await {
+                        match is_rejection(&e) {
+                            Some((status, message)) => self.rejected.push(RejectedOp { op: original, status, message }),
+                            None => return Err(e),
+                        }
+                    }
+                }
+            }
+            Err(e) => return Err(e),
+        }
         self.store.ack(&self.account, last);
         self.refresh_pending();
         Ok(())
+    }
+
+    /// REQ-SEC-14: verify the messages just synced (those with no stored result yet).
+    /// The raw source is fetched for verification only and not kept here (the raw-source
+    /// cache is the reader's). A fetch failure leaves the message unverified; the next sync
+    /// that touches it tries again.
+    async fn verify_new(&mut self, ids: &[String]) {
+        let Some(dns) = self.local_auth.clone() else { return };
+        for id in ids {
+            if self.store.local_auth(&self.account, id).is_some() {
+                continue;
+            }
+            let Ok(raw) = self.provider.get_raw(id).await else { continue };
+            let dns = dns.clone();
+            let verified = tokio::task::spawn_blocking(move || riffle_mime::localauth::verify_at_sync(&raw, &*dns)).await;
+            if let Ok(result) = verified {
+                self.store.set_local_auth(&self.account, id, &result);
+            }
+        }
     }
 
     async fn resolve_label_names(&mut self, ops: &mut [LabelOp]) -> Result<(), ProviderError> {
@@ -327,6 +407,7 @@ impl AccountSync {
                 for meta in self.provider.get_messages(&missing).await? {
                     self.store.put_message(&self.account, meta);
                 }
+                self.verify_new(&missing).await;
             }
             progress.pages_done += 1;
             progress.messages_fetched += missing.len() as u32;
@@ -400,6 +481,7 @@ impl AccountSync {
             for meta in self.provider.get_messages(&to_fetch).await? {
                 self.store.put_message(&self.account, meta);
             }
+            self.verify_new(&to_fetch).await;
         }
         let known = self.store.label_names(&self.account);
         if label_ids.iter().any(|l| !known.contains_key(l) && !SYSTEM_LABELS.contains(&l.as_str())) {

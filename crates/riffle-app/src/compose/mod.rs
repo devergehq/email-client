@@ -63,6 +63,31 @@ pub fn engine(shared: &SharedRef) -> EngineRef {
 
 /// Startup: persist held and queued sends in the app's store file
 /// (riffle-store's outbox once it exists).
+/// App startup for compose: the send permission (D119), the on-disk
+/// Outbox, and the driver that runs provider calls on the app's tokio
+/// executor and applies their results on the UI thread.
+pub fn boot(cx: &mut gpui::App, shared: &SharedRef, human: Option<riffle_core::HumanCaller>) {
+    if let Some(h) = human {
+        install_human(h);
+    }
+    use_file_store(shared, crate::settings::support_dir().join("outbox.json"));
+    let acx = cx.to_async();
+    crate::views::compose::set_driver(Rc::new(move |eng: &EngineRef| {
+        for f in job_futures(eng) {
+            let handle = crate::integration::runtime::spawn(f);
+            let eng = eng.clone();
+            acx.spawn(async move |cx| {
+                if let Ok(Some(done)) = handle.await {
+                    eng.borrow_mut().apply(done);
+                    crate::views::compose::kick(&eng);
+                    cx.update(|cx| cx.refresh_windows());
+                }
+            })
+            .detach();
+        }
+    }));
+}
+
 pub fn use_file_store(shared: &SharedRef, path: std::path::PathBuf) {
     engine(shared).borrow_mut().set_store(Box::new(store::JsonFileStore { path }));
 }
@@ -147,7 +172,7 @@ impl ComposeArea {
         let id = match have {
             Some(id) => id,
             None => {
-                let claimed = if host.placement == Placement::Window { e.unclaimed.pop_front() } else { None };
+                let claimed = e.hosts.get(&host.draft.id).copied().filter(|id| e.composers.contains_key(id));
                 match claimed {
                     Some(id) => id,
                     None => {
@@ -158,6 +183,7 @@ impl ComposeArea {
                         c.cursor = host.draft.body.cursor;
                         c.to = host.draft.recipients.text.clone();
                         c.reply_thread = host.draft.reply_to.clone();
+                        e.hosts.insert(host.draft.id, id);
                         id
                     }
                 }
@@ -229,12 +255,13 @@ impl ComposeArea {
                 }
                 eng.borrow_mut().parked.remove(t);
             }
+            eng.borrow_mut().hosts.insert(draft.id, id);
             w.compose = Some(ComposeHost { draft, placement: if full { Placement::Card } else { Placement::Inline } });
             w.focus = Pane::Compose;
             self.active.set(Some(id));
             self.was_focused.set(true);
         } else {
-            eng.borrow_mut().unclaimed.push_back(id);
+            eng.borrow_mut().hosts.insert(draft.id, id);
             w.requests.push(Request::OpenCompose(Box::new(draft)));
         }
     }
@@ -561,8 +588,8 @@ impl ComposeArea {
                 let (Some(a), Some(url)) = (account, arg) else { return false };
                 let id = eng.borrow_mut().mailto(url, &a);
                 if let Some(id) = id {
-                    eng.borrow_mut().unclaimed.push_back(id);
                     let d = host_draft(eng.borrow().get(id).unwrap());
+                    eng.borrow_mut().hosts.insert(d.id, id);
                     w.requests.push(Request::OpenCompose(Box::new(d)));
                 }
                 true
@@ -581,7 +608,7 @@ impl ComposeArea {
                     if let Some(t) = &host.draft.reply_to {
                         e.parked.remove(t);
                     }
-                    e.unclaimed.push_back(id);
+                    e.hosts.insert(host.draft.id, id);
                 }
                 self.active.set(None);
                 self.was_focused.set(false);

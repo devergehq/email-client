@@ -155,6 +155,35 @@ pub const MIGRATIONS: &[&str] = &[
         tokenize = 'trigram'
     );
     "#,
+    // v2: attachment metadata (06 "Model"), recorded at sync from the
+    // message structure so the library and search work before download.
+    r#"
+    CREATE TABLE attachments (
+        id            TEXT PRIMARY KEY,
+        account_id    TEXT NOT NULL,
+        message_id    TEXT NOT NULL,
+        thread_id     TEXT NOT NULL,
+        part_id       TEXT NOT NULL,
+        filename      TEXT NOT NULL,
+        declared_type TEXT NOT NULL,
+        sniffed_type  TEXT,
+        size          INTEGER NOT NULL,
+        sha256        TEXT,
+        disposition   TEXT NOT NULL
+                      CHECK (disposition IN ('attachment','inline','cloud_link','extracted')),
+        content_id    TEXT,
+        sender        TEXT NOT NULL,
+        date_ms       INTEGER NOT NULL,
+        subject       TEXT NOT NULL,
+        state         TEXT NOT NULL
+                      CHECK (state IN ('metadata_only','downloading','cached','pinned','failed')),
+        risk          TEXT NOT NULL CHECK (risk IN ('none','caution','dangerous')),
+        pinned        INTEGER NOT NULL DEFAULT 0,
+        last_used_ms  INTEGER
+    );
+    CREATE INDEX attachments_message ON attachments(account_id, message_id);
+    CREATE INDEX attachments_date ON attachments(date_ms);
+    "#,
 ];
 
 /// Open `path` as a SQLCipher database keyed with the derived raw key,

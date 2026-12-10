@@ -45,3 +45,8 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - inbox-integration done (ce1f1fff): boot wired in main.rs. Shell items still unowned: TRI-03 filter persistence via SavedWindow, TRI-28 sidebar unread counts from Hub.triage.inbox.sidebar_counts(), Ctrl-Tab order (Banner after List). backend-glue: sync account builder, notification post API (TRI-42), production TxtSource.
 - compose done (f5912177), kept alive for: PRV-01 (tests through riffle-sync test-support, drop riffle-gmail dev-dep), main.rs install_human/use_file_store/set_driver, Draft.id keying.
 | build-shell-usr (8a641c25) | shell (app, views/main, state, menus, keymap, window) | TRI-03, TRI-14, TRI-28, SEC-12, SEC-27, remaining USR |
+- settings done (a28c6a33, discarded): ⌘, and settings::init wired by orchestrator. Triage reads settings (done_plan, triage_settings, keyword_list, core_account), set_preset, account buttons -> shell-usr. SET-21 poll interval param -> backend-glue.
+- Manual approved: USR-19, USR-26, USR-27, USR-28 (18/30 once written). Ctrl-Tab stays per spec 10.
+- TRI-14 labelHide defect in riffle-gmail ensure_label -> backend-glue.
+- KEY-13 palette p95 25 ms under load avg 39 -> shell-usr to speed up rank (bound unchanged).
+- compose follow-up merged (f5912177, discarded): PRV-01 fixed via riffle_sync::test_support; main.rs calls compose::boot. Account register + 4 UI hooks (TextBuffer selection, reader selection, image paste, file dialog) -> shell-usr.

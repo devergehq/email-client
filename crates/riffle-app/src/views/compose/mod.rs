@@ -79,15 +79,8 @@ pub fn render(area: &ComposeArea, slot: Slot, w: &WindowModel, cx: &mut Context<
         Slot::Compose => {
             schedule_tick(&eng, cx);
             let host = w.compose.as_ref()?;
-            // A compose window drawn before any command ran: claim its composer.
-            let id = match area.active() {
-                Some(id) => id,
-                None if host.placement == Placement::Window => {
-                    let id = eng.borrow_mut().unclaimed.front().copied()?;
-                    id
-                }
-                None => return None,
-            };
+            // A compose window drawn before any command ran: its Draft.id names the composer.
+            let id = area.active().or_else(|| eng.borrow().hosts.get(&host.draft.id).copied())?;
             let e = eng.borrow();
             let c = e.get(id)?;
             Some(composer(&t, w, &e, c, cx))
