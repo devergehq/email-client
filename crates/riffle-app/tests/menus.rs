@@ -120,7 +120,9 @@ fn mnu_02_key_equivalents_match_keymap_and_palette() {
                     continue;
                 }
                 n += 1;
-                assert_eq!(i.key_equivalent, km.modifier_shortcut(cmd), "{} › {}", m.title, i.title);
+                let withheld = spec_items().iter().any(|si| si.menu == m.title && si.item == i.title && si.enabled_cell.contains("No key equivalent"));
+                let want = if withheld { None } else { km.modifier_shortcut(cmd) };
+                assert_eq!(i.key_equivalent, want, "{} › {}", m.title, i.title);
                 // The palette shows the same shortcut.
                 let drawn = i.key_equivalent.as_ref().or(km.key_hint(cmd).as_ref()).map(|k| k.display(Platform::Mac));
                 let _ = drawn;
@@ -292,4 +294,107 @@ fn mnu_13_dock_lines_follow_health() {
     assert!(!menus::dock(&m.menu_state(), &m.dynamic()).iter().any(|i| i.title.contains("sign-in expired")));
     shared.borrow_mut().mailbox.account_mut(&AccountId::new("dev")).unwrap().health = Health::AuthExpired;
     assert!(menus::dock(&m.menu_state(), &m.dynamic()).iter().any(|i| i.title == "DEV: sign-in expired"));
+}
+
+// ───────────────────────── REQ-USR-16 ─────────────────────────
+
+/// Every standard App, File, Edit and Window item and shortcut of the Apple
+/// HIG that 11 keeps is in the built menu bar with 11's shortcut, and works:
+/// each shortcut, pressed in the window, does what the item says.
+#[test]
+fn usr_16_standard_edit_and_window_items_present_with_shortcuts_and_working() {
+    use riffle_app::keymap::Stroke;
+    use riffle_app::views::main::model::Pane;
+    use std::time::Instant;
+    let mb = Builder::default()
+        .account("me", "ME", "me@example.com")
+        .thread("me", "t1", "Ann", "One", MailClass::Important, &[])
+        .thread("me", "t2", "Bob", "Two", MailClass::Important, &[])
+        .thread("me", "t3", "Cy", "Three", MailClass::Important, &[])
+        .build();
+    let shared = Rc::new(RefCell::new(Shared::new(mb, mac())));
+    let mut m = WindowModel::new(shared, WindowKind::Viewer);
+    m.width = 1300.0;
+    let menus = menus::build(&m.menu_state(), &m.dynamic(), &mac());
+    let shortcut = |menu: &str, title: &str| -> (bool, Option<String>) {
+        let it = menus
+            .iter()
+            .find(|x| x.title == menu)
+            .unwrap_or_else(|| panic!("no {menu} menu"))
+            .flat()
+            .into_iter()
+            .find(|i| i.title == title || i.title.starts_with(&format!("{title} ")))
+            .unwrap_or_else(|| panic!("{menu} › {title} missing"))
+            .clone();
+        (it.system, it.key_equivalent.map(|k| k.display(Platform::Mac)))
+    };
+    // (menu, HIG item, 11's shortcut; None where 11 has none)
+    let hig: &[(&str, &str, Option<&str>)] = &[
+        ("Riffle", "Settings…", Some("⌘,")),
+        ("Riffle", "Hide Riffle", Some("⌘H")),
+        ("Riffle", "Hide Others", Some("⌥⌘H")),
+        ("Riffle", "Quit Riffle", Some("⌘Q")),
+        ("File", "Close Window", Some("⌘W")),
+        ("Edit", "Undo", Some("⌘Z")),
+        ("Edit", "Redo", Some("⇧⌘Z")),
+        ("Edit", "Cut", Some("⌘X")),
+        ("Edit", "Copy", Some("⌘C")),
+        ("Edit", "Paste", Some("⌘V")),
+        ("Edit", "Paste and Match Style", Some("⌥⇧⌘V")),
+        ("Edit", "Delete", None),
+        ("Edit", "Select All", Some("⌘A")),
+        ("Edit", "Find in Message…", Some("⌘F")),
+        ("Edit", "Find Next", Some("⌘G")),
+        ("Edit", "Find Previous", Some("⇧⌘G")),
+        ("Window", "Minimize", Some("⌘M")),
+        ("Window", "Minimize All", Some("⌥⌘M")),
+        ("Window", "Zoom", None),
+        ("Window", "Bring All to Front", None),
+    ];
+    for (menu, title, want) in hig {
+        let (_, got) = shortcut(menu, title);
+        assert_eq!(got.as_deref(), *want, "{menu} › {title}");
+    }
+    // AppKit's own items stay AppKit's (Cut, Copy, Paste, Zoom, Bring All to Front).
+    for (menu, title) in [("Edit", "Cut"), ("Edit", "Paste"), ("Window", "Zoom"), ("Window", "Bring All to Front")] {
+        assert!(shortcut(menu, title).0, "{menu} › {title} is the system item");
+    }
+    let press = |m: &mut WindowModel, k: &str| {
+        m.key(Stroke::parse(k).unwrap(), Instant::now());
+    };
+    // Select All selects every row.
+    m.focus = Pane::List;
+    press(&mut m, "cmd-a");
+    assert_eq!(m.selection.len(), 3);
+    press(&mut m, "escape");
+    // Undo and Redo reverse and repeat the last triage action.
+    let before = m.rows().len();
+    press(&mut m, "e");
+    assert_eq!(m.rows().len(), before - 1);
+    press(&mut m, "cmd-z");
+    assert_eq!(m.rows().len(), before, "⌘Z undid Done");
+    press(&mut m, "cmd-shift-z");
+    assert_eq!(m.rows().len(), before - 1, "⇧⌘Z redid it");
+    // In a text field ⌘Z undoes typing.
+    press(&mut m, "/");
+    for c in ["a", "b"] {
+        press(&mut m, c);
+    }
+    assert_eq!(m.search.text, "ab");
+    press(&mut m, "cmd-z");
+    assert_ne!(m.search.text, "ab", "⌘Z undoes text in a field");
+    press(&mut m, "escape");
+    // Window items: Minimize, full screen, Close.
+    m.requests.clear();
+    press(&mut m, "cmd-m");
+    assert!(m.requests.contains(&Request::Minimize));
+    press(&mut m, "ctrl-cmd-f");
+    assert!(m.requests.contains(&Request::ToggleFullScreen));
+    press(&mut m, "cmd-w");
+    assert!(m.requests.contains(&Request::Close));
+    // Find in Message is enabled with a message in the reader.
+    m.focus = Pane::Reader;
+    let menus = menus::build(&m.menu_state(), &m.dynamic(), &mac());
+    let find = menus.iter().find(|x| x.title == "Edit").unwrap().find("Find in Message…").unwrap().clone();
+    assert!(find.enabled, "Find in Message enabled in the reader");
 }

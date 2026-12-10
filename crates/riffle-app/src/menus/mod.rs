@@ -144,14 +144,42 @@ fn hint_for(keymap: &Keymap, cmd: &str) -> Option<String> {
     keymap.key_hint(cmd).map(|k| k.display(keymap.platform))
 }
 
+/// 11's ⌘-shortcut cell ("⌥⇧⌘V", "⌘X") as a key sequence; `None` for an
+/// empty cell, "system" or anything that is not one modifier chord.
+fn system_shortcut(cell: &str) -> Option<KeySeq> {
+    let cell = cell.trim();
+    let mut mods = Vec::new();
+    let mut key = None;
+    for ch in cell.chars() {
+        match ch {
+            '⌃' => mods.push("ctrl"),
+            '⌥' => mods.push("alt"),
+            '⇧' => mods.push("shift"),
+            '⌘' => mods.push("cmd"),
+            c if key.is_none() && !c.is_whitespace() => key = Some(c.to_ascii_lowercase()),
+            _ => return None,
+        }
+    }
+    let key = key?;
+    if !mods.contains(&"cmd") {
+        return None;
+    }
+    let order = ["ctrl", "alt", "shift", "cmd"];
+    let mut parts: Vec<&str> = order.iter().copied().filter(|m| mods.contains(m)).collect();
+    let k = key.to_string();
+    parts.push(&k);
+    KeySeq::parse(&parts.join("-")).ok()
+}
+
 fn item_for(si: &SpecItem, title: String, enabled: bool, keymap: &Keymap) -> BuiltItem {
     let cmd = si.command.clone();
     let key_equivalent = match &cmd {
+        // 11 can withhold the key equivalent from a row (Edit › Delete: a
+        // bare ⌫ would fire while typing, and ⌘⌫ is Move to Trash's).
+        Some(_) if si.enabled_cell.contains("No key equivalent") => None,
         Some(c) => keymap.modifier_shortcut(c),
-        None => {
-            // A system item shows the Kept standard shortcut from 11's cell.
-            None
-        }
+        // A system item shows the Kept standard shortcut from 11's cell.
+        None => system_shortcut(&si.shortcut_cell),
     };
     BuiltItem {
         title,

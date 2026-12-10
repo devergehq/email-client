@@ -421,3 +421,102 @@ Message-ID: <review-812@github.com>\r\nX-GitHub-Reason: review_requested\r\nMIME
         close(o);
     }
 }
+
+// ───────────────────────── REQ-USR-15 ─────────────────────────
+
+mod calm {
+    use riffle_app::theme::color::Rgba;
+    use riffle_app::theme::tokens::{ACCENT_SETS, STATIC_TOKENS};
+    use riffle_app::theme::{AccentChoice, AccentRole, Appearance, SystemAccent, Theme};
+    use std::path::{Path, PathBuf};
+
+    /// (hue in degrees, saturation 0–1) of an sRGB colour.
+    fn hs(c: Rgba) -> (f32, f32) {
+        let (r, g, b) = (c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let d = max - min;
+        let l = (max + min) / 2.0;
+        if d < 1e-6 {
+            return (0.0, 0.0);
+        }
+        let s = d / (1.0 - (2.0 * l - 1.0).abs());
+        let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        (h * 60.0, s)
+    }
+
+    fn hue_gap(a: f32, b: f32) -> f32 {
+        let d = (a - b).abs() % 360.0;
+        d.min(360.0 - d)
+    }
+
+    const ROLES: [AccentRole; 5] = [AccentRole::Selection, AccentRole::UnreadDot, AccentRole::Link, AccentRole::DefaultButton, AccentRole::FocusRing];
+
+    fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rs_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// One accent hue in use: whichever accent set is chosen (or followed
+    /// from macOS), all five accent roles share its hue in light and dark;
+    /// every other saturated colour is a named status or account colour, not
+    /// a second accent. No view draws achievement badges, streaks, scores or
+    /// celebration animations; the allowed count indicators (sidebar counts,
+    /// Dock badge) are present.
+    #[test]
+    fn usr_15_one_accent_hue_no_badges_streaks_scores_or_celebrations() {
+        for set in ACCENT_SETS.iter() {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                let mut t = Theme::default();
+                t.appearance = appearance;
+                t.accent = AccentChoice::Set(set.name.into()).resolve(SystemAccent::Blue);
+                let hsv: Vec<(f32, f32)> = ROLES.iter().map(|r| hs(t.accent(*r))).collect();
+                if set.name == "Graphite" {
+                    assert!(hsv.iter().all(|(_, s)| *s < 0.15), "{} {appearance:?} stays grey: {hsv:?}", set.name);
+                    continue;
+                }
+                let base = hsv[0].0;
+                for (r, (h, _)) in ROLES.iter().zip(&hsv) {
+                    assert!(hue_gap(*h, base) <= 12.0, "{} {appearance:?} {r:?}: hue {h} vs {base}", set.name);
+                }
+            }
+        }
+        // Following the system accent still yields one Riffle set.
+        for sys in SystemAccent::ALL {
+            let s = AccentChoice::FollowSystem.resolve(sys);
+            assert!(ACCENT_SETS.iter().any(|a| a.name == s.name));
+        }
+        // Saturated static tokens are status meanings, not decoration.
+        const STATUS: [&str; 6] = ["critical", "warning", "danger", "success", "agent", "account"];
+        for tok in STATIC_TOKENS {
+            for c in [tok.light, tok.dark] {
+                let (_, s) = hs(c);
+                if s > 0.35 && !(tok.name.starts_with("bg.") && s < 0.6) {
+                    assert!(STATUS.iter().any(|k| tok.name.contains(k)), "{} is a saturated non-status colour (a second accent?)", tok.name);
+                }
+            }
+        }
+        // The allowed count indicators exist: sidebar unread counts and the
+        // Dock badge (critical + important by default).
+        let m = super::viewer();
+        assert!(m.sidebar_counts().iter().any(|c| c.is_some_and(|n| n > 0)), "sidebar counts");
+        let (classes, _) = riffle_app::integration::engine::badge_inputs(&riffle_triage::Triage::with_defaults());
+        assert_eq!(classes.len(), 2, "Dock badge counts critical and important");
+        // No gamification or celebration in the app's code.
+        let mut files = vec![];
+        rs_files(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        assert!(files.len() > 20);
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap().to_lowercase();
+            for banned in ["confetti", "streak", "achievement", "celebrat", "high score", "with_animation", "fireworks", "trophy"] {
+                let hits: Vec<&str> = src.lines().filter(|l| l.contains(banned) && !l.trim_start().starts_with("//")).collect();
+                assert!(hits.is_empty(), "{}: {banned}: {hits:?}", f.display());
+            }
+        }
+    }
+}
