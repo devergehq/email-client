@@ -581,7 +581,7 @@ A sheet over the main window lists every binding in the active keymap, user over
 7. every `=` row's Windows key is the mechanical translation of its macOS key, and every `×` row differs from it;
 8. the two presets differ in exactly the keys of the preset table;
 9. `Send`, `Send and Done` and `Send later` carry `cmd` (macOS) or `ctrl` (Windows);
-10. no Send command is reachable, even through fallback, from `AgentDrafts` or `AgentDraftEdit` (`agent_draft_send_reachable=0`). Parenting the editor on `Compose` makes it fail with 16 reachable Send keys.
+10. no Send command is reachable, even through fallback, from `AgentDrafts` or `AgentDraftEdit` (`agent_draft_send_reachable=0`). Parenting the editor on `Compose` makes it fail (12 reachable Send keys in the current table).
 
 Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on this revision:
 
@@ -668,7 +668,7 @@ Applied; verified by `--crossref` (`menu_mismatch=0`). The non-key items, Pause 
 
 1. **The per-message toggle:** applied. 13 names the command `riffle.view.original_colours` on `Cmd-Alt-Shift-D`, with no Windows key, matching the binding table and 11's View menu.
 
-No change is needed in 04, 07, 08, 14 or 15: their keys already match this table. The two renames above are the only command ids in another file that this file does not define (`--crossref` reports them as `unknown_ids`).
+No change is needed in 04, 07, 08, 14 or 15: their keys already match this table. Both renames above are applied; `--crossref` reports `unknown_ids=0`.
 
 ## Decisions
 
