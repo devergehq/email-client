@@ -34,3 +34,5 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 | build-compose (f5912177) | src/compose, src/views/compose | CMP |
 | build-settings (a28c6a33) | src/settings, src/views/settings | SET, PRV-26/27 UI, AGT-25 Preview |
 | pending | src/search, src/attachments | SRC, ATT, remaining USR |
+- From core-store: SEC-12 sandboxed renderer (reader), SEC-27 whole-app no-network capture (app/integration), SEC-14 local DKIM/DMARC at sync + SEC-28 Google revoke (backend-glue), PLT-16 evidence via riffle-sync (backend-glue). SEC-40 manual approved (14/30).
+- riffle-store gives typed APIs; impl SyncStore for Store goes in riffle-sync, impl ScheduledQueue over Store in riffle-sendd (backend-glue). Wiring: ScrubbingWriter for tracing, renderer fetches only RemotePlan.fetch, TrustRule built from TrustBoundary.

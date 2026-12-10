@@ -873,3 +873,20 @@ fn areas_get_commands_before_the_shell() {
     keys(&mut m, "e");
     assert!(seen.borrow().contains(&"riffle.done".to_string()));
 }
+
+#[test]
+fn draft_id_unique_and_kept_by_clone_and_pop_out() {
+    let mut m = viewer(important(2));
+    m.run("riffle.reply");
+    let id = m.compose.as_ref().unwrap().draft.id;
+    let copy = m.compose.as_ref().unwrap().draft.clone();
+    assert_eq!(copy.id, id);
+    let other = riffle_app::state::compose::Draft::new(copy.account.clone(), None);
+    assert_ne!(other.id, id);
+    m.run("riffle.compose.pop_out");
+    let popped = m.requests.iter().find_map(|r| match r {
+        riffle_app::views::main::model::Request::OpenCompose(d) => Some(d.id),
+        _ => None,
+    });
+    assert_eq!(popped, Some(id));
+}

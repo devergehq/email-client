@@ -1,0 +1,27 @@
+Received: from SA1PR11MB0001.namprd11.prod.outlook.com (2001:db8:806:1a3::12)
+ by PH7PR11MB0002.namprd11.prod.outlook.com with HTTPS; Tue, 8 Dec 2026 17:14:05 +0000
+Received: from BN9PR03CA0003.namprd03.prod.outlook.com (2001:db8:408:139::11)
+ by SA1PR11MB0001.namprd11.prod.outlook.com (2001:db8:806:1a3::12) with Microsoft
+ SMTP Server (version=TLS1_2, cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id
+ 15.20.1; Tue, 8 Dec 2026 17:14:05 +0000
+Received: from BN1PEPF00000004.namprd05.prod.outlook.com
+ (2001:db8:408:139:cafe::4f) by BN9PR03CA0003.outlook.office365.com
+ (2001:db8:408:139::11) with Microsoft SMTP Server (version=TLS1_3,
+ cipher=TLS_AES_256_GCM_SHA384) id 15.20.1 via Frontend Transport; Tue,
+ 8 Dec 2026 17:14:05 +0000
+Authentication-Results: spf=fail (sender IP is 198.51.100.7)
+ smtp.mailfrom=example.com; dkim=fail (signature did not verify)
+ header.d=example.com;dmarc=fail action=quarantine
+ header.from=example.com;compauth=fail reason=000
+Received-SPF: Fail (protection.outlook.com: domain of example.com does not
+ designate 198.51.100.7 as permitted sender) receiver=protection.outlook.com;
+ client-ip=198.51.100.7; helo=mail.sender.example;
+Received: from mail.sender.example (198.51.100.7) by
+ BN1PEPF00000004.mail.protection.outlook.com (192.0.2.138) with Microsoft SMTP
+ Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id 15.20.1 via
+ Frontend Transport; Tue, 8 Dec 2026 17:14:04 +0000
+@@FORGED@@
+From: Example Bank <alerts@example.com>
+Subject: Your account is locked
+
+Body.

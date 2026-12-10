@@ -23,6 +23,9 @@ pub struct Quote {
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Draft {
+    /// Unique per draft for the life of the process; kept by clone and by
+    /// pop-out, so an area can key its own state on it.
+    pub id: u64,
     pub account: AccountId,
     pub reply_to: Option<ThreadId>,
     pub recipients: TextBuffer,
@@ -39,7 +42,9 @@ pub struct Draft {
 impl Draft {
     pub fn new(account: AccountId, reply_to: Option<ThreadId>) -> Draft {
         let quote = reply_to.as_ref().map(|t| Quote { text: format!("> earlier message in {t}"), expanded: false });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Draft {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             account,
             reply_to,
             recipients: TextBuffer::default(),
