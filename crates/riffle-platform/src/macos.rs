@@ -23,7 +23,11 @@ use objc2_foundation::{
     NSString, NSURL,
 };
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
-use objc2_user_notifications::{UNAuthorizationOptions, UNAuthorizationStatus, UNNotificationSettings, UNUserNotificationCenter};
+use objc2_user_notifications::{
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
+    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+};
 use security_framework_sys::base::{errSecItemNotFound, errSecSuccess};
 use security_framework_sys::item::{
     kSecAttrAccessGroup, kSecAttrAccount, kSecAttrService, kSecAttrSynchronizable, kSecClass,
@@ -35,8 +39,8 @@ use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, Sec
 use crate::ipc::unix;
 use crate::secrets::{parse_item_account, KeychainAttr, KeychainSpec, SecretKey, SecretStore, SecretStoreError, SecretValue};
 use crate::{
-    identity, ActivityGuard, IpcListener, IpcStream, NotificationStatus, PlatformError,
-    PlatformServices, PowerState, Result, ServiceStatus, StatusCounts,
+    identity, ActivityGuard, IpcListener, IpcStream, NotificationClickHandler, NotificationStatus, PlatformError,
+    PlatformServices, PowerState, Result, ServiceStatus, StatusCounts, UserNotification,
 };
 
 const ERR_SEC_MISSING_ENTITLEMENT: i32 = -34018;
@@ -312,6 +316,53 @@ impl PlatformServices for MacPlatform {
         Ok(())
     }
 
+    fn spelling_guesses(&self, word: &str) -> Result<Vec<String>> {
+        let checker = NSSpellChecker::sharedSpellChecker();
+        let ns = NSString::from_str(word);
+        let range = objc2_foundation::NSRange::new(0, word.encode_utf16().count());
+        let guesses = checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &ns, None, 0);
+        Ok(guesses.map(|a| a.iter().map(|g| g.to_string()).collect()).unwrap_or_default())
+    }
+
+    fn show_spelling_panel(&self) -> Result<()> {
+        let mtm = MainThreadMarker::new().ok_or(PlatformError::NotMainThread)?;
+        NSSpellChecker::sharedSpellChecker().spellingPanel(mtm).orderFront(None);
+        Ok(())
+    }
+
+    fn post_notification(&self, n: &UserNotification) -> Result<()> {
+        if !in_app_bundle() {
+            return Err(PlatformError::NotInAppBundle);
+        }
+        install_notification_delegate();
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(&n.title));
+        if let Some(sub) = &n.subtitle {
+            content.setSubtitle(&NSString::from_str(sub));
+        }
+        content.setBody(&NSString::from_str(&n.body));
+        if n.sound {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&n.id), &content, None);
+        let id = n.id.clone();
+        let done = RcBlock::new(move |err: *mut NSError| {
+            if !err.is_null() {
+                tracing::warn!(id = %id, "notification was not posted");
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, Some(&done));
+        Ok(())
+    }
+
+    fn set_notification_click_handler(&self, handler: NotificationClickHandler) -> Result<()> {
+        *CLICK_HANDLER.lock().unwrap() = Some(handler);
+        if in_app_bundle() {
+            install_notification_delegate();
+        }
+        Ok(())
+    }
+
     fn ipc_listen(&self, path: &Path) -> Result<Box<dyn IpcListener>> {
         Ok(Box::new(unix::UnixIpcListener::bind(path)?))
     }
@@ -319,6 +370,47 @@ impl PlatformServices for MacPlatform {
     fn ipc_connect(&self, path: &Path) -> Result<Box<dyn IpcStream>> {
         unix::connect(path)
     }
+}
+
+static CLICK_HANDLER: std::sync::Mutex<Option<NotificationClickHandler>> = std::sync::Mutex::new(None);
+static DELEGATE_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+objc2::define_class!(
+    /// Receives notification clicks and lets banners show while Riffle is frontmost.
+    #[unsafe(super(objc2_foundation::NSObject))]
+    #[name = "RiffleNotificationDelegate"]
+    struct NotificationDelegate;
+
+    unsafe impl NSObjectProtocol for NotificationDelegate {}
+
+    unsafe impl UNUserNotificationCenterDelegate for NotificationDelegate {
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(&self, _center: &UNUserNotificationCenter, response: &UNNotificationResponse, completion: &block2::DynBlock<dyn Fn()>) {
+            let id = response.notification().request().identifier().to_string();
+            let handler = CLICK_HANDLER.lock().unwrap().clone();
+            if let Some(h) = handler {
+                h(&id);
+            }
+            completion.call(());
+        }
+
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn will_present(&self, _center: &UNUserNotificationCenter, _n: &UNNotification, completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
+            completion.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::Sound | UNNotificationPresentationOptions::List,));
+        }
+    }
+);
+
+/// Sets the notification centre's delegate once. The centre holds it weakly, so the delegate
+/// is kept for the life of the process.
+fn install_notification_delegate() {
+    DELEGATE_INSTALLED.call_once(|| {
+        use objc2::AllocAnyThread;
+        // SAFETY: plain NSObject subclass with no ivars.
+        let delegate: Retained<NotificationDelegate> = unsafe { objc2::msg_send![NotificationDelegate::alloc(), init] };
+        UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        std::mem::forget(delegate);
+    });
 }
 
 fn utf16_to_byte(text: &str, utf16_index: usize) -> usize {
