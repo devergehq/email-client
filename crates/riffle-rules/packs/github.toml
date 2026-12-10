@@ -1,0 +1,26 @@
+service = "GitHub"
+version = 1
+
+[[detector]]
+name = "GitHub security alert"
+sender_domains = ["github.com"]
+claims = ["GitHub"]
+headers = [{ name = "X-GitHub-Reason", regex = "^security_alert$" }]
+
+[[detector]]
+name = "GitHub account security"
+sender_domains = ["github.com"]
+claims = ["GitHub"]
+subject = "(?i)(security alert|security advisory|dependabot alert|vulnerab|secret scanning|exposed secret|new (ssh|gpg|deploy) key|personal access token|sign[- ]?in from|new sign[- ]?in|password (was )?(changed|reset)|two-factor|2fa|recovery codes|sudo mode|verify your device|authentication method)"
+
+[[notification]]
+name = "GitHub asks for you (review, assignment, mention)"
+from_domains = ["github.com"]
+headers = [{ name = "X-GitHub-Reason", regex = "^(review_requested|assign|mention|team_mention)$" }]
+class = "important"
+
+[[notification]]
+name = "GitHub activity"
+from_domains = ["github.com"]
+headers = [{ name = "X-GitHub-Reason" }]
+class = "notification"

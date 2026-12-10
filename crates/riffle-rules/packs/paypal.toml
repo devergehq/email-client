@@ -1,0 +1,13 @@
+service = "PayPal"
+version = 1
+
+[[detector]]
+name = "PayPal account or payment problem"
+sender_domains = ["paypal.com", "paypal.com.au"]
+claims = ["PayPal"]
+subject = "(?i)(unusual|suspicious|limited|restricted|password|new (device|login|sign[- ]?in)|payment (has )?(failed|declined)|dispute|claim|chargeback|confirm your (identity|account))"
+
+[[notification]]
+name = "PayPal receipt or notice"
+from_domains = ["paypal.com", "paypal.com.au"]
+class = "notification"

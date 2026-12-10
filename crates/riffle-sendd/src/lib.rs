@@ -1,0 +1,164 @@
+//! `riffle-sendd` (14 Process model, D33, D85, REQ-PLT-25): sends due Gmail scheduled sends
+//! while Riffle is not running.
+//!
+//! The protocol:
+//! 1. Take `writer.lock` non-blocking. If the app holds it, the app sends due messages
+//!    itself: exit at once **without opening the store**.
+//! 2. With the lock, open the scheduled-send queue (the store, keyed from the `SecretStore`).
+//! 3. Send each due message through `riffle-send`. A message more than 15 minutes overdue is
+//!    never sent here; it is left for the app to ask about (05 REQ-CMP-33).
+//! 4. Record each result, keep the launch agent registered only while sends remain, release
+//!    the lock and exit.
+
+use std::path::Path;
+use std::time::Duration;
+
+use riffle_core::{HumanCaller, OutgoingMessage, SendError, SendProvider, SendReceipt};
+use riffle_platform::lock::WriterLock;
+use riffle_platform::{sendagent, PlatformServices};
+
+/// `riffle-sendd` never sends a message more than this overdue (05 REQ-CMP-33).
+pub const MAX_OVERDUE: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduledSend {
+    pub id: String,
+    pub message: OutgoingMessage,
+    /// Milliseconds since the Unix epoch.
+    pub due_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScheduledOutcome {
+    Sent(SendReceipt),
+    /// Refused by Gmail; the app shows it.
+    Failed(String),
+    /// More than 15 minutes late: left for the app to ask about.
+    Overdue,
+    /// Transient failure: stays queued for the next run.
+    Retry(String),
+}
+
+/// The store's scheduled-send queue, as `riffle-sendd` sees it: read the due sends and the
+/// drafts they reference, write results to the queue and the event log. Implemented over
+/// `riffle-store`; tests use an in-memory queue.
+pub trait ScheduledQueue {
+    fn due(&mut self, now_ms: i64) -> Result<Vec<ScheduledSend>, String>;
+    fn record(&mut self, id: &str, outcome: &ScheduledOutcome) -> Result<(), String>;
+    /// Gmail scheduled sends still waiting (including overdue ones the app must ask about).
+    fn remaining_gmail(&self) -> Result<usize, String>;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    /// The app holds `writer.lock`; nothing was opened.
+    AppRunning,
+    Ran { sent: Vec<String>, overdue: Vec<String>, failed: Vec<String>, retry: Vec<String>, remaining: usize },
+}
+
+#[derive(Debug)]
+pub enum RunError {
+    Lock(std::io::Error),
+    Queue(String),
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunError::Lock(e) => write!(f, "writer.lock: {e}"),
+            RunError::Queue(e) => write!(f, "scheduled-send queue: {e}"),
+        }
+    }
+}
+
+/// One `riffle-sendd` run. `open_queue` is called only while the lock is held.
+pub async fn run<Q: ScheduledQueue>(
+    store_dir: &Path,
+    open_queue: impl FnOnce(&WriterLock) -> Result<Q, String>,
+    caller: &HumanCaller,
+    provider: &dyn SendProvider,
+    platform: &dyn PlatformServices,
+    now_ms: i64,
+) -> Result<RunOutcome, RunError> {
+    let Some(lock) = WriterLock::try_acquire(store_dir).map_err(RunError::Lock)? else {
+        return Ok(RunOutcome::AppRunning);
+    };
+    let mut queue = open_queue(&lock).map_err(RunError::Queue)?;
+    let (mut sent, mut overdue, mut failed, mut retry) = (vec![], vec![], vec![], vec![]);
+    for item in queue.due(now_ms).map_err(RunError::Queue)? {
+        let outcome = if now_ms - item.due_at_ms > MAX_OVERDUE.as_millis() as i64 {
+            overdue.push(item.id.clone());
+            ScheduledOutcome::Overdue
+        } else {
+            match riffle_core::send(caller, provider, item.message.clone()).await {
+                Ok(receipt) => {
+                    sent.push(item.id.clone());
+                    ScheduledOutcome::Sent(receipt)
+                }
+                Err(SendError::Rejected(why)) => {
+                    failed.push(item.id.clone());
+                    ScheduledOutcome::Failed(why)
+                }
+                Err(e) => {
+                    retry.push(item.id.clone());
+                    ScheduledOutcome::Retry(e.to_string())
+                }
+            }
+        };
+        tracing::info!(id = %item.id, outcome = ?outcome_kind(&outcome), "scheduled send");
+        queue.record(&item.id, &outcome).map_err(RunError::Queue)?;
+    }
+    let remaining = queue.remaining_gmail().map_err(RunError::Queue)?;
+    if let Err(e) = sendagent::reconcile(platform, remaining) {
+        tracing::warn!(error = %e, "could not update the send agent registration");
+    }
+    drop(queue);
+    drop(lock);
+    Ok(RunOutcome::Ran { sent, overdue, failed, retry, remaining })
+}
+
+fn outcome_kind(o: &ScheduledOutcome) -> &'static str {
+    match o {
+        ScheduledOutcome::Sent(_) => "sent",
+        ScheduledOutcome::Failed(_) => "failed",
+        ScheduledOutcome::Overdue => "overdue",
+        ScheduledOutcome::Retry(_) => "retry",
+    }
+}
+
+/// `~/Library/Application Support/Riffle`, or `RIFFLE_STORE_DIR`.
+pub fn store_dir() -> Option<std::path::PathBuf> {
+    if let Some(d) = std::env::var_os("RIFFLE_STORE_DIR") {
+        return Some(d.into());
+    }
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support/Riffle"))
+}
+
+/// An in-memory queue (tests, and the shape `riffle-store`'s queue implements).
+#[derive(Default, Debug)]
+pub struct MemoryQueue {
+    pub items: Vec<ScheduledSend>,
+    pub results: Vec<(String, ScheduledOutcome)>,
+}
+
+impl ScheduledQueue for MemoryQueue {
+    fn due(&mut self, now_ms: i64) -> Result<Vec<ScheduledSend>, String> {
+        Ok(self.items.iter().filter(|i| i.due_at_ms <= now_ms).cloned().collect())
+    }
+    fn record(&mut self, id: &str, outcome: &ScheduledOutcome) -> Result<(), String> {
+        if matches!(outcome, ScheduledOutcome::Sent(_) | ScheduledOutcome::Failed(_)) {
+            self.items.retain(|i| i.id != id);
+        }
+        self.results.push((id.to_string(), outcome.clone()));
+        Ok(())
+    }
+    fn remaining_gmail(&self) -> Result<usize, String> {
+        Ok(self.items.len())
+    }
+}
+
+/// The provider `riffle-sendd` sends through: Gmail, with access tokens refreshed from the
+/// refresh token in the shared Keychain access group (15 D1, REQ-PLT-27).
+pub fn gmail_provider(tokens: std::sync::Arc<dyn riffle_send::AccessTokenSource>) -> riffle_send::GmailSendProvider {
+    riffle_send::GmailSendProvider::new(tokens)
+}

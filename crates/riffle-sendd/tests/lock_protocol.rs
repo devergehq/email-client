@@ -1,0 +1,153 @@
+//! REQ-PLT-25: riffle-sendd opens the store only while holding writer.lock, exits at once if
+//! the app holds it, sends due Gmail messages when the app is quit, keeps its launch agent
+//! registered only while sends remain, and never links riffle-mcp.
+
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use riffle_core::{HumanCaller, OutgoingMessage};
+use riffle_platform::fake::FakePlatform;
+use riffle_platform::lock::WriterLock;
+use riffle_platform::ServiceStatus;
+use riffle_send::mock::{MockGmail, StaticTokens};
+use riffle_send::GmailSendProvider;
+use riffle_sendd::{run, MemoryQueue, RunOutcome, ScheduledOutcome, ScheduledSend};
+
+const MIN_MS: i64 = 60_000;
+
+fn scheduled(id: &str, due_at_ms: i64) -> ScheduledSend {
+    ScheduledSend {
+        id: id.into(),
+        message: OutgoingMessage {
+            account: "acct-gmail".into(),
+            draft: Some(format!("draft-{id}").as_str().into()),
+            thread: None,
+            rfc822: Vec::new(),
+        },
+        due_at_ms,
+    }
+}
+
+#[test]
+fn plt_25_sendd_binary_exits_within_1s_without_opening_store_while_app_holds_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let _app = WriterLock::try_acquire(dir.path()).unwrap().expect("the app's lock");
+    let launch = || {
+        Command::new(env!("CARGO_BIN_EXE_riffle-sendd"))
+            .env("RIFFLE_STORE_DIR", dir.path())
+            .env("HOME", dir.path())
+            .output()
+            .unwrap()
+    };
+    // The first exec of a freshly linked binary includes macOS's one-off code assessment
+    // (syspolicyd), which is not riffle-sendd's time; launch once before measuring.
+    assert!(launch().status.success());
+    let start = Instant::now();
+    let out = launch();
+    let elapsed = start.elapsed();
+    assert!(out.status.success(), "{out:?}");
+    assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Riffle is running"));
+    // Nothing but the lock file exists: no riffle.db was created or opened, no logs written.
+    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["writer.lock"]);
+}
+
+#[tokio::test]
+async fn plt_25_sendd_never_opens_queue_while_app_holds_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let _app = WriterLock::try_acquire(dir.path()).unwrap().unwrap();
+    let gmail = MockGmail::start();
+    let provider = GmailSendProvider::with_base_url(gmail.url.clone(), Arc::new(StaticTokens("ya29.fake")));
+    let platform = FakePlatform::default();
+    let human = HumanCaller::for_tests();
+    let mut opened = false;
+    let r = run(dir.path(), |_| { opened = true; Ok(MemoryQueue::default()) }, &human, &provider, &platform, 0).await;
+    assert_eq!(r.unwrap(), RunOutcome::AppRunning);
+    assert!(!opened, "the store must not be opened without the lock");
+    assert!(gmail.sent().is_empty());
+}
+
+#[tokio::test]
+async fn plt_25_app_quit_due_message_reaches_gmail_sent_and_agent_unregisters() {
+    let dir = tempfile::tempdir().unwrap();
+    let gmail = MockGmail::start();
+    let provider = GmailSendProvider::with_base_url(gmail.url.clone(), Arc::new(StaticTokens("ya29.fake")));
+    let platform = FakePlatform::default();
+    platform.state.lock().unwrap().send_agent = ServiceStatus::Enabled;
+    let human = HumanCaller::for_tests();
+    let t_schedule = 1_800_000_000_000i64;
+    let due = t_schedule + 2 * MIN_MS; // scheduled 2 minutes ahead
+
+    // A run before the due time sends nothing and keeps the agent.
+    let mut queue = Some(MemoryQueue { items: vec![scheduled("s1", due)], ..Default::default() });
+    let r = run(dir.path(), |_| Ok(queue.take().unwrap()), &human, &provider, &platform, due - 30_000).await.unwrap();
+    assert!(matches!(r, RunOutcome::Ran { ref sent, remaining: 1, .. } if sent.is_empty()));
+    assert_eq!(platform.state.lock().unwrap().send_agent, ServiceStatus::Enabled);
+
+    // The next launchd tick (60 s later, within 3 minutes of due) sends it.
+    let mut q = MemoryQueue { items: vec![scheduled("s1", due)], ..Default::default() };
+    let now = due + 30_000;
+    let mut q_ref = Some(&mut q);
+    let r = run(dir.path(), |_| Ok(QueueRef(q_ref.take().unwrap())), &human, &provider, &platform, now)
+        .await
+        .unwrap();
+    assert_eq!(r, RunOutcome::Ran { sent: vec!["s1".into()], overdue: vec![], failed: vec![], retry: vec![], remaining: 0 });
+    assert!(now - due < 3 * MIN_MS);
+    let sent = gmail.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].path, "/gmail/v1/users/me/drafts/send");
+    assert_eq!(sent[0].body["id"], "draft-s1");
+    assert!(matches!(q.results[0].1, ScheduledOutcome::Sent(_)));
+    // The queue emptied: the agent is no longer registered.
+    assert_eq!(platform.state.lock().unwrap().send_agent, ServiceStatus::NotRegistered);
+    // The lock was released: the app can take it.
+    assert!(WriterLock::try_acquire(dir.path()).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn plt_25_sendd_leaves_messages_over_15_minutes_overdue_for_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let gmail = MockGmail::start();
+    let provider = GmailSendProvider::with_base_url(gmail.url.clone(), Arc::new(StaticTokens("ya29.fake")));
+    let platform = FakePlatform::default();
+    let human = HumanCaller::for_tests();
+    let now = 1_800_000_000_000i64;
+    let q = MemoryQueue { items: vec![scheduled("late", now - 16 * MIN_MS), scheduled("ok", now - 14 * MIN_MS)], ..Default::default() };
+    let r = run(dir.path(), move |_| Ok(q), &human, &provider, &platform, now).await.unwrap();
+    assert_eq!(
+        r,
+        RunOutcome::Ran { sent: vec!["ok".into()], overdue: vec!["late".into()], failed: vec![], retry: vec![], remaining: 1 }
+    );
+    assert_eq!(gmail.sent().len(), 1);
+    assert_eq!(platform.state.lock().unwrap().send_agent, ServiceStatus::Enabled, "an overdue send still exists");
+}
+
+#[test]
+fn plt_25_sendd_crate_graph_has_no_riffle_mcp() {
+    let out = Command::new(env!("CARGO"))
+        .args(["tree", "-p", "riffle-sendd", "-e", "normal", "--prefix", "none", "--offline"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let tree = String::from_utf8(out.stdout).unwrap();
+    assert!(tree.lines().any(|l| l.starts_with("riffle-send ")), "sanity: riffle-send is linked\n{tree}");
+    assert!(!tree.lines().any(|l| l.starts_with("riffle-mcp ") || l.starts_with("riffle-agent ")), "{tree}");
+}
+
+/// Lets a test keep the queue after `run` consumes its handle.
+struct QueueRef<'a>(&'a mut MemoryQueue);
+
+impl riffle_sendd::ScheduledQueue for QueueRef<'_> {
+    fn due(&mut self, now_ms: i64) -> Result<Vec<ScheduledSend>, String> {
+        self.0.due(now_ms)
+    }
+    fn record(&mut self, id: &str, outcome: &ScheduledOutcome) -> Result<(), String> {
+        self.0.record(id, outcome)
+    }
+    fn remaining_gmail(&self) -> Result<usize, String> {
+        self.0.remaining_gmail()
+    }
+}

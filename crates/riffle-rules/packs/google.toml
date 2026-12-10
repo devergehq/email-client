@@ -1,0 +1,31 @@
+service = "Google"
+version = 1
+
+[[detector]]
+name = "Google sign-in and security alert"
+sender_domains = ["google.com"]
+claims = ["Google"]
+subject = "(?i)(security alert|new sign[- ]?in|sign[- ]?in attempt|suspicious|password (was )?(changed|reset)|recovery (email|phone)|2-step verification|account (is )?(disabled|suspended|locked)|someone (has|knows) your password|app password)"
+
+[[detector]]
+name = "Google billing problem"
+sender_domains = ["google.com"]
+claims = ["Google", "Google Workspace", "Google Cloud"]
+subject = "(?i)(payment (was )?(declined|failed|unsuccessful)|past due|overdue|(account|subscription|service) (will be |has been )?suspended|final notice|action required: (billing|payment))"
+
+[[notification]]
+name = "Google Calendar invitation"
+from_domains = ["google.com"]
+subject = "(?i)^(updated )?invitation:|^invitation from"
+class = "important"
+
+[[notification]]
+name = "Google Docs mention or share"
+from_domains = ["docs.google.com", "drive-shares-dm-noreply.google.com", "drive-shares-noreply.google.com"]
+class = "important"
+
+[[notification]]
+name = "Google Calendar notice"
+from_domains = ["google.com"]
+subject = "(?i)^(notification|accepted|declined|tentatively accepted|canceled event|cancelled event|daily agenda|your daily agenda)"
+class = "notification"

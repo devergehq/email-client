@@ -1,0 +1,25 @@
+service = "Microsoft"
+version = 1
+
+[[detector]]
+name = "Microsoft account security alert"
+sender_domains = ["microsoft.com", "accountprotection.microsoft.com"]
+claims = ["Microsoft", "Microsoft account", "Outlook"]
+subject = "(?i)(security (alert|code|info)|unusual sign[- ]?in|new sign[- ]?in|sign[- ]?in activity|password (change|reset)|account (is )?(locked|blocked|suspended))"
+
+[[detector]]
+name = "Microsoft billing problem"
+sender_domains = ["microsoft.com", "microsoftonline.com"]
+claims = ["Microsoft", "Microsoft 365", "Azure"]
+subject = "(?i)(payment (was )?(declined|failed|unsuccessful)|past due|overdue|subscription (will be |has been )?(disabled|suspended|cancel)|final notice)"
+
+[[notification]]
+name = "Teams mention or message"
+from_domains = ["microsoft.com", "teams.mail.microsoft"]
+subject = "(?i)(mentioned you|sent you a message|replied to your)"
+class = "important"
+
+[[notification]]
+name = "Microsoft service notice"
+from_domains = ["microsoft.com", "teams.mail.microsoft", "microsoftonline.com"]
+class = "notification"
