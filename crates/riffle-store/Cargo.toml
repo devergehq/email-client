@@ -3,6 +3,19 @@ name = "riffle-store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Riffle's local store: SQLCipher (rusqlite bundled-sqlcipher), migrations, single-writer actor, encrypted blob cache, FTS5 search tables, decrypt directory."
 
 [dependencies]
 riffle-core = { path = "../riffle-core" }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+zstd = "0.13"
+getrandom = "0.4"
+libc = "0.2"
+zeroize = "1.8"
+
+[dev-dependencies]
+tempfile = "3"
