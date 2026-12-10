@@ -27,6 +27,8 @@ fn main() {
         riffle_app::compose::boot(cx, &shared, boot.human.take());
         Box::leak(Box::new(boot)); // holds writer.lock for the app's life
         app::init(cx, shared.clone());
+        // Edit › Spelling and compose underlines: the system spell checker (REQ-MNU-20).
+        riffle_app::platform::spelling::install(std::sync::Arc::new(riffle_platform::spelling::PlatformSpellCheck(riffle_platform::host())));
         // Live settings: outside edits apply within 250 ms; shell-side changes are written back.
         riffle_app::views::settings::init(cx);
         app::watch_keymap(cx, file);

@@ -1,54 +1,23 @@
-//! Spell checking for Edit › Spelling (REQ-MNU-20).
-//!
-//! 14 puts the spell-check trait in riffle-platform, which does not have one
-//! yet; this local trait has the shape the app needs, and riffle-platform's
-//! NSSpellChecker / Windows implementation should replace [`WordList`].
+//! Spell checking for Edit › Spelling (REQ-MNU-20), through riffle-platform's
+//! trait: `NSSpellChecker` on macOS, `ISpellChecker` on Windows. The app
+//! installs [`riffle_platform::spelling::PlatformSpellCheck`] at launch;
+//! until then (and in tests) the word list answers.
 
-/// A misspelt word: byte range in the text and suggestions.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Misspelling {
-    pub range: std::ops::Range<usize>,
-    pub suggestions: Vec<String>,
+pub use riffle_platform::spelling::*;
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+thread_local! {
+    static CHECKER: RefCell<Option<Arc<dyn SpellCheck>>> = const { RefCell::new(None) };
 }
 
-pub trait SpellCheck {
-    fn check(&self, text: &str) -> Vec<Misspelling>;
+/// Use `checker` for compose's underlines and the Spelling menu.
+pub fn install(checker: Arc<dyn SpellCheck>) {
+    CHECKER.with(|c| *c.borrow_mut() = Some(checker));
 }
 
-/// A tiny word-list checker with a correction table (tests and fallback).
-pub struct WordList {
-    pub corrections: Vec<(&'static str, &'static str)>,
-}
-
-impl Default for WordList {
-    fn default() -> Self {
-        WordList { corrections: vec![("teh", "the"), ("recieve", "receive"), ("adress", "address")] }
-    }
-}
-
-impl SpellCheck for WordList {
-    fn check(&self, text: &str) -> Vec<Misspelling> {
-        let mut out = Vec::new();
-        let mut start = None;
-        for (i, c) in text.char_indices().chain(std::iter::once((text.len(), ' '))) {
-            match (c.is_alphabetic(), start) {
-                (true, None) => start = Some(i),
-                (false, Some(s)) => {
-                    let w = &text[s..i];
-                    if let Some((_, fix)) = self.corrections.iter().find(|(bad, _)| bad.eq_ignore_ascii_case(w)) {
-                        out.push(Misspelling { range: s..i, suggestions: vec![fix.to_string()] });
-                    }
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        out
-    }
-}
-
-/// The underline ranges a compose body draws while "Check Spelling While
-/// Typing" is checked; none when it is off.
-pub fn underlines(checker: &dyn SpellCheck, text: &str, enabled: bool) -> Vec<Misspelling> {
-    if enabled { checker.check(text) } else { vec![] }
+/// The checker in use: the installed one, else the word list.
+pub fn current() -> Arc<dyn SpellCheck> {
+    CHECKER.with(|c| c.borrow().clone()).unwrap_or_else(|| Arc::new(WordList::default()))
 }

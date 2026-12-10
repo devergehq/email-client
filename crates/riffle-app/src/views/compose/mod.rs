@@ -243,7 +243,7 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
         col = col.child(div().id("compose-preview").debug_selector(|| "compose-preview".into()).role(Role::Document).aria_label("Preview of the message as sent").child(label(t, html, "text.primary", "font.reader.body")));
     } else {
         let body = host.map(|h| h.draft.body.text.clone()).unwrap_or_else(|| c.body.clone());
-        let misspelt = spell::check(&crate::platform::spelling::WordList::default(), &body, e.settings.spellcheck && w.spellcheck);
+        let misspelt = spell::check(crate::platform::spelling::current().as_ref(), &body, e.settings.spellcheck && w.spellcheck);
         let mut b = div().id("compose-body").debug_selector(|| "compose-body".into()).role(Role::MultilineTextInput).aria_label("Message body").min_h(px(120.)).child(label(t, body.clone(), "text.primary", "font.reader.body"));
         for (i, m) in misspelt.into_iter().enumerate() {
             let word = body[m.range.clone()].to_string();
