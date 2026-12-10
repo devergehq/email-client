@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::secrets::MemorySecretStore;
+use riffle_core::secret::MemorySecretStore;
 use crate::{
     ActivityGuard, IpcListener, IpcStream, NotificationStatus, PlatformError, PlatformServices,
     PowerState, Result, SecretStore, ServiceStatus, StatusCounts,

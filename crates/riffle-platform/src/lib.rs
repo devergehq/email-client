@@ -36,7 +36,7 @@ pub mod macos;
 #[cfg(windows)]
 pub mod windows;
 
-pub use secrets::{SecretError, SecretKey, SecretKind, SecretStore};
+pub use secrets::{SecretKey, SecretKind, SecretStore, SecretStoreError, SecretValue};
 
 /// Error returned by every [`PlatformServices`] method.
 #[derive(Debug)]

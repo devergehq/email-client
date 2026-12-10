@@ -3992,10 +3992,12 @@ dependencies = [
  "objc2-service-management",
  "objc2-user-notifications",
  "regex",
+ "riffle-core",
  "security-framework-sys",
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

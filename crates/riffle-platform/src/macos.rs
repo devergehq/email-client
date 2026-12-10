@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use block2::RcBlock;
+use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::data::CFData;
@@ -26,13 +27,13 @@ use objc2_user_notifications::{UNAuthorizationOptions, UNAuthorizationStatus, UN
 use security_framework_sys::base::{errSecItemNotFound, errSecSuccess};
 use security_framework_sys::item::{
     kSecAttrAccessGroup, kSecAttrAccount, kSecAttrService, kSecAttrSynchronizable, kSecClass,
-    kSecClassGenericPassword, kSecMatchLimit, kSecReturnData, kSecUseDataProtectionKeychain,
+    kSecClassGenericPassword, kSecMatchLimit, kSecMatchLimitAll, kSecReturnAttributes, kSecReturnData, kSecUseDataProtectionKeychain,
     kSecValueData,
 };
 use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete, SecItemUpdate};
 
 use crate::ipc::unix;
-use crate::secrets::{KeychainAttr, KeychainSpec, SecretError, SecretKey, SecretStore};
+use crate::secrets::{parse_item_account, KeychainAttr, KeychainSpec, SecretKey, SecretStore, SecretStoreError, SecretValue};
 use crate::{
     identity, ActivityGuard, IpcListener, IpcStream, NotificationStatus, PlatformError,
     PlatformServices, PowerState, Result, ServiceStatus, StatusCounts,
@@ -372,17 +373,17 @@ impl KeychainSecretStore {
         CFDictionary::from_CFType_pairs(&pairs)
     }
 
-    fn status_err(status: i32) -> SecretError {
+    fn status_err(status: i32) -> SecretStoreError {
         match status {
-            ERR_SEC_MISSING_ENTITLEMENT => SecretError::MissingEntitlement,
-            ERR_SEC_INTERACTION_NOT_ALLOWED => SecretError::Unavailable("keychain locked".into()),
-            other => SecretError::Os(other as i64),
+            ERR_SEC_MISSING_ENTITLEMENT => SecretStoreError::MissingEntitlement,
+            ERR_SEC_INTERACTION_NOT_ALLOWED => SecretStoreError::Platform("keychain locked".into()),
+            other => SecretStoreError::Platform(format!("OSStatus {other}")),
         }
     }
 }
 
 impl SecretStore for KeychainSecretStore {
-    fn get(&self, key: &SecretKey) -> std::result::Result<Option<Vec<u8>>, SecretError> {
+    fn get(&self, key: &SecretKey) -> std::result::Result<Option<SecretValue>, SecretStoreError> {
         // SAFETY: valid static CFStrings.
         let (ret, limit, one) = unsafe {
             (
@@ -402,14 +403,15 @@ impl SecretStore for KeychainSecretStore {
             s if s == errSecSuccess && !result.is_null() => {
                 // SAFETY: kSecReturnData with match limit one returns a CFData (create rule).
                 let data = unsafe { CFData::wrap_under_create_rule(result as _) };
-                Ok(Some(data.bytes().to_vec()))
+                Ok(Some(SecretValue::new(data.bytes().to_vec())))
             }
             s if s == errSecItemNotFound => Ok(None),
             s => Err(Self::status_err(s)),
         }
     }
 
-    fn set(&self, key: &SecretKey, value: &[u8]) -> std::result::Result<(), SecretError> {
+    fn put(&self, key: &SecretKey, value: &SecretValue) -> std::result::Result<(), SecretStoreError> {
+        let value = value.expose();
         // SAFETY: valid static CFString.
         let vkey = unsafe { CFString::wrap_under_get_rule(kSecValueData) };
         let data = CFData::from_buffer(value);
@@ -433,15 +435,51 @@ impl SecretStore for KeychainSecretStore {
         }
     }
 
-    fn delete(&self, key: &SecretKey) -> std::result::Result<(), SecretError> {
+    fn delete(&self, key: &SecretKey) -> std::result::Result<bool, SecretStoreError> {
         let query = Self::dict(&self.spec.attributes(key), vec![]);
         // SAFETY: valid dictionary.
         let status = unsafe { SecItemDelete(query.as_concrete_TypeRef()) };
-        if status == errSecSuccess || status == errSecItemNotFound {
-            Ok(())
-        } else {
-            Err(Self::status_err(status))
+        match status {
+            s if s == errSecSuccess => Ok(true),
+            s if s == errSecItemNotFound => Ok(false),
+            s => Err(Self::status_err(s)),
         }
+    }
+
+    fn keys(&self) -> std::result::Result<Vec<SecretKey>, SecretStoreError> {
+        // SAFETY: valid static CFStrings.
+        let (ret, limit, all, account) = unsafe {
+            (
+                CFString::wrap_under_get_rule(kSecReturnAttributes),
+                CFString::wrap_under_get_rule(kSecMatchLimit),
+                CFString::wrap_under_get_rule(kSecMatchLimitAll),
+                CFString::wrap_under_get_rule(kSecAttrAccount),
+            )
+        };
+        let query = Self::dict(
+            &self.spec.base_attributes(),
+            vec![(ret, CFBoolean::true_value().as_CFType()), (limit, all.as_CFType())],
+        );
+        let mut result: core_foundation::base::CFTypeRef = std::ptr::null();
+        // SAFETY: valid dictionary and out-pointer.
+        let status = unsafe { SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) };
+        if status == errSecItemNotFound {
+            return Ok(Vec::new());
+        }
+        if status != errSecSuccess || result.is_null() {
+            return Err(Self::status_err(status));
+        }
+        // SAFETY: kSecReturnAttributes with kSecMatchLimitAll returns a CFArray of
+        // CFDictionaries (create rule).
+        let items: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_create_rule(result as _) };
+        Ok(items
+            .iter()
+            .filter_map(|item| {
+                let value = item.find(&account)?;
+                let s = value.downcast::<CFString>()?.to_string();
+                parse_item_account(&s)
+            })
+            .collect())
     }
 }
 
@@ -456,9 +494,11 @@ mod tests {
     #[test]
     fn plt_06_unentitled_binary_is_refused_by_data_protection_keychain() {
         let store = KeychainSecretStore::new(KeychainSpec::release("ZZZZZZZZZZ"));
-        let key = SecretKey::new(SecretKind::GoogleRefreshToken, "plt06-probe");
-        assert_eq!(store.set(&key, b"1//never-stored"), Err(SecretError::MissingEntitlement));
-        assert_eq!(store.get(&key), Err(SecretError::MissingEntitlement));
+        let key = SecretKey::for_account(SecretKind::GoogleRefreshToken, "plt06-probe".into());
+        let value = SecretValue::from("1//never-stored");
+        assert_eq!(store.put(&key, &value), Err(SecretStoreError::MissingEntitlement));
+        assert_eq!(store.get(&key), Err(SecretStoreError::MissingEntitlement));
+        assert_eq!(store.keys(), Err(SecretStoreError::MissingEntitlement));
     }
 
     #[test]

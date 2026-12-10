@@ -15,11 +15,6 @@ pub const SEND_AGENT_BUNDLE_PROGRAM: &str =
 /// launchd `StartInterval` of the send agent, in seconds.
 pub const SEND_AGENT_INTERVAL_SECS: u32 = 60;
 
-/// `kSecAttrService` of every Riffle item in the data-protection Keychain.
-pub const KEYCHAIN_SERVICE: &str = "Riffle";
-/// Service of dev-build items in the file-based login keychain (15 D1 dev fallback).
-pub const DEV_KEYCHAIN_SERVICE: &str = "dev.riffle.Riffle";
-
 /// The Apple Team ID this build was signed for, if the release pipeline provided one.
 pub fn team_id() -> Option<&'static str> {
     option_env!("RIFFLE_TEAM_ID").filter(|t| !t.is_empty())
