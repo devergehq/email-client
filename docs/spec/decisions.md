@@ -5,7 +5,7 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | # | Question | Assumed | Posted | Where it lands |
 |---|---|---|---|---|
 | D1 | `E` Done: archive (remove INBOX) vs a `riffle/done` label | Archive; confirmed by Patrick 2026-12-11 (matches Superhuman, so Gmail on other devices agrees) | b6b15c1fd007 | TRI, AGT |
-| D2 | Screener on by default, seeded from 24 months of Sent, screened mail keeps INBOX | Yes | 706b6429ed76 | TRI |
+| D2 | Screener on by default, seeded from 24 months of Sent, screened mail keeps INBOX | Yes; confirmed by Patrick 2026-12-11 (scope per D35, seeding per D15) | 706b6429ed76 | TRI |
 | D3 | Microsoft Entra app registration owner | Riffle-owned multi-tenant app in the Deverge tenant, unverified, BYO override | 9747ffc4bef7 | PRV |
 | D4 | Client accounts without written consent | Add them, excluded from agents and remote models until consent is recorded | 90fb3af8b344 | SEC, AGT |
 | D5 | Working name | Riffle | baa05ffdfe11 | all |
