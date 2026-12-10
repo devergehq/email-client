@@ -1,0 +1,14 @@
+[package]
+name = "riffle-sendd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "riffle-sendd"
+path = "src/main.rs"
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+riffle-send = { path = "../riffle-send" }
+riffle-store = { path = "../riffle-store" }

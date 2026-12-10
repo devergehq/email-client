@@ -1,0 +1,10 @@
+[package]
+name = "riffle-gmail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+riffle-provider = { path = "../riffle-provider" }
+riffle-mime = { path = "../riffle-mime" }

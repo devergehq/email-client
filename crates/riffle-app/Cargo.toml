@@ -1,0 +1,24 @@
+[package]
+name = "riffle-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "Riffle"
+path = "src/main.rs"
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+riffle-store = { path = "../riffle-store" }
+riffle-provider = { path = "../riffle-provider" }
+riffle-gmail = { path = "../riffle-gmail" }
+riffle-sync = { path = "../riffle-sync" }
+riffle-send = { path = "../riffle-send" }
+riffle-mime = { path = "../riffle-mime" }
+riffle-render = { path = "../riffle-render" }
+riffle-rules = { path = "../riffle-rules" }
+riffle-triage = { path = "../riffle-triage" }
+riffle-platform = { path = "../riffle-platform" }
+gpui.workspace = true
+gpui_platform.workspace = true
