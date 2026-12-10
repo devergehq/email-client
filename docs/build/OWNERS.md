@@ -50,3 +50,4 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - TRI-14 labelHide defect in riffle-gmail ensure_label -> backend-glue.
 - KEY-13 palette p95 25 ms under load avg 39 -> shell-usr to speed up rank (bound unchanged).
 - compose follow-up merged (f5912177, discarded): PRV-01 fixed via riffle_sync::test_support; main.rs calls compose::boot. Account register + 4 UI hooks (TextBuffer selection, reader selection, image paste, file dialog) -> shell-usr.
+- backend-glue done (c35d6750, discarded): SEC-14, SEC-28, PLT-16, TRI-14 pass. App wiring (google_account, with_local_auth, SET-21, TRI-42 Notifier, take_rejections, MNU-20 trait) -> shell-usr.
