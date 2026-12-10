@@ -1,1 +1,40 @@
-//! riffle-core: see docs/spec/14-platform-architecture.md "Crate layout".
+//! riffle-core: the domain model every other Riffle crate shares.
+//!
+//! See `docs/spec/14-platform-architecture.md` ("Crate layout"). This crate
+//! has no IO, no gpui and no tokio: it holds types, pure rules and trait
+//! declarations only.
+//!
+//! - [`account`]: accounts, [`account::Ownership`] (Mine / Administered /
+//!   Client) and the derived data-owner class (15 D7).
+//! - [`mail`]: messages, threads, addresses.
+//! - [`label`]: the unified label model (Gmail system labels, `riffle/*`,
+//!   `ai/*`, user labels).
+//! - [`class`]: the four mail classes of 03 and the thread placement rule.
+//! - [`triage`]: triage actions and their invertible label deltas.
+//! - [`undo`]: the single session undo stack (03 REQ-TRI-25).
+//! - [`caller`]: the `Caller` / `HumanCaller` capability (15 D5, decisions D32).
+//! - [`secret`]: the `SecretStore` trait and zeroizing secret types (15 D1).
+//! - [`send`]: the `SendProvider` trait declaration (implemented only in
+//!   riffle-send) and the `HumanCaller`-gated `send` entry point.
+
+pub mod account;
+pub mod caller;
+pub mod class;
+pub mod ids;
+pub mod label;
+pub mod mail;
+pub mod secret;
+pub mod send;
+pub mod triage;
+pub mod undo;
+
+pub use account::{Account, AccountState, DataOwnerClass, Ownership, ProviderKind, StateStorage};
+pub use caller::{AgentCaller, Caller, HumanCaller, HumanOnlyAction};
+pub use class::MailClass;
+pub use ids::{AccountId, DraftId, LabelId, MessageId, ThreadId};
+pub use label::Label;
+pub use mail::{Address, Message, Thread};
+pub use secret::{AccessToken, SecretKey, SecretKind, SecretStore, SecretStoreError, SecretValue};
+pub use send::{send, OutgoingMessage, SendError, SendProvider, SendReceipt};
+pub use triage::{LabelDelta, TriageAction};
+pub use undo::{UndoEntry, UndoStack};
