@@ -474,6 +474,10 @@ impl WindowModel {
             }
             "SearchText" => &["riffle.search.run", "riffle.search.recent_next", "riffle.search.close", "riffle.palette"],
             "Banner" => &["riffle.reauth_account", "riffle.focus_next_pane", "riffle.palette", "riffle.shortcuts"],
+            // REQ-USR-07: the Screener shows its own decision keys.
+            "Screener" => &["riffle.screener.allow", "riffle.screener.block", "riffle.open", "riffle.next", "riffle.palette"],
+            "Palette" => &["palette.run", "palette.next", "palette.previous", "palette.close"],
+            "Overlay" => &["overlay.close", "riffle.palette", "riffle.search", "riffle.compose"],
             _ => &["riffle.done", "riffle.star", "riffle.reply", "riffle.open", "riffle.search", "riffle.palette"],
         };
         let s = self.shared.borrow();
