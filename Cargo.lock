@@ -6308,9 +6308,12 @@ dependencies = [
 name = "riffle-sendd"
 version = "0.1.0"
 dependencies = [
+ "reqwest",
  "riffle-core",
+ "riffle-gmail",
  "riffle-platform",
  "riffle-send",
+ "riffle-store",
  "tempfile",
  "tokio",
  "tracing",
