@@ -161,6 +161,18 @@ SMTP submission does not file a Sent copy. After a successful submission, Riffle
 
 Each account has a colour and a position. The colour marks its rows in the unified list and its compose window. The position orders the sidebar, the account switcher, the `G 1`…`G 9` jumps and the default From for a new message. Colours come from a fixed palette of eight tokens defined in `13-appearance.md`, each checked for contrast in light and dark modes.
 
+## Provider trust boundaries (authentication headers)
+
+PRV owns the per-provider data that decides which authentication verdict Riffle trusts (decisions.md D48). `15-security-privacy.md` D4 and REQ-SEC-13 define the rule, and `04-reading-rendering.md` REQ-RDR-21 displays the result. Both read this table and hard-code no host names of their own. Headers are read top-down, the order in which hops prepend them. The **boundary hop** is the **topmost** `Received` header whose `by` host matches the provider's inbound edge. The provider's internal hops above it are skipped.
+
+| Provider (tier) | Inbound boundary host (`Received: … by <host>`) | Internal hops above the boundary (skipped) | `Authentication-Results` `authserv-id` | Where the provider writes `Authentication-Results` | Provider ARC identity |
+|---|---|---|---|---|---|
+| Google: Gmail and Workspace (Tier 1) | `mx.google.com` | `Received: by 2002:…` (an IPv6 address, no host name), `X-Received: by 2002:…` | `mx.google.com` | Directly **below** the boundary hop, with only `Received-SPF` between them | `ARC-Authentication-Results` with `authserv-id` `mx.google.com` (`ARC-Seal` `d=google.com`) above the boundary hop: `i=1`, or the next instance after an upstream sealer |
+| Microsoft 365 and Outlook.com (Tier 2) | any host under `.mail.protection.outlook.com` | `by *.prod.outlook.com`, `by *.outlook.office365.com` | none: Exchange Online omits it (an RFC 8601 deviation), so the header is found by position | **Above** the boundary hop, beside `Received-SPF` (`receiver=protection.outlook.com`); the topmost one there | `ARC-Authentication-Results: i=1; mx.microsoft.com 1` (`ARC-Seal` `d=microsoft.com`), trusted only above the boundary hop. Below it, the same identity was written by a sending Microsoft 365 tenant |
+| Generic IMAP (Tier 3a) and JMAP (Tier 3b) | the account's configured receiving host (Settings → Accounts, "Receiving host for authentication results") | none defined | the same configured host | the topmost header with that `authserv-id` | none |
+
+A provider that changes its edge host names breaks verdicts quietly, so this table is a single data file in the code (`riffle-core`), covered by the captured-message fixtures of REQ-SEC-13.
+
 ## Limitations and how they are overcome
 
 | Limitation | Effect | How Riffle overcomes it |
@@ -261,7 +273,12 @@ Each account has a colour and a position. The colour marks its rows in the unifi
 - **REQ-PRV-37** Tier 2 onboarding states before sign-in that a client organisation's Microsoft 365 tenant may require its admin to approve Riffle while the registration's publisher is unverified, and shows the verified-publisher status of the client ID in use.
   Acceptance: in a build whose Riffle client ID has no verified publisher, the Add Microsoft Account screen shows the admin-approval notice and "Publisher: unverified". With a BYO client ID it shows the notice naming the user's own app.
 
+- **REQ-PRV-38** The per-provider trust-boundary data (inbound boundary host, skipped internal hops, `authserv-id`, where `Authentication-Results` is written, and the provider's ARC identity) is defined once, as in "Provider trust boundaries", and the authentication-header parser in `15-security-privacy.md` REQ-SEC-13 and the display in `04-reading-rendering.md` REQ-RDR-21 read it from that single source.
+  Acceptance: a code search finds the strings `mx.google.com`, `mail.protection.outlook.com` and `mx.microsoft.com` only in the trust-boundary data file and in test fixtures. Changing the Google boundary host in that file to a test value makes the Gmail fixture G1 of REQ-SEC-13 show "No provider verdict", and restoring it makes G1 show DMARC fail again.
+
 ## Cross-file dependencies
+
+- **`15-security-privacy.md` and `04-reading-rendering.md` (authentication headers):** both use the "Provider trust boundaries" table (decisions.md D48, REQ-PRV-38). 04's REQ-RDR-21 anchors on the boundary hop as defined there: the topmost `Received` by the provider's inbound edge host. For Microsoft the provider's header is above that hop, and for Google it is directly below it.
 
 - **`03-inbox-triage.md` (filter mirroring):** mirroring rules as Gmail filters needs `gmail.settings.basic`. PRV allows that scope only as an optional, default-off scope requested through incremental authorization when the user turns mirroring on (REQ-PRV-31, decisions.md D7). TRI must describe mirroring as a post-MVP opt-in that triggers that consent, and must not assume the scope is present.
 - **`03-inbox-triage.md` (importance signals):** Gmail `IMPORTANT` and Graph `inferenceClassification`/`importance` reach TRI only as stage-8 input (D5). TRI's stage-8 rule is the single consumer.
