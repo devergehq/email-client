@@ -1,0 +1,50 @@
+# Riffle CI (14-platform-architecture). Required checks on `main`: macos, windows, linux-stub.
+# Never-send graph (REQ-PLT-24) and dependency rules run inside `cargo test` (riffle-mcp
+# tests/never_send.rs), so every job that runs the tests enforces them.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show
+      - name: Build
+        run: cargo build --workspace
+      - name: Test
+        run: cargo test --workspace --no-fail-fast
+      - name: M1 evidence gate
+        run: bash scripts/m1-check.sh
+
+  # REQ-PLT-02: Windows is not shipped in v1, but every pull request builds the whole workspace
+  # for x86_64-pc-windows-msvc and runs the tests of all non-UI crates on Windows.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show
+      - name: Build
+        run: cargo build --workspace
+      - name: Test non-UI crates
+        run: cargo test --workspace --exclude riffle-app
+
+  # REQ-PLT-03: riffle-mcp's tests run against the stub PlatformServices on Linux.
+  linux-stub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        run: rustup show
+      - name: Test riffle-mcp and riffle-platform on the stub platform
+        run: cargo test -p riffle-mcp -p riffle-platform
