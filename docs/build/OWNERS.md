@@ -54,3 +54,5 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - search-attachments now owns Provider trait additions (search_threads, thread_meta, message_parts, fetch_attachment, ranged_attachments) + riffle-gmail impl, for PRV-01-compliant SRC/ATT.
 | build-final-integration (9217740a) | riffle-app (all), small changes anywhere | USR-20, USR-25 + PRV-29 flow; then unowned wiring |
 - shell-usr, search-attachments done and discarded. D124-D126 recorded. PRV-38 second clause tested by orchestrator. USR-17 manual pending decision 0a505c81c8c5. RDR-29 undo question 04a4c600bfc9.
+- final-integration done (9217740a, discarded): USR-20, USR-25/PRV-29 flow, account buttons, DoneLabel, CMP-19/21/22 UI, store/reader/attachments wiring, highlights, saved-search counts.
+| build-live-search (988ea63e) | riffle-app search, integration, reader | live provider search fan-out (run_query had no provider call), saved-search count refresh, reader ProviderFacts per account |
