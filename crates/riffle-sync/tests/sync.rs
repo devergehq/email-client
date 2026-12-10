@@ -1,0 +1,654 @@
+//! riffle-sync driving the Gmail provider against the local mock Gmail server. Time is a
+//! `ManualClock` advanced by hand; the network is 127.0.0.1 only.
+
+use riffle_core::secret::MemorySecretStore;
+use riffle_core::{SecretStore, SecretValue};
+use riffle_gmail::mock::{fixtures, MockGmail};
+use riffle_gmail::oauth::BrowserOpener;
+use riffle_gmail::{GoogleCredentials, GoogleOAuthClient};
+use riffle_provider::also_in::AlsoInIndex;
+use riffle_provider::model::{LabelOp, TriageVerb};
+use riffle_provider::AccountId;
+use riffle_sync::status::{BannerAction, TESTING_HINT};
+use riffle_sync::store::SyncStore;
+use riffle_sync::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+const CLIENT_ID: &str = "000000000000-test.example";
+const SECRET: &str = "test-secret";
+const T0: u64 = 1_765_400_000_000; // 2025-12-10, ms
+const DAY: u64 = 24 * 3600 * 1000;
+
+/// A fake browser that follows the mock's authorization redirect, counting opens.
+#[derive(Default)]
+struct Browser {
+    opens: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl BrowserOpener for Browser {
+    async fn open(&self, url: &url::Url) {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(3)).build().unwrap();
+        let _ = c.get(url.clone()).send().await;
+    }
+}
+
+struct H {
+    mock: Arc<MockGmail>,
+    clock: Arc<ManualClock>,
+    store: Arc<MemorySyncStore>,
+    browser: Arc<Browser>,
+    creds: Arc<GoogleCredentials>,
+    sync: AccountSync,
+}
+
+async fn harness_with(mock: Arc<MockGmail>, id: &str, clock: Arc<ManualClock>) -> H {
+    mock.register_client(CLIENT_ID, SECRET);
+    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+    let account = AccountId::new(id);
+    let rt = mock.issue_refresh_token(CLIENT_ID);
+    secrets.put(&riffle_gmail::onboarding::refresh_token_key(&account), &SecretValue::from(rt.as_str())).unwrap();
+    let store = Arc::new(MemorySyncStore::new());
+    let browser = Arc::new(Browser::default());
+    let (sync, creds) = gmail_account(GmailAccountConfig {
+        account,
+        display_name: format!("{id}@example.com"),
+        address: format!("{id}@example.com"),
+        client: GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(),
+        endpoints: mock.endpoints(),
+        secrets,
+        opener: browser.clone(),
+        clock: clock.clone(),
+        store: store.clone(),
+    });
+    // The refresh token was issued 30 days ago unless a test says otherwise.
+    creds.set_grant_info(riffle_gmail::GrantInfo { refresh_issued_at: (T0 - 30 * DAY) / 1000, refresh_token_expires_in: None });
+    H { mock, clock, store, browser, creds, sync }
+}
+
+async fn harness() -> H {
+    harness_with(MockGmail::start().await, "pat", ManualClock::new(T0)).await
+}
+
+impl H {
+    /// Advances the clock one second at a time for `secs`, ticking; returns the clock
+    /// times at which a cycle ran.
+    async fn run(&mut self, secs: u64) -> Vec<u64> {
+        let mut ran = vec![];
+        for _ in 0..secs {
+            self.clock.advance(1000);
+            if self.sync.tick().await {
+                ran.push(self.clock.now_ms());
+            }
+        }
+        ran
+    }
+
+    /// Ticks until `pred` holds; returns the seconds it took, or panics after `max`.
+    async fn until(&mut self, max: u64, pred: impl Fn(&H) -> bool) -> u64 {
+        for s in 0..=max {
+            if pred(self) {
+                return s;
+            }
+            self.clock.advance(1000);
+            self.sync.tick().await;
+        }
+        panic!("condition not met within {max}s; status {:?}", self.sync.status());
+    }
+
+    fn account(&self) -> AccountId {
+        self.sync.account.clone()
+    }
+
+    fn cached_labels(&self, id: &str) -> Vec<String> {
+        self.store.message(&self.account(), id).map(|m| m.mailboxes.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    fn done(&self, id: &str) -> LabelOp {
+        LabelOp { message_ids: vec![id.into()], add: vec![], remove: vec!["INBOX".into()] }
+    }
+}
+
+// ---------------- REQ-PRV-12 ----------------
+
+#[tokio::test]
+async fn prv_12_history_list_every_30s_focused_60s_unfocused_and_label_within_35s() {
+    let mut h = harness().await;
+    assert!(h.sync.tick().await, "initial full sync");
+    assert_eq!(h.sync.status().state, SyncState::Ok);
+    h.mock.clear_requests();
+    let ran = h.run(120).await;
+    let gaps: Vec<u64> = ran.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(ran.len(), 4, "focused: a poll every 30 s");
+    assert!(gaps.iter().all(|g| *g == FOCUSED_POLL_MS), "{gaps:?}");
+    assert_eq!(h.mock.count("GET", "/history"), 4, "each poll is one history.list");
+    h.sync.set_focused(false);
+    h.mock.clear_requests();
+    let ran = h.run(240).await;
+    let gaps: Vec<u64> = ran.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps.iter().all(|g| *g == UNFOCUSED_POLL_MS), "unfocused: {gaps:?}");
+    assert_eq!(h.mock.count("GET", "/history"), ran.len());
+    // A label added in Gmail web appears within 35 s with the window focused.
+    h.sync.set_focused(true);
+    h.run(7).await;
+    h.mock.external_modify("18c1a0000000a005", &["Label_2"], &[]);
+    let took = h.until(60, |h| h.cached_labels("18c1a0000000a005").contains(&"Label_2".to_string())).await;
+    assert!(took <= 35, "label took {took}s");
+}
+
+// ---------------- REQ-PRV-13 ----------------
+
+#[tokio::test]
+async fn prv_13_history_404_runs_resumable_full_resync_with_triage_working() {
+    let mock = MockGmail::start().await;
+    mock.add_synthetic(1600, "example.org"); // 1,608 messages: 4 pages of 500
+    let mut h = harness_with(mock, "pat", ManualClock::new(T0)).await;
+    h.sync.tick().await;
+    assert_eq!(h.store.messages(&h.account()).len(), 1608);
+    // The stored historyId ages out of the retention window.
+    h.mock.expire_history();
+    h.sync.pages_per_cycle = 1;
+    h.clock.advance(FOCUSED_POLL_MS);
+    h.mock.clear_requests();
+    h.sync.tick().await;
+    assert!(h.mock.count("GET", "/history") >= 1);
+    match h.sync.status().state {
+        SyncState::FullResync { pages_done, messages_fetched } => {
+            assert_eq!(pages_done, 1);
+            assert_eq!(messages_fetched, 500);
+        }
+        ref s => panic!("expected full_resync, got {s:?}"),
+    }
+    let d = SyncState::FullResync { pages_done: 1, messages_fetched: 500 }.descriptor("pat");
+    assert!(d.tooltip.contains("500 messages"), "progress shown: {}", d.tooltip);
+    // The cache stays readable during the resync.
+    assert!(!h.sync.inbox().is_empty());
+    // Second page, then quit.
+    h.clock.advance(FOCUSED_POLL_MS);
+    h.sync.tick().await;
+    let progress = h.store.full_sync(&h.account()).unwrap();
+    assert_eq!(progress.pages_done, 2);
+    assert_eq!(progress.next_page_token.as_deref(), Some("1000"));
+    let H { mock, clock, store, browser: _, creds, sync } = h;
+    drop(sync);
+    // Relaunch over the same store: the engine resumes from the last completed page.
+    let provider = Arc::new(riffle_gmail::GmailProvider::new(riffle_gmail::http_client(), mock.endpoints(), creds.clone(), "pat@example.com"));
+    let auth = Arc::new(GmailAuth {
+        creds,
+        http: riffle_gmail::http_client(),
+        endpoints: mock.endpoints(),
+        opener: Arc::new(Browser::default()),
+        clock: clock.clone(),
+        login_hint: None,
+    });
+    let mut sync = AccountSync::new(AccountId::new("pat"), "pat", provider, store.clone(), auth, clock.clone());
+    assert!(matches!(sync.status().state, SyncState::FullResync { pages_done: 2, .. }));
+    // E (Done) on a cached message during the resync succeeds.
+    sync.apply_local(vec![LabelOp { message_ids: vec!["18c1a0000000a001".into()], add: vec![], remove: vec!["INBOX".into()] }]);
+    assert!(!sync.inbox().iter().any(|m| m.provider_message_id == "18c1a0000000a001"));
+    mock.clear_requests();
+    sync.pages_per_cycle = u32::MAX;
+    sync.tick().await;
+    let lists: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "GET" && r.path.ends_with("/messages")).collect();
+    assert!(lists[0].query.contains("pageToken=1000"), "resumed at page 3: {}", lists[0].query);
+    assert!(!lists.iter().any(|r| !r.query.contains("pageToken")), "did not restart from page 1");
+    assert!(!mock.labels_of("18c1a0000000a001").contains("INBOX"), "Done reached Gmail");
+    assert_eq!(sync.status().state, SyncState::Ok);
+    assert!(store.full_sync(&AccountId::new("pat")).is_none());
+    assert!(store.cursor(&AccountId::new("pat")).is_some());
+}
+
+// ---------------- REQ-PRV-28 ----------------
+
+#[tokio::test]
+async fn prv_28_bulk_done_batches_and_429_backs_off_then_completes_without_error() {
+    let mock = MockGmail::start_empty().await;
+    let ids = mock.add_synthetic(2000, "example.org");
+    let mut h = harness_with(mock, "pat", ManualClock::new(T0)).await;
+    h.sync.tick().await;
+    h.sync.apply_local(ids.iter().map(|i| h.done(i)).collect());
+    assert_eq!(h.sync.status().pending, 2000);
+    // The first batchModify is rate limited.
+    h.mock.script(Some("POST"), "batchModify", 429, fixtures::ERROR_429, Some(3), 1);
+    h.mock.clear_requests();
+    h.clock.advance(FOCUSED_POLL_MS);
+    h.sync.tick().await;
+    let st = h.sync.status().clone();
+    assert!(st.catching_up, "shows catching up");
+    assert!(!matches!(st.state, SyncState::Error { .. }), "not an error: {st:?}");
+    assert!(h.sync.banner().is_none(), "no error banner or toast");
+    assert_eq!(st.status_line(), "Catching up · 2000 pending");
+    let retry_at = h.sync.next_due_ms();
+    assert!(retry_at >= h.clock.now_ms() + 3000, "honours Retry-After");
+    assert!(retry_at < h.clock.now_ms() + FOCUSED_POLL_MS, "backoff, not the poll interval");
+    // After the backoff the operation completes.
+    h.until(60, |h| h.sync.status().pending == 0).await;
+    assert!(!h.sync.status().catching_up);
+    assert_eq!(h.mock.count("POST", "messages/batchModify"), 3, "1 rate-limited + 2 for 2,000 ids");
+    assert!(ids.iter().all(|i| !h.mock.labels_of(i).contains("INBOX")));
+}
+
+// ---------------- REQ-PRV-09 / REQ-PRV-05 ----------------
+
+#[tokio::test]
+async fn prv_09_revoked_grant_shows_needs_reauth_within_90s_and_no_retry_loop() {
+    let mut h = harness().await;
+    h.sync.set_focused(false);
+    h.sync.tick().await;
+    h.run(13).await;
+    h.mock.revoke_grant(); // the user revokes at myaccount.google.com
+    let took = h.until(90, |h| matches!(h.sync.status().state, SyncState::NeedsReauth { .. })).await;
+    assert!(took <= 90, "{took}s");
+    // No silent retry loop: over the next 10 minutes nothing hits Google.
+    h.mock.clear_requests();
+    h.run(600).await;
+    assert!(h.mock.requests().is_empty(), "requests after needs_reauth: {:?}", h.mock.requests().len());
+    let b = h.sync.banner().unwrap();
+    assert!(b.offers_reauth());
+    assert!(!b.body.contains(TESTING_HINT), "30-day-old token: plain banner");
+}
+
+#[tokio::test]
+async fn prv_05_invalid_grant_within_8_days_of_issue_shows_testing_hint() {
+    // Six days after issue, no refresh_token_expires_in in the token response.
+    let mut h = harness().await;
+    h.creds.set_grant_info(riffle_gmail::GrantInfo { refresh_issued_at: (T0 - 6 * DAY) / 1000, refresh_token_expires_in: None });
+    h.sync.tick().await;
+    h.mock.revoke_grant();
+    h.until(60, |h| matches!(h.sync.status().state, SyncState::NeedsReauth { .. })).await;
+    assert_eq!(h.sync.status().state, SyncState::NeedsReauth { testing_hint: true });
+    let b = h.sync.banner().unwrap();
+    assert!(b.body.to_lowercase().contains("your project may be in testing; set it to in production"), "{}", b.body);
+    // Thirty days after issue: the plain banner.
+    let mut h = harness().await;
+    h.sync.tick().await;
+    h.mock.revoke_grant();
+    h.until(60, |h| matches!(h.sync.status().state, SyncState::NeedsReauth { .. })).await;
+    assert_eq!(h.sync.status().state, SyncState::NeedsReauth { testing_hint: false });
+    assert!(!h.sync.banner().unwrap().body.contains("Testing"));
+}
+
+// ---------------- REQ-PRV-08 ----------------
+
+#[tokio::test]
+async fn prv_08_admin_policy_enforced_shows_blocked_by_admin_with_copy_client_id_and_no_retry() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    // The Workspace admin blocks the client: the refresh is refused with admin_policy_enforced.
+    h.mock.set_client_error(CLIENT_ID, "admin_policy_enforced");
+    h.creds.invalidate().await;
+    h.until(60, |h| matches!(h.sync.status().state, SyncState::BlockedByAdmin { .. })).await;
+    let b = h.sync.banner().unwrap();
+    assert!(b.actions.contains(&BannerAction::CopyClientId(CLIENT_ID.into())), "{b:?}");
+    assert!(b.actions.iter().any(|a| matches!(a, BannerAction::CopyAdminRequest(t) if t.contains(CLIENT_ID) && t.contains("Trusted"))));
+    assert!(!b.offers_reauth());
+    h.mock.clear_requests();
+    h.run(600).await;
+    assert!(h.mock.requests().is_empty(), "no automatic sign-in or refresh retries");
+    assert_eq!(h.browser.opens.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn prv_08_interactive_admin_block_moves_needs_reauth_to_blocked_by_admin() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    h.mock.revoke_grant();
+    h.until(60, |h| matches!(h.sync.status().state, SyncState::NeedsReauth { .. })).await;
+    h.mock.set_authorize_error(Some("admin_policy_enforced"));
+    let out = h.sync.reauthenticate().await;
+    assert!(matches!(out, ReauthOutcome::Failed(SyncState::BlockedByAdmin { .. })), "{out:?}");
+    assert!(h.sync.banner().unwrap().actions.contains(&BannerAction::CopyClientId(CLIENT_ID.into())));
+    h.mock.clear_requests();
+    h.run(600).await;
+    assert!(h.mock.requests().is_empty());
+    assert_eq!(h.browser.opens.load(Ordering::SeqCst), 1, "only the user's own attempt");
+}
+
+// ---------------- REQ-PRV-30 ----------------
+
+#[tokio::test]
+async fn prv_30_invalid_or_deleted_client_shows_recovery_banner_and_r_opens_no_browser() {
+    for code in ["invalid_client", "deleted_client"] {
+        let mut h = harness().await;
+        h.sync.tick().await;
+        h.mock.set_client_error(CLIENT_ID, code);
+        h.creds.invalidate().await;
+        h.until(60, |h| matches!(h.sync.status().state, SyncState::ClientInvalid { .. })).await;
+        let b = h.sync.banner().unwrap();
+        assert!(b.actions.iter().any(|a| matches!(a, BannerAction::RestoreDeletedClient { .. })), "{code}");
+        assert!(b.actions.contains(&BannerAction::EnterNewClientId));
+        assert!(!b.offers_reauth());
+        // `R` with the banner focused runs riffle.reauth_account: refused, no browser.
+        assert_eq!(h.sync.reauthenticate().await, ReauthOutcome::Refused);
+        assert_eq!(h.browser.opens.load(Ordering::SeqCst), 0);
+        // No repeated sign-in attempts over 10 minutes.
+        h.mock.clear_requests();
+        h.run(600).await;
+        assert_eq!(h.mock.count("POST", "/token"), 0, "{code}");
+        assert_eq!(h.mock.count("GET", "/auth"), 0, "{code}");
+    }
+}
+
+// ---------------- REQ-PRV-10 (sync half) ----------------
+
+#[tokio::test]
+async fn prv_10_reauth_replays_three_queued_actions_without_redownloading() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    h.mock.revoke_grant();
+    h.until(60, |h| matches!(h.sync.status().state, SyncState::NeedsReauth { .. })).await;
+    // Three triage actions while in needs_reauth: held, not dropped, not sent.
+    h.mock.clear_requests();
+    let p = |id: &str, v: TriageVerb| {
+        let (add, remove) = match v {
+            TriageVerb::Done => (vec![], vec!["INBOX".to_string()]),
+            TriageVerb::Star => (vec!["STARRED".to_string()], vec![]),
+            TriageVerb::AddLabel(l) => (vec![l], vec![]),
+            _ => unreachable!(),
+        };
+        LabelOp { message_ids: vec![id.into()], add, remove }
+    };
+    h.sync.apply_local(vec![
+        p("18c1a0000000a001", TriageVerb::Done),
+        p("18c1a0000000a008", TriageVerb::Star),
+        p("18c1a0000000a006", TriageVerb::AddLabel("Label_2".into())),
+    ]);
+    h.run(120).await;
+    assert_eq!(h.sync.status().pending, 3);
+    assert!(h.mock.requests().is_empty());
+    let cached_before = h.store.messages(&h.account()).len();
+    // One keystroke: riffle.reauth_account, then consent completes in the browser.
+    assert_eq!(h.sync.reauthenticate().await, ReauthOutcome::Completed);
+    assert_eq!(h.browser.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(h.sync.status().pending, 0);
+    assert!(!h.mock.labels_of("18c1a0000000a001").contains("INBOX"));
+    assert!(h.mock.labels_of("18c1a0000000a008").contains("STARRED"));
+    assert!(h.mock.labels_of("18c1a0000000a006").contains("Label_2"));
+    // The local cache was kept: no message fetched again.
+    let refetched = h.mock.requests().iter().filter(|r| r.method == "GET" && r.path.contains("/messages/")).count();
+    assert_eq!(refetched, 0);
+    assert_eq!(h.store.messages(&h.account()).len(), cached_before);
+    assert_eq!(h.sync.status().state, SyncState::Ok);
+}
+
+// ---------------- REQ-PRV-11 ----------------
+
+#[tokio::test]
+async fn prv_11_each_state_has_distinct_icon_tooltip_and_named_accessibility_label() {
+    let states = [
+        SyncState::Ok,
+        SyncState::Syncing,
+        SyncState::FullResync { pages_done: 1, messages_fetched: 500 },
+        SyncState::NeedsReauth { testing_hint: false },
+        SyncState::BlockedByAdmin { code: "admin_policy_enforced".into(), conditional_access: false },
+        SyncState::ClientInvalid { code: "deleted_client".into() },
+        SyncState::Offline,
+    ];
+    let ds: Vec<_> = states.iter().map(|s| s.descriptor("Work")).collect();
+    let ids: Vec<_> = ds.iter().map(|d| d.id).collect();
+    assert_eq!(ids, ["ok", "syncing", "full_resync", "needs_reauth", "blocked_by_admin", "client_invalid", "offline"]);
+    for (i, a) in ds.iter().enumerate() {
+        for b in &ds[i + 1..] {
+            assert_ne!(a.icon, b.icon, "{} vs {}", a.id, b.id);
+            assert_ne!(a.tooltip, b.tooltip);
+        }
+        assert!(a.accessibility_label.starts_with("Work: "));
+    }
+    let words = ["up to date", "syncing", "full resync", "needs re-authentication", "blocked by admin", "OAuth client invalid", "offline"];
+    for (d, w) in ds.iter().zip(words) {
+        assert!(d.accessibility_label.contains(w), "{} lacks {w}", d.accessibility_label);
+    }
+    // Forcing each state from provider responses on a live engine (the error table).
+    let mut h = harness().await;
+    assert_eq!(h.sync.status().state, SyncState::Syncing, "before the first sync");
+    h.sync.tick().await;
+    assert_eq!(h.sync.status().state.id(), "ok");
+    h.mock.go_offline();
+    h.run(31).await;
+    assert_eq!(h.sync.status().state.id(), "offline");
+    h.mock.go_online().await;
+    h.run(31).await;
+    assert_eq!(h.sync.status().state.id(), "ok");
+    h.mock.expire_history();
+    h.sync.pages_per_cycle = 0; // stop after the first page
+    h.mock.add_synthetic(600, "example.org");
+    h.run(31).await;
+    assert_eq!(h.sync.status().state.id(), "full_resync");
+}
+
+// ---------------- REQ-PRV-22 ----------------
+
+#[tokio::test]
+async fn prv_22_message_in_two_accounts_shows_once_each_with_marker_and_done_is_per_account() {
+    let clock = ManualClock::new(T0);
+    let ma = MockGmail::start_empty().await;
+    let mb = MockGmail::start_empty().await;
+    let ida = ma.add_synthetic(1, "shared.example").remove(0);
+    let idb = mb.add_synthetic(1, "shared.example").remove(0);
+    let mut a = harness_with(ma, "gmail", clock.clone()).await;
+    let mut b = harness_with(mb, "workspace", clock.clone()).await;
+    a.sync.tick().await;
+    b.sync.tick().await;
+    let mut idx = AlsoInIndex::new();
+    for h in [&a, &b] {
+        for m in h.store.messages(&h.account()) {
+            idx.insert(&h.account(), m.rfc822_message_id.as_deref().unwrap());
+        }
+    }
+    let ra = a.store.message(&a.account(), &ida).unwrap();
+    let rb = b.store.message(&b.account(), &idb).unwrap();
+    assert_eq!(a.sync.inbox().len(), 1, "one row in account A");
+    assert_eq!(b.sync.inbox().len(), 1, "one row in account B");
+    assert_eq!(idx.also_in(&a.account(), ra.rfc822_message_id.as_deref().unwrap()), vec![b.account()]);
+    assert_eq!(idx.also_in(&b.account(), rb.rfc822_message_id.as_deref().unwrap()), vec![a.account()]);
+    // E on A's row leaves B's copy in its inbox.
+    a.sync.apply_local(vec![a.done(&ida)]);
+    clock.advance(FOCUSED_POLL_MS);
+    a.sync.tick().await;
+    b.sync.tick().await;
+    assert!(!a.mock.labels_of(&ida).contains("INBOX"));
+    assert!(b.mock.labels_of(&idb).contains("INBOX"));
+    assert_eq!(b.sync.inbox().len(), 1);
+    assert!(a.sync.inbox().is_empty());
+}
+
+// ---------------- REQ-PRV-23 ----------------
+
+#[tokio::test]
+async fn prv_23_send_as_imported_on_add_refreshed_daily_and_on_refresh() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    let emails = |h: &H| h.sync.send_as().into_iter().map(|a| a.email).collect::<Vec<_>>();
+    assert_eq!(emails(&h), ["pat@example.com", "alias@example.com"], "imported when the account is added");
+    // A new alias with a signature is created in Gmail settings.
+    h.mock.with(|s| {
+        s.send_as.push(riffle_gmail::wire::SendAs {
+            send_as_email: "desk@example.com".into(),
+            display_name: Some("Pat (Desk)".into()),
+            reply_to_address: None,
+            signature: Some("<b>Desk</b>".into()),
+            is_primary: false,
+            is_default: false,
+            treat_as_alias: true,
+            verification_status: Some("accepted".into()),
+        })
+    });
+    // Refresh button: appears with its signature, no restart.
+    h.sync.refresh_send_as().await.unwrap();
+    let desk = h.sync.send_as().into_iter().find(|a| a.email == "desk@example.com").unwrap();
+    assert_eq!(desk.signature_html.as_deref(), Some("<b>Desk</b>"));
+    // Daily: an alias added later appears after 24 h of normal polling.
+    h.mock.with(|s| s.send_as.retain(|a| a.send_as_email != "alias@example.com"));
+    h.mock.clear_requests();
+    h.run(3600).await;
+    assert_eq!(h.mock.count("GET", "settings/sendAs"), 0, "not refreshed every poll");
+    h.clock.advance(DAY);
+    h.run(31).await;
+    assert_eq!(h.mock.count("GET", "settings/sendAs"), 1);
+    assert!(!emails(&h).contains(&"alias@example.com".to_string()));
+}
+
+// ---------------- REQ-PRV-02 ----------------
+
+#[tokio::test]
+async fn prv_02_full_sync_and_triage_use_only_gmail_rest_and_token_endpoints() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    h.sync.apply_local(vec![h.done("18c1a0000000a001")]);
+    h.run(31).await;
+    h.sync.refresh_send_as().await.unwrap();
+    let origin = h.mock.origin();
+    let host = format!("{}:{}", origin.host_str().unwrap(), origin.port().unwrap());
+    let reqs = h.mock.requests();
+    assert!(reqs.iter().any(|r| r.path.starts_with("/gmail/v1/users/me/")));
+    for r in &reqs {
+        assert_eq!(r.host, host);
+        assert!(r.path.starts_with("/gmail/v1/users/me/") || r.path == "/token", "unexpected endpoint {}", r.path);
+    }
+    // In production those two endpoints are the Gmail API and Google's token host.
+    let prod = riffle_gmail::GoogleEndpoints::default();
+    assert_eq!(prod.api.host_str(), Some("gmail.googleapis.com"));
+    assert_eq!(prod.token.host_str(), Some("oauth2.googleapis.com"));
+    // There is no IMAP code path for Google: the provider and sync crates never name an
+    // IMAP host or port.
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for c in ["riffle-gmail", "riffle-sync", "riffle-provider"] {
+        for f in walk(&crates.join(c).join("src")) {
+            let t = std::fs::read_to_string(&f).unwrap();
+            assert!(!t.contains(&format!("{}.gmail.com", "imap")), "{}", f.display());
+            assert!(!t.contains(":993"), "{}", f.display());
+        }
+    }
+}
+
+fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(d).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+    out
+}
+
+// ---------------- REQ-PLT-16 ----------------
+
+#[tokio::test]
+async fn plt_16_offline_done_applies_at_once_and_replays_in_order_on_reconnect() {
+    let mut h = harness().await;
+    h.sync.set_focused(false);
+    h.sync.tick().await;
+    let five: Vec<String> = h.sync.inbox().iter().take(5).map(|m| m.provider_message_id.clone()).collect();
+    assert_eq!(five.len(), 5);
+    h.mock.go_offline();
+    h.run(61).await;
+    assert_eq!(h.sync.status().state, SyncState::Offline);
+    // Done on 5 messages: gone from the list at once.
+    let before = h.sync.inbox().len();
+    h.sync.apply_local(five.iter().map(|i| h.done(i)).collect());
+    assert_eq!(h.sync.inbox().len(), before - 5);
+    assert!(five.iter().all(|i| !h.sync.inbox().iter().any(|m| &m.provider_message_id == i)));
+    assert_eq!(h.sync.status().status_line(), "Offline · 5 pending");
+    assert_eq!(h.sync.status().to_core(), riffle_core::AccountState::Offline { pending: 5 });
+    // Still offline: nothing lost.
+    h.run(61).await;
+    assert_eq!(h.sync.status().pending, 5);
+    // Reconnect: Gmail shows the 5 without INBOX within 60 s.
+    h.mock.go_online().await;
+    let took = h.until(60, |h| five.iter().all(|i| !h.mock.labels_of(i).contains("INBOX"))).await;
+    assert!(took <= 60, "{took}s");
+    assert_eq!(h.sync.status().pending, 0);
+    assert_eq!(h.sync.status().state, SyncState::Ok);
+}
+
+#[tokio::test]
+async fn plt_16_outbox_replays_in_order_and_survives_relaunch() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    let id = "18c1a0000000a005";
+    h.mock.go_offline();
+    let inbox = |add: bool| LabelOp {
+        message_ids: vec![id.into()],
+        add: if add { vec!["INBOX".into()] } else { vec![] },
+        remove: if add { vec![] } else { vec!["INBOX".into()] },
+    };
+    // Done, undo (Move to Inbox), Done again: the final state must be "not in INBOX".
+    h.sync.apply_local(vec![inbox(false), inbox(true), inbox(false)]);
+    assert_eq!(h.store.outbox(&h.account()).len(), 3);
+    h.mock.go_online().await;
+    h.until(60, |h| h.sync.status().pending == 0).await;
+    assert!(!h.mock.labels_of(id).contains("INBOX"), "replayed in order");
+    let mods: Vec<_> = h.mock.requests().into_iter().filter(|r| r.path.ends_with("batchModify")).collect();
+    assert_eq!(mods.len(), 3, "consecutive runs only are merged");
+}
+
+// ---------------- REQ-PLT-18 ----------------
+
+#[tokio::test]
+async fn plt_18_explicit_states_and_a_revoked_account_prompts_while_others_keep_syncing() {
+    let clock = ManualClock::new(T0);
+    let a = harness_with(MockGmail::start().await, "personal", clock.clone()).await;
+    let b = harness_with(MockGmail::start().await, "work", clock.clone()).await;
+    let (ma, mb) = (a.mock.clone(), b.mock.clone());
+    let (sa, sb) = (a.store.clone(), b.store.clone());
+    let mut mgr = SyncManager::new();
+    mgr.add(a.sync);
+    mgr.add(b.sync);
+    mgr.tick_all().await;
+    let core = |m: &SyncManager, i: usize| m.accounts[i].status().to_core();
+    assert_eq!(core(&mgr, 0), riffle_core::AccountState::UpToDate);
+    assert_eq!(core(&mgr, 1), riffle_core::AccountState::UpToDate);
+    // Revoke Riffle's access for account A.
+    ma.revoke_grant();
+    mb.external_modify("18c1a0000000a001", &["Label_1"], &[]);
+    for _ in 0..30 {
+        clock.advance(1000);
+        mgr.tick_all().await;
+    }
+    // A shows the re-authenticate prompt within one poll interval.
+    assert_eq!(core(&mgr, 0), riffle_core::AccountState::AuthExpired);
+    let banner = mgr.accounts[0].banner().unwrap();
+    assert!(banner.offers_reauth(), "one-key re-auth prompt");
+    // B keeps syncing.
+    assert_eq!(core(&mgr, 1), riffle_core::AccountState::UpToDate);
+    assert!(sb.message(&AccountId::new("work"), "18c1a0000000a001").unwrap().mailboxes.contains("Label_1"));
+    // No silent retry loop for A, B keeps polling.
+    ma.clear_requests();
+    mb.clear_requests();
+    for _ in 0..120 {
+        clock.advance(1000);
+        mgr.tick_all().await;
+    }
+    assert!(ma.requests().is_empty());
+    assert!(mb.count("GET", "/history") >= 4);
+    let _ = sa;
+    // The five explicit labels.
+    use riffle_core::AccountState as C;
+    assert_eq!(SyncState::Syncing.to_core(0), C::Syncing);
+    assert_eq!(SyncState::Ok.to_core(0), C::UpToDate);
+    assert_eq!(SyncState::Offline.to_core(2), C::Offline { pending: 2 });
+    assert_eq!(SyncState::NeedsReauth { testing_hint: false }.to_core(0), C::AuthExpired);
+    assert_eq!(SyncState::Error { reason: "503 backend".into() }.to_core(0), C::Error("503 backend".into()));
+}
+
+#[tokio::test]
+async fn core_label_deltas_are_queued_with_resolved_label_ids() {
+    let mut h = harness().await;
+    h.sync.tick().await;
+    let msg = riffle_core::Message::fixture("18c1a0000000a002", "18c1a0000000a002", "pat");
+    let mut msg = msg;
+    msg.labels.insert(riffle_core::Label::User("Finance".into()));
+    let delta = riffle_core::LabelDelta::effective(&msg, &[riffle_core::Label::User("Clients/Acme".into())], &[riffle_core::Label::Inbox]);
+    let op = h.sync.op_for_delta(&delta);
+    assert_eq!(op.add, ["Label_1"], "user label name resolved to its Gmail id");
+    assert_eq!(op.remove, ["INBOX"]);
+    h.sync.apply_local(vec![op]);
+    h.run(31).await;
+    assert!(h.mock.labels_of("18c1a0000000a002").contains("Label_1"));
+    assert!(!h.mock.labels_of("18c1a0000000a002").contains("INBOX"));
+}

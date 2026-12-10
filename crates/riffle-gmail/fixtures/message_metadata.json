@@ -1,0 +1,40 @@
+{
+  "id": "18c1a0000000a002",
+  "threadId": "18c1a0000000a002",
+  "labelIds": [
+    "INBOX",
+    "Label_1",
+    "Label_2"
+  ],
+  "snippet": "Body of Invoice 4411.",
+  "historyId": "1001",
+  "internalDate": "1765400060000",
+  "payload": {
+    "partId": "",
+    "mimeType": "text/plain",
+    "filename": "",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Billing <billing@example.net>"
+      },
+      {
+        "name": "To",
+        "value": "pat@example.com"
+      },
+      {
+        "name": "Subject",
+        "value": "Invoice 4411"
+      },
+      {
+        "name": "Message-ID",
+        "value": "<inv-4411@example.net>"
+      },
+      {
+        "name": "Delivered-To",
+        "value": "pat@example.com"
+      }
+    ]
+  },
+  "sizeEstimate": 512
+}
