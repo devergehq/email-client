@@ -52,3 +52,5 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - compose follow-up merged (f5912177, discarded): PRV-01 fixed via riffle_sync::test_support; main.rs calls compose::boot. Account register + 4 UI hooks (TextBuffer selection, reader selection, image paste, file dialog) -> shell-usr.
 - backend-glue done (c35d6750, discarded): SEC-14, SEC-28, PLT-16, TRI-14 pass. App wiring (google_account, with_local_auth, SET-21, TRI-42 Notifier, take_rejections, MNU-20 trait) -> shell-usr.
 - search-attachments now owns Provider trait additions (search_threads, thread_meta, message_parts, fetch_attachment, ranged_attachments) + riffle-gmail impl, for PRV-01-compliant SRC/ATT.
+| build-final-integration (9217740a) | riffle-app (all), small changes anywhere | USR-20, USR-25 + PRV-29 flow; then unowned wiring |
+- shell-usr, search-attachments done and discarded. D124-D126 recorded. PRV-38 second clause tested by orchestrator. USR-17 manual pending decision 0a505c81c8c5. RDR-29 undo question 04a4c600bfc9.
