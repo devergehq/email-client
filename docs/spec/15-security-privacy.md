@@ -36,7 +36,7 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
   7. The cache root key (D2).
   8. MCP client tokens.
   9. A remote model endpoint's API key, if the user configures one (`08-agents-mcp.md`).
-- `riffle-sendd` (decisions.md D33) reads the same items through the same access group. It is signed with the same Team ID and holds no copy of its own.
+- `riffle-sendd` (decisions.md D33) reads the same items through the same access group, and holds no copy of its own. Because `keychain-access-groups` is a restricted entitlement that only a provisioning profile can authorise, and a bare executable cannot embed a profile, `riffle-sendd` ships as a **bundled helper app**: `Riffle.app/Contents/Library/LoginItems/RiffleSendHelper.app`. It is registered with `SMAppService.loginItem(identifier:)` using the helper's own bundle ID. It has its own App ID and its own Developer ID provisioning profile embedded at `RiffleSendHelper.app/Contents/embedded.provisionprofile`, and is signed with the same Team ID and the **same `keychain-access-groups` value** as the main app, so it reads the main app's items while the main app is not running. Apple DTS gives this as the way to give a helper a restricted entitlement: an app-like bundle with its own profile, because a profile authorises only its own bundle's main executable.
 - **Entitlement requirement:** on macOS, the data-protection keychain with a Team-ID access group needs the `keychain-access-groups` and `com.apple.application-identifier` entitlements. For a Developer ID build, those entitlements must be authorised by a Developer ID **provisioning profile** embedded at `Contents/embedded.provisionprofile`. Without it, `SecItem*` calls fail with `errSecMissingEntitlement` (-34018). `14-platform-architecture.md` owns the signing setup.
 - **Dev-build fallback:** unsigned and ad-hoc-signed dev builds cannot use the data-protection keychain. A dev build (`debug_assertions` on) falls back to the file-based login keychain, with service names prefixed `dev.riffle.` and a "DEV KEYCHAIN" badge in the window. A release build never falls back: if the profile or entitlement is missing, it refuses to store secrets and shows an error at launch.
 - Access tokens live only in memory.
@@ -62,10 +62,75 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 
 ### D4. Show the receiving provider's verdict first, then re-verify locally
 
-- **Chosen:** for SPF, DKIM and DMARC, Riffle trusts exactly **one** `Authentication-Results` header: the one the **account's own provider** added at delivery. Headers are read top-down, the order in which hops prepend them, and the trusted header is found as follows:
-  - **Google:** the **topmost** `Authentication-Results` whose `authserv-id` is `mx.google.com`, and only if it sits above the first `Received` header added by a Google host. A header lower in the stack is ignored even if it claims `mx.google.com`, because a sender can write that header before the mail reaches Google.
-  - **Microsoft 365 / Outlook.com:** Exchange Online writes `Authentication-Results` **without an `authserv-id`**, which deviates from RFC 8601, so an authserv-id match finds nothing. Riffle takes the **first `Authentication-Results` above the first Microsoft-internal `Received` hop** (a host under `*.outlook.com` / `*.protection.outlook.com`), or, if that position is ambiguous, `ARC-Authentication-Results: i=1` with `authserv-id` `mx.microsoft.com`. Anything lower is untrusted.
+- **Chosen:** for SPF, DKIM and DMARC, Riffle trusts exactly **one** provider verdict: the one the **account's own provider** wrote at delivery. Trust is anchored on the provider's **boundary hop**, the `Received` header that records the provider taking the message in from outside. Everything above the boundary hop was written by the provider after it accepted the message. Everything below it was written before, and any of it may have been forged by the sender. Headers are read **top-down**, the order in which hops prepend them. The provider's own **internal hops** sit above the boundary hop and are skipped: they carry no verdict and are never mistaken for the boundary.
+  - **Boundary hop:** the **topmost** `Received` header whose `by` host is the provider's inbound edge. For Google that is `by mx.google.com`. Gmail's internal hops above it are `Received: by 2002:…` (an IPv6 address with no host name) and `X-Received: by 2002:…`. For Microsoft it is a `by` host under `.mail.protection.outlook.com`. Exchange Online's internal hops above it are `by *.prod.outlook.com` and `by *.outlook.office365.com`, and even the `from` host of the hop just above the boundary is a `*.prod.outlook.com` name. Topmost matters: a forged `Received: … by mx.google.com` that a sender writes lands below the real one, and so does a sending Microsoft 365 tenant's own hop when tenant mails tenant.
+  - **Google:** first choice is the `ARC-Authentication-Results` **above** the boundary hop with `authserv-id` `mx.google.com` and the highest instance there. That is `i=1` for mail that arrived without an ARC chain, or the next instance when an upstream ARC sealer came first. A sender cannot write anything above the boundary hop, so this header cannot be forged. Otherwise the trusted header is the **first `Authentication-Results` below the boundary hop**, if its `authserv-id` is `mx.google.com` and nothing other than `Received-SPF` lies between it and the boundary hop. That is where Gmail writes it: `Received: … by mx.google.com`, then `Received-SPF`, then `Authentication-Results: mx.google.com`, then the sender's own headers. A forged `Authentication-Results: mx.google.com` that the sender wrote always sits below Google's real one, so it is never first.
+  - **Microsoft 365 / Outlook.com:** Exchange Online writes `Authentication-Results` **without an `authserv-id`**, which deviates from RFC 8601, so an authserv-id match finds nothing, and Microsoft's header sits **above** its boundary hop, together with `Received-SPF` (`receiver=protection.outlook.com`). Riffle takes the **topmost `Authentication-Results` above the boundary hop**, skipping the internal hops. If there is none, it takes `ARC-Authentication-Results` with `authserv-id` `mx.microsoft.com` **above** the boundary hop. An `ARC-Authentication-Results: i=1; mx.microsoft.com` **below** the boundary hop was written by the sending tenant, not by the account's provider, and is foreign.
+  - **No boundary hop:** a message with no provider boundary hop (imported, restored, or appended over IMAP rather than delivered from outside) gets no provider verdict. The panel says "No provider verdict" and shows only the local re-verification below.
   - **Other providers:** the topmost header whose `authserv-id` matches the account's configured receiving host. If none matches, the panel says "No provider verdict" (Limitations).
+- **Fixtures (REQ-SEC-13):** the test fixtures are messages captured from a real Gmail account and a real Exchange Online mailbox, then sanitised. Addresses, host names, IP addresses, message IDs, SMTP IDs and signature values are replaced with documentation values (RFC 2606 names, RFC 5737 and RFC 3849 addresses). Header order, header names and line folding are left unchanged, so the hop order is the provider's own. The layouts below are trimmed to the trace fields; `…` stands for a removed value or line. Lines marked **forged** are added to a captured message to build the attack fixtures.
+
+  Gmail (fixtures G1 to G3), top-down:
+
+  ```text
+  Delivered-To: user@gmail.com
+  Received: by 2002:a05:7300:…:… with SMTP id …;  Tue, 8 Dec 2026 09:14:03 -0800 (PST)
+  X-Google-Smtp-Source: …
+  X-Received: by 2002:a17:90b:…:… with SMTP id …;  Tue, 08 Dec 2026 09:14:03 -0800 (PST)
+  ARC-Seal: i=1; a=rsa-sha256; t=…; cv=none; d=google.com; s=arc-20240605; b=…
+  ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc-20240605; h=…; bh=…; b=…
+  ARC-Authentication-Results: i=1; mx.google.com;
+         dkim=fail header.i=@example.com header.s=s1 header.b=…;
+         spf=fail (google.com: domain of bounce@example.com does not designate 198.51.100.7 as permitted sender) smtp.mailfrom=bounce@example.com;
+         dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=example.com
+  Return-Path: <bounce@example.com>
+  Received: from mail.sender.example (mail.sender.example. [198.51.100.7])
+          by mx.google.com with ESMTPS id …
+          for <user@gmail.com>
+          (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+          Tue, 08 Dec 2026 09:14:03 -0800 (PST)
+  Received-SPF: fail (google.com: domain of bounce@example.com does not designate 198.51.100.7 as permitted sender) client-ip=198.51.100.7;
+  Authentication-Results: mx.google.com;
+         dkim=fail header.i=@example.com header.s=s1 header.b=…;
+         spf=fail (…) smtp.mailfrom=bounce@example.com;
+         dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=QUARANTINE) header.from=example.com
+  Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass header.from=example.com   <- forged (G1, G2)
+  Received: from mail.sender.example by mx.google.com with ESMTPS id …   <- forged (G3)
+  Authentication-Results: evil.example; dmarc=pass header.from=example.com   <- forged (G3)
+  Received: from [192.0.2.10] by mail.sender.example …
+  DKIM-Signature: v=1; a=rsa-sha256; d=example.com; s=s1; …
+  From: Example Bank <alerts@example.com>
+  ```
+
+  Exchange Online (fixtures M1 to M3), top-down:
+
+  ```text
+  Received: from SA1PR11MB0001.namprd11.prod.outlook.com (2001:db8:806:1a3::12)
+   by PH7PR11MB0002.namprd11.prod.outlook.com with HTTPS; Tue, 8 Dec 2026 17:14:05 +0000
+  Received: from BN9PR03CA0003.namprd03.prod.outlook.com (2001:db8:408:139::11)
+   by SA1PR11MB0001.namprd11.prod.outlook.com (2001:db8:806:1a3::12) with Microsoft
+   SMTP Server (version=TLS1_2, cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id
+   15.20.…; Tue, 8 Dec 2026 17:14:05 +0000
+  Received: from BN1PEPF00000004.namprd05.prod.outlook.com
+   (2001:db8:408:139:cafe::4f) by BN9PR03CA0003.outlook.office365.com
+   (2001:db8:408:139::11) with Microsoft SMTP Server (version=TLS1_3,
+   cipher=TLS_AES_256_GCM_SHA384) id 15.20.… via Frontend Transport; Tue,
+   8 Dec 2026 17:14:05 +0000
+  Authentication-Results: spf=fail (sender IP is 198.51.100.7)
+   smtp.mailfrom=example.com; dkim=fail (signature did not verify)
+   header.d=example.com;dmarc=fail action=quarantine
+   header.from=example.com;compauth=fail reason=000
+  Received-SPF: Fail (protection.outlook.com: domain of example.com does not
+   designate 198.51.100.7 as permitted sender) receiver=protection.outlook.com;
+   client-ip=198.51.100.7; helo=mail.sender.example;
+  Received: from mail.sender.example (198.51.100.7) by
+   BN1PEPF00000004.mail.protection.outlook.com (192.0.2.138) with Microsoft SMTP
+   Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id 15.20.… via
+   Frontend Transport; Tue, 8 Dec 2026 17:14:04 +0000
+  Authentication-Results: spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass action=none header.from=example.com; compauth=pass reason=100   <- forged (M2)
+  ARC-Authentication-Results: i=1; mx.microsoft.com 1; spf=pass smtp.mailfrom=example.com; dmarc=pass action=none header.from=example.com; dkim=pass header.d=example.com   <- written by a sending Microsoft 365 tenant (M3)
+  From: Example Bank <alerts@example.com>
+  ```
 - Every other `Authentication-Results` header is **foreign** and is not shown as a verdict. It appears only in the raw headers view, unstyled. `04-reading-rendering.md` drops its "claimed by sender" display in favour of this ignore rule.
 - Riffle then re-verifies **DKIM signatures and DMARC alignment** locally with `mail-auth`, and flags any disagreement. It does **not** re-verify SPF locally (below).
 - **Rejected: local verification only.** SPF depends on the connecting IP, which only the receiving server saw, and DNS has often changed by the time the message is read.
@@ -88,7 +153,12 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 
 ### D7. Client data needs recorded consent, and stays local
 
-- **Chosen:** every account carries a **data-owner class**: `own` or `client`. The class **defaults to `client`** unless the address's domain is on the user's **own-domains list**. That list is seeded with deverge.com.au and the consumer webmail domains (gmail.com, googlemail.com, outlook.com, hotmail.com, live.com, icloud.com, me.com, fastmail.com) and can be edited in Settings (decisions.md D45). Setting a `client` account to `own` takes an explicit change. A `client` account is excluded from MCP, from any cloud model and from crash reports until the user records consent: who gave it, when, and a reference to the written document. Even with consent, MCP access is granted per agent client, and a client account's content is never sent to a remote model endpoint unless that endpoint is also listed in the consent record.
+- **Ownership:** every account carries one of three **ownership** values, the same three that decisions.md D16 and D35 use and that `12-settings.md` stores as `accounts[].ownership`:
+  - **Mine** (`mine`): the user's own mailbox, personal or in a domain they own. Settings label "Mine".
+  - **Administered** (`administered`): a Workspace or tenant the user administers, for their own organisation. Settings label "I administer this Workspace".
+  - **Client** (`client`): a mailbox in a client's Workspace or tenant. Settings label "Client's Workspace".
+- **Data-owner class, derived from ownership:** Mine → `own`. Administered → `own`. Client → `client`. Consent (below) and agent visibility follow the class. Mine and Administered accounts are visible to MCP and to configured model endpoints without a consent record. A Client account's agent visibility follows its consent record. The other consequences of ownership belong to their decisions: the Screener is on by default for Mine only (D35), and Riffle state is stored on the account for Mine and Administered, and local-only for Client (D16).
+- **Chosen:** the data-owner class **defaults to `client`**, meaning ownership defaults to Client, unless the address's domain is on the user's **own-domains list**. For a listed domain, the consumer webmail domains default to Mine, and any other listed domain is asked about at onboarding as Mine or Administered, with Mine preselected. That list is seeded with deverge.com.au and the consumer webmail domains (gmail.com, googlemail.com, outlook.com, hotmail.com, live.com, icloud.com, me.com, fastmail.com) and can be edited in Settings (decisions.md D45). Changing a Client account to Mine or Administered takes an explicit change. A `client` account is excluded from MCP, from any cloud model and from crash reports until the user records consent: who gave it, when, and a reference to the written document. Even with consent, MCP access is granted per agent client, and a client account's content is never sent to a remote model endpoint unless that endpoint is also listed in the consent record.
 - **Limitation: Riffle cannot see which model an MCP client calls.** Claude Code, ChatGPT and similar hosts send whatever they read to their vendor's cloud. So **allowing an MCP client to read a `client` account counts as sending that account's content to that client's model provider.** The consent record lists each allowed MCP client **with its model provider named** (for example "Claude Code → Anthropic"). The grant cannot be saved without that name, and the grant screen says what it means in those words.
 - **Rejected: a single global "AI on/off" switch.** It is too coarse. Patrick wants agents working his own mail all day, and the client case needs a different answer.
 
@@ -101,7 +171,8 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 | Riffle cannot know which model an MCP client sends content to | Allowing an MCP client for a `client` account is recorded as sending its content to the named model provider (D7, REQ-SEC-25) |
 | Local DKIM/DMARC verification makes DNS TXT queries for sender domains | The resolver (the ISP, or the configured DNS provider) learns which sender domains the user's mail comes from. Riffle uses the system resolver and makes no other lookups; local re-verification can be switched off in Settings → Privacy & Security, leaving the provider verdict only |
 | SPF cannot be re-verified locally | SPF depends on the connecting IP, which only the receiving server saw. Riffle shows the provider's SPF result only (D4); `04-reading-rendering.md` does the same |
-| Microsoft writes `Authentication-Results` without an `authserv-id` | The provider's header is found by position above the first Microsoft-internal `Received` hop, or by `ARC-Authentication-Results: i=1; mx.microsoft.com` (D4) |
+| Microsoft writes `Authentication-Results` without an `authserv-id` | The provider's header is found by position: the topmost one above Microsoft's boundary hop (`by *.mail.protection.outlook.com`), skipping the internal `*.prod.outlook.com` hops, or `ARC-Authentication-Results; mx.microsoft.com` above that hop (D4) |
+| Internal provider hops sit above the boundary, so "first Google or Microsoft hop" is the wrong anchor | Trust is anchored on the topmost boundary hop, the provider's inbound edge, and checked against sanitised captures of real Gmail and Exchange Online messages (D4, REQ-SEC-13) |
 | The data-protection keychain needs a provisioning profile, and unsigned dev builds cannot use it | Release builds embed a Developer ID profile. Dev builds use a marked, prefixed login-keychain fallback that release builds refuse (D1) |
 | tantivy does not encrypt its index | An encrypted `Directory` keyed from the cache root key (D2, REQ-SEC-38) |
 | Loading images exposes the IP, since there is no proxy | Per-message and per-sender opt-in; tracker pixels stripped even when allowed; the user is told about the trade-off in the control itself |
@@ -120,6 +191,8 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
   Acceptance: the access-token type implements `Zeroize` on drop (code review and unit test). After a sync session and quit, a byte search of every file Riffle wrote finds none of the **exact access-token values** the test harness captured from the token endpoint responses, for Google, a Microsoft work account and a personal Microsoft account (whose tokens are opaque and have no fixed prefix).
 - **REQ-SEC-03** On Windows, a secret over 2,560 bytes is split across numbered Credential Manager entries and joined on read, and the round trip is exact.
   Acceptance: a unit test on Windows stores and reads back an 8 KB random secret byte-for-byte, and deleting the account removes every chunk.
+- **REQ-SEC-40** `riffle-sendd` ships as the bundled helper app `Riffle.app/Contents/Library/LoginItems/RiffleSendHelper.app`, registered through `SMAppService` as a login item. It has its own App ID and its own embedded Developer ID provisioning profile authorising the same Team-ID `keychain-access-groups` value as the main app. It reads refresh tokens from the data-protection Keychain on its own, with the main app not running.
+  Acceptance: in a notarised release build, `codesign -d --entitlements - Riffle.app/Contents/Library/LoginItems/RiffleSendHelper.app` shows `keychain-access-groups` containing the same Team-ID group as `codesign -d --entitlements - Riffle.app`, and `RiffleSendHelper.app/Contents/embedded.provisionprofile` exists and lists that group. With a Gmail message scheduled for send-later, the main app quit (no Riffle process in `pgrep -x Riffle`) and the helper registered, the helper reads the account's refresh token with `SecItemCopyMatching` without `errSecMissingEntitlement` (-34018) and sends the message at its due time. With the helper's embedded profile removed and the helper re-signed, the same read fails with -34018, and the helper logs a visible error instead of failing silently.
 - **REQ-SEC-04** No log line, crash report, MCP response or UI error string contains a token, password, client secret or `Authorization` header value.
   Acceptance: a log-scrubber test runs a full OAuth flow, a sync and a forced 401 at `trace` level, and finds zero matches for the issued token values in the log files.
 
@@ -147,8 +220,8 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 
 ### Phishing and authentication warnings
 
-- **REQ-SEC-13** The metadata panel shows SPF, DKIM and DMARC results only from the single provider header chosen by D4: for Google, the topmost `Authentication-Results` with `authserv-id` `mx.google.com` above Google's first `Received` hop; for Microsoft, the first `Authentication-Results` above the first Microsoft-internal `Received` hop (or `ARC-Authentication-Results: i=1; mx.microsoft.com`). Every other `Authentication-Results` is ignored and never shown as a verdict.
-  Acceptance: four fixtures. (1) A forged `Authentication-Results: evil.example; dmarc=pass` above Google's real header showing `dmarc=fail` displays DMARC fail. (2) A forged `Authentication-Results: mx.google.com; dmarc=pass` placed **below** Google's real `dmarc=fail` header (below Google's first `Received` hop) displays DMARC fail. (3) A real Exchange Online message, whose `Authentication-Results` has no `authserv-id`, shows Microsoft's SPF/DKIM/DMARC results. (4) The same Microsoft message with a forged `Authentication-Results: dmarc=pass` inserted below the first Microsoft-internal `Received` hop still shows Microsoft's real result.
+- **REQ-SEC-13** The metadata panel shows SPF, DKIM and DMARC results only from the single provider verdict chosen by D4. Headers are read top-down, the provider's internal hops are skipped, and the boundary hop is the topmost `Received` header `by mx.google.com` (Google) or by a host under `.mail.protection.outlook.com` (Microsoft). For Google the verdict is the `ARC-Authentication-Results` with `authserv-id` `mx.google.com` above the boundary hop, or else the first `Authentication-Results: mx.google.com` directly below it (only `Received-SPF` in between). For Microsoft it is the topmost `Authentication-Results` above the boundary hop, or else `ARC-Authentication-Results` with `mx.microsoft.com` above the boundary hop. A message with no boundary hop shows "No provider verdict". Every other `Authentication-Results` and `ARC-Authentication-Results` is ignored and never shown as a verdict.
+  Acceptance: the fixtures are sanitised captures of real Gmail and Exchange Online deliveries with their hop order unchanged (D4, "Fixtures"), each a `dmarc=fail` message. (G1) The Gmail capture with a forged `Authentication-Results: mx.google.com; … dmarc=pass` placed **below** Google's real header displays DMARC fail. (G2) G1 with the ARC set removed still displays DMARC fail, taken from the `Authentication-Results` directly below the `by mx.google.com` hop. (G3) The Gmail capture with a forged `Received: … by mx.google.com` hop and a forged `Authentication-Results: evil.example; dmarc=pass` below the real boundary hop displays DMARC fail, and the parser reports the topmost `by mx.google.com` hop as the boundary. (M1) The unmodified Exchange Online capture, whose `Authentication-Results` has no `authserv-id` and sits above the `*.mail.protection.outlook.com` hop under three internal `*.prod.outlook.com` hops, displays Microsoft's SPF, DKIM and DMARC fail and compauth fail. (M2) M1 with a forged `Authentication-Results: … dmarc=pass` placed **below** the boundary hop still displays DMARC fail. (M3) M1 with a sending tenant's `ARC-Authentication-Results: i=1; mx.microsoft.com 1; … dmarc=pass` below the boundary hop still displays DMARC fail. (N1) The G1 message appended over IMAP to a test mailbox with its boundary hop removed displays "No provider verdict".
 - **REQ-SEC-14** Riffle re-verifies DKIM signatures and DMARC alignment locally with `mail-auth` (not SPF, per D4), and shows a "verdict differs" note when the local result disagrees with the provider's.
   Acceptance: a message whose body was altered after signing shows provider `dkim=pass` (from the stored header), local DKIM fail, and the "verdict differs" note.
 - **REQ-SEC-15** A message with DMARC `fail`, or with SPF and DKIM both failing, shows a red banner above the body that names the claimed sender domain, and turns off one-key reply.
@@ -196,12 +269,14 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 
 ### Client data and consent
 
-- **REQ-SEC-25** Every account has a data-owner class of `own` or `client`. It defaults to `client` unless the address's domain is on the own-domains list, and becomes `own` only by an explicit change. `client` accounts are invisible to MCP until a consent record (grantor, date, document reference, allowed agent clients **each with its named model provider**, allowed model endpoints) is saved. The record cannot be saved while any allowed agent client lacks a named provider, and the grant screen states that allowing the client sends the account's content to that provider.
+- **REQ-SEC-25** Every account has a data-owner class of `own` or `client`, derived from its ownership as in D7 and REQ-SEC-39. It defaults to `client` (ownership Client) unless the address's domain is on the own-domains list, and becomes `own` only by an explicit change of ownership. `client` accounts are invisible to MCP until a consent record (grantor, date, document reference, allowed agent clients **each with its named model provider**, allowed model endpoints) is saved. The record cannot be saved while any allowed agent client lacks a named provider, and the grant screen states that allowing the client sends the account's content to that provider.
   Acceptance: adding an account on an unlisted Workspace domain without touching the class control yields class `client`, and the account is absent from MCP `list_accounts`. Saving a consent record that names agent client A without a model provider is refused with "Name the model provider for A". After saving one that names A with "Anthropic", client A sees the account, client B still does not, and the saved record shows "A → Anthropic".
 - **REQ-SEC-26** Riffle sends no mail content to a remote model endpoint unless the user has configured that endpoint, and for a `client` account the endpoint must also be listed in its consent record.
   Acceptance: with a remote endpoint configured but not listed in a client account's consent, background classification of that account's mail runs on the local rules engine only, and the network log shows no request to the endpoint carrying that account's content.
 - **REQ-SEC-27** Riffle sends no telemetry by default. Crash reporting is opt-in, and its reports contain no subjects, addresses, bodies or tokens.
   Acceptance: a fresh install, run for one hour with network logging and with mail arriving, makes only these connections: (a) the configured providers' API, OAuth and mail hosts; (b) the update feed; (c) DNS TXT lookups for DKIM keys and DMARC records of sender domains, made for local authentication (REQ-SEC-14); (d) requests to sender hosts for remote content that the user explicitly allowed (REQ-SEC-09). There are no others. A forced crash with reporting on produces a report with no strings from the test mailbox.
+- **REQ-SEC-39** Every account has exactly one ownership value: Mine (`mine`), Administered (`administered`) or Client (`client`), stored as `accounts[].ownership`. The data-owner class is derived from it: Mine and Administered map to `own`, and Client maps to `client`. Mine and Administered accounts are visible to MCP clients by default, with no consent record. A Client account is visible only to the agent clients its consent record allows (REQ-SEC-25). The own-domains default (decisions.md D45) chooses between Mine or Administered and Client, and never sets Client for a listed domain.
+  Acceptance: with one account of each ownership and no consent record, MCP `list_accounts` returns the Mine and Administered accounts and omits the Client account. The Administered account has class `own`, its Screener is off by default (decisions.md D35), and its Riffle state is stored on the account, not local only (decisions.md D16). The Mine account has class `own` and its Screener is on. The Client account has class `client`, its Screener is off and its state is local only. After a consent record for the Client account that allows agent client A (with its model provider named), A's `list_accounts` includes it and client B's does not. Changing the Administered account to Client removes it from `list_accounts` on the next call.
 
 ### Revoke and wipe
 
@@ -224,7 +299,7 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
   - Batch size is 100 IDs per call (REQ-AGT-14 and REQ-SEC-22 agree).
 - **`03-inbox-triage.md`:** a lowered class (an `ai/class/*` below critical, `riffle/muted`, `riffle/screened-out`) on a Critical message from an agent is queued, never applied (REQ-SEC-22). This backs TRI-12's promise that Critical mail cannot be buried.
 - **`04-reading-rendering.md`:**
-  - (1) Only the topmost provider `Authentication-Results` header above the provider's own `Received` hop is trusted (D4, REQ-SEC-13). Foreign headers are not shown as verdicts, so RDR drops its "claimed by sender" display.
+  - (1) Only the provider verdict anchored on the provider's boundary hop is trusted: the topmost `Received` `by mx.google.com` or `by *.mail.protection.outlook.com`, read top-down past the provider's internal hops (D4, REQ-SEC-13). Foreign headers are not shown as verdicts, so RDR drops its "claimed by sender" display.
   - (2) Tracker pixels follow one rule in RDR-12 and SEC-10: declared ≤2×2, CSS-hidden, or tracker-listed.
   - (3) SPF is not re-verified locally. RDR excludes it, as D4 does.
   - (6) The raw-source cache is encrypted (REQ-SEC-06), and the "Open in browser" temporary file goes through the decrypt directory (REQ-SEC-07).
@@ -236,9 +311,11 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
   - The Developer ID provisioning profile with `keychain-access-groups` and `application-identifier`, embedded at `Contents/embedded.provisionprofile`, and the dev-build keychain fallback (D1).
   - The crate rule: `riffle-mcp` has no direct or transitive dependency on `riffle-send` (decisions.md D32).
   - `riffle-sendd` links `riffle-send` but never `riffle-mcp` (decisions.md D33).
+  - `riffle-sendd` is packaged as `Riffle.app/Contents/Library/LoginItems/RiffleSendHelper.app`, registered with `SMAppService` as a login item, with its own App ID, its own embedded Developer ID provisioning profile and the same `keychain-access-groups` value as the main app (D1, REQ-SEC-40). PLT's signing and notarisation steps sign the helper, inside out, before the main app.
+- **`12-settings.md`:** the Ownership radio (Mine / I administer this Workspace / Client's Workspace, `accounts[].ownership`) is the ownership value SEC defines in D7 and REQ-SEC-39. Mine and Administered map to data-owner `own`, and Client's Workspace maps to `client`. REQ-SET-08's agent-visibility default is the same rule.
   - PLT should name the send-capability type `HumanCaller`, where 08 and 14 currently say `HumanSendIntent`.
 - **`02-accounts-providers.md`:** REQ-PRV-04's loopback redirect obeys REQ-SEC-35. PRV's token checks use the token endpoint's `scope` field and exact token values, never JWT claims of personal Microsoft tokens.
-- **`decisions.md`:** D26 (not sandboxed), D30 (transport), D31 (SEC owns consent, store and credentials), D32 (`HumanCaller`, `riffle-send`), D33 (`riffle-sendd`), D45 (`client` default and the own-domains list).
+- **`decisions.md`:** D16 and D35 (the three ownership values), D26 (not sandboxed), D30 (transport), D31 (SEC owns consent, store and credentials), D32 (`HumanCaller`, `riffle-send`), D33 (`riffle-sendd`), D45 (`client` default and the own-domains list).
 
 ## References
 
@@ -249,6 +326,10 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 - RFC 7489, DMARC: https://www.rfc-editor.org/rfc/rfc7489
 - RFC 6376, DKIM: https://www.rfc-editor.org/rfc/rfc6376
 - RFC 7208, SPF: https://www.rfc-editor.org/rfc/rfc7208
+- RFC 8617, Authenticated Received Chain (ARC instances, `ARC-Authentication-Results`): https://www.rfc-editor.org/rfc/rfc8617
+- RFC 5321 §4.4, trace fields are prepended, so headers read top-down run newest hop first: https://www.rfc-editor.org/rfc/rfc5321
+- Google, Gmail adds ARC headers to received mail: https://support.google.com/a/answer/13198639
+- RFC 2606, RFC 5737 and RFC 3849, documentation names and addresses used to sanitise the fixtures: https://www.rfc-editor.org/rfc/rfc2606, https://www.rfc-editor.org/rfc/rfc5737 and https://www.rfc-editor.org/rfc/rfc3849
 - RFC 8098, Message Disposition Notifications: https://www.rfc-editor.org/rfc/rfc8098
 - Unicode TR39, Security Mechanisms (confusables): https://www.unicode.org/reports/tr39/
 - `mail-auth` crate: https://github.com/stalwartlabs/mail-auth
@@ -259,6 +340,8 @@ Riffle has no server. There is no Riffle-run backend, no telemetry by default an
 - Microsoft, user and admin consent (removing app grants): https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/user-admin-consent-overview
 - Microsoft, Exchange Online `Authentication-Results` written without an authserv-id (reported RFC 8601 deviation): https://learn.microsoft.com/en-us/answers/questions/4635330/authentication-results-header-written-by-outlook-v and https://learn.microsoft.com/en-us/defender-office-365/message-headers-eop-mdo
 - Apple DTS, data-protection keychain and access groups for Developer ID apps need a provisioning profile: https://developer.apple.com/forums/thread/826107 and https://developer.apple.com/documentation/bundleresources/entitlements/keychain-access-groups
+- Apple DTS, packaging a daemon or helper with a provisioning profile (an app-like bundle, since a profile authorises only its bundle's main executable): https://developer.apple.com/forums/thread/129596 and https://developer.apple.com/forums/thread/775935
+- Apple, `SMAppService` login items inside the app bundle (`Contents/Library/LoginItems`): https://developer.apple.com/documentation/servicemanagement/smappservice and https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos
 - MCP authorization, credentials for stdio come from the environment: https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization
 - `unix(4)` on macOS, `sun_path` is 104 bytes: https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man4/unix.4.html
 - Apple, quarantine properties (`NSURLQuarantinePropertiesKey`, `LSQuarantine`): https://developer.apple.com/documentation/foundation/urlresourcekey/1414433-quarantineproperties
