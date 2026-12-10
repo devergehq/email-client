@@ -1,6 +1,6 @@
-Reviewer-session: 2525689a-e941-4927-bf9d-f3262136a8ce
-Reviewed: f33128fc10522d73fb019b8eba63c6f2b7036ffe
-Previous reviewer: c49959ac-6ba5-4fe1-ba09-70e5f1697374 (review 1, at 74a27a1)
+Reviewer-session: 3a2ac403-f693-4ba6-a4b0-2d6b0d8dd624
+Reviewed: c5bbb537014628c30fd78aeb3e82cacb1c500a5b
+Previous reviewer: 2525689a-e941-4927-bf9d-f3262136a8ce (review 2, at f33128f); c49959ac-6ba5-4fe1-ba09-70e5f1697374 (review 1, at 74a27a1)
 
 ## Method
 
@@ -41,6 +41,10 @@ DISCREPANCY (no pass/fail change): the account table's light "lowest" column is 
 
 All of them reproduce. The macOS mapping is an explicit nine-row table (Red → Pink, Orange and Yellow → Graphite), and REQ-APP-07 tests it.
 
+## Re-review 3
+
+I checked each review-2 open finding against the spec at this commit. `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` returns `CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS`. A spec-wide grep finds no stale `riffle.view.footer`, `dark_html_toggle`, `label`/`triage`/`draft` scope, "accent colour" Critical count, or ⌘W card dismissal. I found no new defects.
+
 ## Findings
 
 - Status: closed — The usage matrix lists every foreground against each surface it is drawn on, in both themes. That covers `bg.sidebar`, `bg.raised`, both selected states, and the critical, warning and agent tints. The five failing pairs are fixed (`text.tertiary` `#66666C` / `#9E9EA5`; `border.strong` `#86868C` / `#77777E`), and my recomputation confirms all 112 cells. REQ-APP-04's Acceptance iterates the matrix for both themes and all eight accent sets.
@@ -49,7 +53,7 @@ All of them reproduce. The macOS mapping is an explicit nine-row table (Red → 
   - The accent limit is ΔE00 ≥ 20 from Riffle Blue and ≥ 10 from the alternatives, with the search result recorded in D97 (REQ-APP-17).
   - Both limits are in `theme_contrast`, and my script confirms 22.7, 10.4 and 21.2, and that no account colour is in the band.
 - Status: closed — The seven alternative accents are fully specified in the Accent table: hex values, `selected` tints and ratios for both themes (D92). "Follow system accent" uses a fixed nine-value table, not a distance metric, and Red maps to Pink. REQ-APP-07's Acceptance covers Red, Orange and Yellow.
-- Status: open — 13's half is fixed: the class table uses 03's Other › Notifications and Other › Marketing, there is no Feed, and a starred Marketing thread shows in Important (REQ-TRI-05). The 03 half is not. REQ-TRI-28 still reads "the Critical count is shown in the accent colour when greater than zero". That contradicts 13 (`critical.text` for the sidebar Critical count, and "the accent never marks a mail class") and REQ-APP-06. Still missing: change REQ-TRI-28 to "in `critical.text`". REQ-TRI-04's "distinct accent edge" should also become the `critical.bar` edge.
+- Status: closed — Re-review 3: 03 REQ-TRI-28 now shows the Critical count "in `critical.text`", and REQ-TRI-04 specifies "a distinct `critical.bar` edge". This agrees with 13 and REQ-APP-06. No "accent" wording remains in 03. Original finding follows. — 13's half is fixed: the class table uses 03's Other › Notifications and Other › Marketing, there is no Feed, and a starred Marketing thread shows in Important (REQ-TRI-05). The 03 half is not. REQ-TRI-28 still reads "the Critical count is shown in the accent colour when greater than zero". That contradicts 13 (`critical.text` for the sidebar Critical count, and "the accent never marks a mail class") and REQ-APP-06. Still missing: change REQ-TRI-28 to "in `critical.text`". REQ-TRI-04's "distinct accent edge" should also become the `critical.bar` edge.
 - Status: closed — Every missing token now exists in both themes (REQ-APP-19):
   - `bg.critical.tint`, `bg.warning.tint`, `danger.fill` / `danger.on` and `critical.bar`;
   - `chip.critical`, a tinted chip rather than a solid red fill;
@@ -63,7 +67,7 @@ All of them reproduce. The macOS mapping is an explicit nine-row table (Red → 
   - REQ-APP-09's Acceptance covers 18 pt.
   - 11's Make Text Bigger / Smaller / Actual Size use 09's `riffle.view.zoom_*` keys.
 - Status: closed — REQ-APP-12 covers branch 1a (`dark-mq.eml`), branch 1b (`plain.eml`) and branch 1c (`branded-bg.eml`), with the corpus path named. The per-message toggle has two states, Adapted and Original, which matches 04's REQ-RDR-14 Original/Adapted wording.
-- Status: open — **New (command name and key vs 09 and 11).** "The per-message toggle" names the command `riffle.view.dark_html_toggle` and says "it has no key in 09". 09 has no such command. It binds the same item, View › Show Original Colours / Adapt Colours, as `riffle.view.original_colours` on `cmd-alt-shift-d`, and 11 shows that command with `⌥⇧⌘D`. 13 therefore names a command that does not exist and denies a key that does. Fix: use `riffle.view.original_colours` and quote `⌥⇧⌘D` from 09.
+- Status: closed — Re-review 3: 13 "The per-message toggle" (REQ-APP-12 / REQ-RDR-14) is now `riffle.view.original_colours` on `⌥⇧⌘D`, with no Windows key. That matches 09's Reader row `cmd-alt-shift-d` and 11's View menu. No `dark_html_toggle` remains in the spec. Original finding follows. — "The per-message toggle" names the command `riffle.view.dark_html_toggle` and says "it has no key in 09". 09 has no such command. It binds the same item, View › Show Original Colours / Adapt Colours, as `riffle.view.original_colours` on `cmd-alt-shift-d`, and 11 shows that command with `⌥⇧⌘D`. 13 therefore names a command that does not exist and denies a key that does. Fix: use `riffle.view.original_colours` and quote `⌥⇧⌘D` from 09.
 
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS
