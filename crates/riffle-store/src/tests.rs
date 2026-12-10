@@ -355,7 +355,7 @@ fn sec_38_plt_26_fts5_inside_sqlcipher() {
 /// deletes its SecretStore items, every row, FTS entries and cache files,
 /// keeps audit rows redacted, and produces the report.
 #[test]
-fn sec_28_29_30_wipe_account_and_report() {
+fn sec_30_wipe_account_and_report_also_sec_28_29() {
     let (e, s) = seeded();
     let (p, d): (AccountId, AccountId) = ("acct-p".into(), "acct-d".into());
     s.upsert_account(&gmail("acct-d", "patrick@deverge.com.au")).unwrap();
