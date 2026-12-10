@@ -864,7 +864,8 @@ fn areas_get_commands_before_the_shell() {
     assert_eq!(riffle_app::areas::all().iter().map(|a| a.name()).collect::<Vec<_>>(), ["compose", "search", "attachments", "settings", "reader", "inbox"]);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let mut m = viewer(important(2));
-    m.areas.push(Box::new(SendCatcher(seen.clone())));
+    // First in line: compose now handles riffle.reply/send itself, so a later catcher sees nothing.
+    m.areas.insert(0, Box::new(SendCatcher(seen.clone())));
     m.run("riffle.reply");
     keys(&mut m, "cmd-enter");
     assert_eq!(*seen.borrow(), ["riffle.reply", "riffle.send"]);
