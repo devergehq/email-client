@@ -1,0 +1,25 @@
+{
+  "_comment": "Provider trust boundaries (02-accounts-providers.md, D48, REQ-PRV-38). The only place these host names may appear outside test fixtures. Belongs in riffle-core per 02; held here until riffle-core exposes it.",
+  "providers": [
+    {
+      "id": "google",
+      "name": "Google",
+      "boundary_host": "mx.google.com",
+      "boundary_match": "exact",
+      "internal_hops": ["2002:"],
+      "authserv_id": "mx.google.com",
+      "position": "below",
+      "arc_authserv_id": "mx.google.com"
+    },
+    {
+      "id": "microsoft",
+      "name": "Microsoft 365",
+      "boundary_host": ".mail.protection.outlook.com",
+      "boundary_match": "suffix",
+      "internal_hops": [".prod.outlook.com", ".outlook.office365.com"],
+      "authserv_id": null,
+      "position": "above",
+      "arc_authserv_id": "mx.microsoft.com"
+    }
+  ]
+}
