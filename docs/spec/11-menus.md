@@ -13,15 +13,15 @@ Riffle's menus do two jobs:
 
 ### Where the shortcuts come from
 
-**This file assigns no keys.** Every ⌘ shortcut and every single key or chord below is copied from 09's tables for the named command, or from 09's macOS conflict table where 09 keeps a system shortcut ("Kept", for example `Cmd-C`, `Cmd-H`, `Cmd-Shift-/`). Menus read the live keymap at run time (REQ-MNU-05), so a user override or the `superhuman` preset changes what the menus show.
+**This file assigns no keys.** Every ⌘ shortcut and every single key or chord below is copied from 09's binding table (`riffle` preset) for the named command, and every Windows shortcut is that table's Windows column. Where an item is a system one with no Riffle command (Cut, Copy, Paste), the shortcut is the standard one 09's conflict tables keep. Menus read the live keymap at run time (REQ-MNU-05), so a user override or the `superhuman` preset changes what the menus show.
 
-A command marked † is **not yet in 09's tables**. It has a name so the palette and menus can carry it, but **no key** until 09 adds one; each † command is listed under Cross-file dependencies for 09.
+A command marked † is **not in 09's binding table** because 09 gives it no key. It has a name so the palette and menus can carry it, and it shows no shortcut. The few that 09 should still register are listed under Cross-file dependencies.
 
 ### Columns
 
 - **Command** is the 09 command name (or `system` for an AppKit-provided item).
 - **⌘ shortcut** is the modifier shortcut 09 gives the command. It is registered as the NSMenuItem key equivalent and works even while a text field has focus. When 09 gives a command two modifier bindings, the menu shows the first in 09's table order and the second still works.
-- **Key** is the single key or chord 09 gives the command (default `riffle` preset). It is never registered as a key equivalent (Decisions), works only in 09's List, Reader and Screener contexts, and is drawn in the menu item only when the item has no ⌘ shortcut.
+- **Key** is the single key or chord 09 gives the command (default `riffle` preset). It is never registered as a key equivalent (Decisions), works only in 09's non-text contexts (`Mail` and below), and is drawn in the menu item only when the item has no ⌘ shortcut.
 
 A blank cell means 09 has no binding. Every command can still be reached from the command palette. "Enabled when" uses these condition terms:
 
@@ -46,66 +46,70 @@ Compose-only items (Send, Attach, the Format menu) are disabled outside compose 
 | Accounts… | `riffle.settings.accounts` † | | | always; opens Settings › Accounts |
 | Make Riffle the Default Mail App | `riffle.make_default_mail_app` † | | | Riffle is not the default `mailto:` handler |
 | — | | | | |
-| Pause Agents / Resume Agents | `agents.toggle_pause` (08) † | | | MCP server enabled; 08's global pause (REQ-AGT-35) |
+| Pause Agents / Resume Agents | `agents.toggle_pause` | ⇧⌘. | | MCP server enabled; 08's global pause (REQ-AGT-35) |
 | — | | | | |
 | Services ▸ | `system` | | | system |
 | — | | | | |
-| Hide Riffle | `system` | ⌘H | | always (09 conflict table: kept) |
-| Hide Others | `system` | ⌥⌘H | | always (09 conflict table: kept) |
+| Hide Riffle | `app.hide` | ⌘H | | always |
+| Hide Others | `app.hide_others` | ⌥⌘H | | always |
 | Show All | `system` | | | always |
 | — | | | | |
-| Quit Riffle | `system` | ⌘Q | | always (09 conflict table: kept); if the outbox has unsent mail, asks "Send queued mail first?" |
+| Quit Riffle | `app.quit` | ⌘Q | | always; if the outbox has unsent or held mail, 09's D76 quit choice applies |
+| Quit and Keep Windows | `app.quit_keep_windows` | ⌥⌘Q | | always (an ordinary item below Quit; see Limitations) |
 
 ## File
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
 | New Message | `riffle.compose` | ⌘N | `C` | at least one account |
-| New Viewer Window | `riffle.window.new_viewer` † | | | always |
-| Open Thread in New Window | `riffle.open_in_window` † | | | *single* (also by double-clicking a row) |
+| New Viewer Window | `riffle.window.new_viewer` | ⌥⌘N | | always |
+| Open Thread in New Window | `riffle.open_in_window` | | `⌥⏎` | *single*, list focus (also by double-clicking a row) |
 | Open in Window (pop out draft) | `riffle.compose.pop_out` | ⇧⌘O | | *compose*, inline composer |
 | — | | | | |
-| Close Window | `system` / `riffle.compose.close` in a compose window | ⌘W | | a window is key (09: `Cmd-W` kept; in a compose window it closes and keeps the draft) |
+| Close Window | `window.close` | ⌘W | | a window is key (a compose window keeps its draft) |
+| Close All | `window.close_all` | ⌥⌘W | | 2+ windows open |
 | Save Draft | `riffle.compose.save` | ⌘S | | *compose* |
 | Discard Draft | `riffle.compose.discard` | ⇧⌘⌫ | | *compose* |
 | — | | | | |
 | Attach Files… | `riffle.compose.attach` | ⇧⌘A | | *compose* |
-| Save Attachments… | `riffle.attachments.save_all` † | | | *reader*, and the message has attachments |
-| Quick Look Attachments | `riffle.attachments.quick_look` † | | | *reader*, and the message has attachments |
+| Save Attachments… | `riffle.attachment.save_all` | ⌥⇧⌘S | | *reader*, and the message has attachments |
+| Quick Look Attachments | `riffle.attachment.quick_look_all` | ⌘Y | | *reader*, and the message has attachments |
 | — | | | | |
-| Save As… (.eml) | `riffle.save_as` † | | | *single* |
-| Export as PDF… | `riffle.export_pdf` † | | | *single* |
+| Save As… (.eml or PDF) | `riffle.save_as` | ⇧⌘S | | *single* |
 | — | | | | |
 | Add Account… | `riffle.account.add` † | | | always |
 | — | | | | |
-| Page Setup… | `system` | ⇧⌘P | | *reader* (09 conflict table: kept for this item) |
+| Page Setup… | `system` | ⇧⌘P | | *reader* (09 keeps `Cmd-Shift-P` for this item, which is why HTML preview is `⌥⌘P`) |
 | Print… | `riffle.print` | ⌘P | | *reader* |
 
 ## Edit
 
-The Edit menu lists only what Riffle implements. GPUI has no native text view (14), so AppKit's text-system submenus are not free and are not shown.
+The Edit menu lists only what Riffle implements. GPUI has no native text view (14), so AppKit's text-system submenus are not free; the spelling items below are Riffle's own, through `riffle-platform`.
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Undo *\<action\>* | `riffle.undo` | ⌘Z | `U` | the triage undo stack is not empty (list or reader focus) or text undo is available (*compose*); the title names the action, for example "Undo Done" |
-| Redo | `riffle.redo` | ⇧⌘Z | | an undone action exists |
+| Undo *\<action\>* | `riffle.undo` (list, reader) / `text.undo` (text fields) | ⌘Z | `U` | the one undo stack is not empty (triage, a send in its hold, a discarded draft), or text undo is available in a text field (D77); the title names the action, for example "Undo Done" |
+| Redo | `riffle.redo` / `text.redo` | ⇧⌘Z | | an undone action exists |
 | — | | | | |
-| Cut | `system` | ⌘X | | text selection in an editable field (09 conflict table: kept) |
-| Copy | `system` | ⌘C | | text selection, or *selection* (copies subject, from and link) |
+| Cut | `system` | ⌘X | | text selection in an editable field |
+| Copy | `system` (text) / `riffle.copy_thread` (list) | ⌘C | | text selection, or *selection* (copies subject, sender and link) |
 | Paste | `system` | ⌘V | | an editable field has focus |
-| Delete | text delete in a field; `riffle.trash` in the list | | `#` | text selection, or *selection*. It has **no** key equivalent: a bare `⌫` key equivalent would fire while typing. In the list it is dispatched through 09's List context only |
-| Select All | `riffle.select_all` (List) / text select-all (fields) | ⌘A | | always |
+| Paste and Match Style | `text.paste_plain` | ⌥⇧⌘V | | *compose* text |
+| Delete | text delete in a field; `riffle.trash` in the list | | `⌫` | text selection, or *selection*. No key equivalent: a bare `⌫` key equivalent would fire while typing, so in the list it is 09's `List` binding only |
+| Select All | `riffle.select_all` (list) / text select-all (fields) | ⌘A | | always |
 | — | | | | |
 | Find ▸ Search Mail… | `riffle.search` | ⌥⌘F | `/` | always (local cache or *online*) |
-| Find ▸ Find in Message… | `riffle.find` | ⌘F | | *reader* |
+| Find ▸ Find in Message… | `riffle.find` / `text.find` in compose | ⌘F | | *reader* or *compose* |
 | Find ▸ Find Next | `riffle.find_next` | ⌘G | | an active find |
 | Find ▸ Find Previous | `riffle.find_previous` | ⇧⌘G | | an active find |
 | — | | | | |
-| Spelling ▸ Check Spelling While Typing | `riffle.compose.spellcheck_toggle` † | | | *compose*; a check-marked item mirroring Settings `compose.spellcheck` |
+| Spelling ▸ Show Spelling and Grammar | `spelling.panel` | ⇧⌘; | | *compose* text |
+| Spelling ▸ Check Document Now | `spelling.next` | ⌘; | | *compose* text |
+| Spelling ▸ Check Spelling While Typing | `riffle.compose.spellcheck_toggle` † | | | *compose*; check-marked, mirrors Settings `compose.spellcheck` |
 
-**What each kept text feature runs on.** Check Spelling While Typing runs through `riffle-platform`'s spell-check trait: `NSSpellChecker` on macOS (14's planned mechanism) and `ISpellChecker` on Windows. It checks the compose body and subject and draws a dotted underline under each misspelt word, with suggestions in the word's context menu (REQ-MNU-20).
+**What each spelling item runs on.** All three go through `riffle-platform`'s spell-check trait: `NSSpellChecker` on macOS (14's planned mechanism) and `ISpellChecker` on Windows. Check Spelling While Typing draws a dotted underline under each misspelt word in the compose body and subject, with suggestions in the word's context menu. Check Document Now selects the next misspelt word. Show Spelling and Grammar opens the system spelling panel (`NSSpellChecker.spellingPanel`) driven by the same trait; grammar checking is not offered (REQ-MNU-20).
 
-**What is removed, and why.** Show Spelling and Grammar, Check Document Now, Check Grammar, Substitutions, Transformations, Speech, AutoFill, Paste and Match Style, Use Selection for Find and Jump to Selection need AppKit's text system or have no 09 binding. Riffle does not implement them in v1. AppKit adds "Start Dictation…" and "Emoji & Symbols" to any menu titled Edit; `riffle-platform` suppresses both at launch by setting the `NSDisabledDictationMenuItem` and `NSDisabledCharacterPaletteMenuItem` user defaults to `true`. The system emoji viewer still works in compose (09 keeps `Ctrl-Cmd-Space` reserved for the system), because GPUI text inputs accept text from it through `NSTextInputClient`.
+**What is removed, and why.** Check Grammar, Substitutions, Transformations, Speech, AutoFill, Use Selection for Find and Jump to Selection need AppKit's text system, and Riffle does not implement them in v1. AppKit adds "Start Dictation…" and "Emoji & Symbols" to any menu titled Edit; `riffle-platform` suppresses both at launch by setting the `NSDisabledDictationMenuItem` and `NSDisabledCharacterPaletteMenuItem` user defaults to `true`. The system emoji viewer still works in compose (its shortcut is reserved for the system in 09), because GPUI text inputs accept text from it through `NSTextInputClient`.
 
 ## View
 
@@ -113,54 +117,59 @@ The Edit menu lists only what Riffle implements. GPUI has no native text view (1
 |---|---|---|---|---|
 | Show Sidebar / Hide Sidebar | `riffle.view.sidebar` | ⌃⌘S | | main window |
 | Reader ▸ Right / Below / Off | `riffle.view.reader_position` † | | | main window; radio items |
-| Show Shortcut Bar / Hide Shortcut Bar | `riffle.view.footer` † | | | main window |
+| Show Shortcut Bar / Hide Shortcut Bar | `riffle.view.shortcut_bar` | ⌥⌘/ | | main window |
 | — | | | | |
 | Density ▸ Compact / Comfortable / Roomy | `riffle.view.density` † | | | always; radio items |
 | Appearance ▸ System / Light / Dark | `riffle.view.theme` † | | | always; radio items |
 | — | | | | |
-| Show Metadata Panel | `riffle.view.metadata` | | `H` | *reader* (the panel shows every header, so there is no separate All Headers item) |
+| Show Metadata Panel | `riffle.view.metadata` | ⌥⌘I | `H` | *reader* |
+| All Headers | `riffle.view.all_headers` | ⇧⌘H | | *reader* |
 | Raw Source | `riffle.view.raw_source` | ⌥⌘U | | *reader* |
 | Load Remote Content | `riffle.view.load_images` | ⇧⌘I | | *reader*, and the message has blocked remote content |
-| Show Original Colours / Adapt Colours | `riffle.view.dark_html_toggle` † | | | *reader*, dark mode, HTML message (13) |
-| Expand All Messages | `riffle.view.expand_all` † | | | *reader*, thread of 2+ messages |
-| Collapse All Messages | `riffle.view.collapse_all` † | | | *reader*, thread of 2+ messages |
+| Show Original Colours / Adapt Colours | `riffle.view.original_colours` | ⌥⇧⌘D | | *reader*, dark mode, HTML message (13) |
+| Expand All Messages | `riffle.expand_all` | | `;` | *reader*, thread of 2+ messages |
+| Collapse All Messages | `riffle.collapse_all` | | `:` | *reader*, thread of 2+ messages |
 | — | | | | |
 | Make Text Bigger | `riffle.view.zoom_in` | ⌘= | | *reader* or *compose* (13: reader and compose content only) |
 | Make Text Smaller | `riffle.view.zoom_out` | ⌘− | | *reader* or *compose* |
 | Actual Size | `riffle.view.zoom_reset` | ⌥⌘0 | | zoom is not 100 % |
 | — | | | | |
-| Enter Full Screen / Exit Full Screen | `system` | ⌃⌘F | | a main or thread window is key (09: kept, system) |
+| Enter Full Screen / Exit Full Screen | `window.full_screen` | ⌃⌘F | | a main or thread window is key |
 
 ## Go
 
-The views are 03's, in 03's order, with 03's names (D36). There is no Critical view and no Feed: Critical mail is the band at the top of every inbox view, and 03's Marketing is the old "Feed".
+The views are 03's, with 03's names (D36), and the chords are 09's (D73). There is no Critical item: Critical mail is the band pinned at the top of every inbox view (03). There is no Feed: 03's Marketing replaced it. Inbox and Important are one destination in 09 (the Critical band, then the Important split), so Go has one Inbox item.
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
 | Command Palette… | `riffle.palette` | ⌘K | | always |
 | — | | | | |
-| Inbox | `riffle.go_to.inbox` † | | | always |
-| Important | `riffle.go_to.important` | | `G I` | always |
+| Inbox | `riffle.go_to.inbox` | | `G I` | always |
 | Other | `riffle.go_to.other` | | `G O` | always; repeating cycles Other › Notifications › Marketing (03) |
-| Other › Notifications | `riffle.go_to.notifications` † | | | always |
-| Other › Marketing | `riffle.go_to.marketing` † | | | always |
-| Screener | `riffle.go_to.screener` | | `G N` | the Screener is on for at least one account (SET) |
-| Possibly Critical | `riffle.open_possibly_critical` † | | | at least one possibly-critical item (03, REQ-TRI-39) |
+| Notifications | `riffle.go_to.notifications` | | `G N` | always |
+| Marketing | `riffle.go_to.marketing` | | `G P` | always |
+| Screener | `riffle.go_to.screener` | | `G Y` | the Screener is on for at least one account (SET) |
+| Possibly Critical | `riffle.go_to.possibly_critical` | | `W` | at least one possibly-critical item (03, REQ-TRI-39) |
 | Starred | `riffle.go_to.starred` | | `G S` | always |
-| Snoozed | `riffle.go_to.snoozed` † | | | hidden until snooze ships |
-| Muted | `riffle.go_to.muted` † | | | always |
+| Snoozed | `riffle.go_to.snoozed` | | `G Z` | hidden until snooze ships |
+| Muted | `riffle.go_to.muted` | | `G M` | always |
 | Screened Out | `riffle.go_to.screened_out` † | | | always |
 | — | | | | |
 | Drafts | `riffle.go_to.drafts` | | `G D` | always |
 | Sent | `riffle.go_to.sent` | | `G T` | always |
-| Done (archived mail) | `riffle.go_to.done` | | `G E` | always (03's "Go to All Mail" is taken to be this command; see Cross-file dependencies) |
+| Outbox | `riffle.go_to.outbox` | | `G Q` | always |
+| Done — All Mail | `riffle.go_to.all_mail` | | `G E` | always |
 | Agent Drafts | `riffle.go_to.agent_drafts` | | `G A` | MCP server enabled |
-| Label… | `riffle.go_to.label` | | `G L` | always |
+| Attachments | `riffle.go_to.attachments` | | `G F` | always |
+| Go to Label or View… | `riffle.go_to.label` | | `G L` | always (no ⌘ shortcut: `⇧⌘L` is Send Later in compose) |
 | — | | | | |
-| All Accounts | `riffle.account.all` | ⌘0 | | an account filter is active |
-| Account ▸ *each account, in position order* | `riffle.account.n` | ⌘1 … ⌘9 | | the account exists; filters the current view to that account (D23) |
+| All Accounts | `riffle.account.all` | ⌘0 | | always |
+| Account ▸ *each account, in position order* | `riffle.account.n` | ⌘1 … ⌘9 | | the account exists; filters the current view to that account (D23, D74) |
 | Next Account | `riffle.account.next` | ⌥⌘→ | | 2+ accounts |
 | Previous Account | `riffle.account.previous` | ⌥⌘← | | 2+ accounts |
+| — | | | | |
+| Back | `riffle.history.back` | ⌘[ | | navigation history exists |
+| Forward | `riffle.history.forward` | ⌘] | | forward history exists |
 | — | | | | |
 | Next Thread | `riffle.next` | | `J` | list has more threads |
 | Previous Thread | `riffle.previous` | | `K` | not at the top |
@@ -193,7 +202,7 @@ The views are 03's, in 03's order, with 03's names (D36). There is no Critical v
 | Empty Trash ▸ *each account* | `riffle.empty_trash` † | | | that account's Trash is not empty; confirms |
 | Empty Spam ▸ *each account* | `riffle.empty_spam` † | | | that account's Spam is not empty; confirms |
 | — | | | | |
-| Account ▸ Re-authenticate… | `riffle.account.reauth` † | | | the selected account; always enabled (highlighted when auth has expired) |
+| Account ▸ Re-authenticate… | `riffle.reauth_account` | | `⇧R` | the selected account, or the account whose banner is showing; always enabled (highlighted when auth has expired) |
 | Account ▸ Full Resync… | `riffle.account.resync` † | | | the selected account, *online* |
 | Account ▸ Pause Sync / Resume Sync | `riffle.account.toggle_sync` † | | | the selected account |
 | Account ▸ Revoke Access and Remove… | `riffle.account.remove` † | | | the selected account; destructive, confirms with the account address |
@@ -204,9 +213,9 @@ The views are 03's, in 03's order, with 03's names (D36). There is no Critical v
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Send | `riffle.send` | ⌘⏎ | | *compose*, a recipient and an account selected; never available to MCP. 09's Apple Mail alternate `Cmd-Shift-D` also sends |
+| Send | `riffle.send` | ⌘⏎ | | *compose*, a recipient and an account selected; never available to MCP. 09's Apple Mail alternate `⇧⌘D` also sends |
 | Send and Done | `riffle.send_and_done` | ⇧⌘⏎ | | as Send, and the draft is a reply |
-| Send Later… | `riffle.send_later` | ⇧⌘L | | hidden until send-later ships (09 marks it Later); *compose* only, so it never collides with a list command |
+| Send Later… | `riffle.send_later` | ⇧⌘L | | hidden until send-later ships (09 marks it Later); *compose* only |
 | — | | | | |
 | Reply | `riffle.reply` | ⌘R | `R` | *single* |
 | Reply All | `riffle.reply_all` | ⇧⌘R | `A` | *single*, and the message has 2+ recipients |
@@ -220,31 +229,36 @@ The views are 03's, in 03's order, with 03's names (D36). There is no Critical v
 | — | | | | |
 | Done | `riffle.done` | | `E` | *selection* in an inbox view |
 | Move to Inbox | `riffle.undone` | | `⇧E` | *selection* not in the inbox |
-| Star / Unstar | `riffle.star` | | `S` | *selection* |
-| Mark as Read / Mark as Unread | `riffle.toggle_read` | | `⇧U` | *selection* |
-| Mute Thread / Unmute Thread | `riffle.mute` | | `M` | *selection* |
+| Star / Unstar | `riffle.star` | ⌥⌘S | `S` | *selection* |
+| Mark as Read / Mark as Unread | `riffle.toggle_read` | ⇧⌘U | `⇧U` | *selection* |
+| Mute Thread / Unmute Thread | `riffle.mute` | | `⇧M` | *selection* |
 | Snooze… | `riffle.snooze` | | `Z` | hidden until snooze ships |
 | — | | | | |
 | Label… | `riffle.label` | | `L` | *selection* |
 | Move to… | `riffle.move` | | `V` | *selection* |
-| Reclassify ▸ Critical / Important / Notifications / Marketing | `riffle.reclassify` † | | | *selection*; 03's Reclassify… with "Always for this sender" in the sub-sheet (REQ-TRI-15) |
-| Screener ▸ Screen In… | `riffle.screener.allow` | | `Y` | *selection* from a sender waiting in the Screener; asks which class the sender's mail goes to: Important (default), Notifications or Marketing (03) |
-| Screener ▸ Screen Out | `riffle.screener.block` | | `B` | *selection* from a sender waiting in the Screener |
-| Mark as Spam | `riffle.spam` | | `!` | *selection* |
-| Move to Trash | `riffle.trash` | | `#` | *selection* |
+| Classify ▸ Critical | `riffle.classify.critical` | | `⇧C 1` | *selection* (03's Reclassify…) |
+| Classify ▸ Important | `riffle.classify.important` | | `⇧C 2` | *selection* |
+| Classify ▸ Notifications | `riffle.classify.notification` | | `⇧C 3` | *selection* |
+| Classify ▸ Marketing | `riffle.classify.marketing` | | `⇧C 4` | *selection* |
+| Classify ▸ Always for This Sender | `riffle.classify.sender` | | `⇧C S` | *single*; applies the thread's class to the sender's or List-Id's future mail (REQ-TRI-15) |
+| Screener ▸ Allow Sender… | `riffle.screener.allow` | | `Y` | *selection* from a sender waiting in the Screener; asks which class the sender's mail goes to: Important (default), Notifications or Marketing (03) |
+| Screener ▸ Screen Out Sender | `riffle.screener.block` | | `N` | *selection* from a sender waiting in the Screener |
+| Mark as Spam | `riffle.spam` | ⇧⌘J | `!` | *selection* |
+| Move to Trash | `riffle.trash` | ⌘⌫ | `#` | *selection* |
 | — | | | | |
 | Unsubscribe… | `riffle.unsubscribe` † | | | *single*, and the message has a `List-Unsubscribe` header |
 | Create Rule from Message… | `riffle.rule_from_message` † | | | *single* |
 | — | | | | |
-| Approve Agent Draft (open in compose) | `riffle.agent_draft.approve` † | | | an agent draft is selected in Agent Drafts; opens it for human review and send |
-| Reject Agent Draft… | `riffle.agent_draft.reject` † | | | an agent draft is selected; asks for a reason (optional text field), then reports the outcome `rejected` with that reason to the authoring agent (D81) |
-| Discard Agent Draft | `riffle.agent_draft.discard` † | | | an agent draft is selected; reports `discarded` (D81) |
+| Approve Agent Draft (open in compose) | `riffle.agent_draft.approve` | | `⏎` | an agent draft is selected in Agent Drafts; opens it as a provider draft for human review and send |
+| Edit Agent Draft | `riffle.agent_draft.edit` | | `I` | an agent draft is selected; edits it in place, and it stays in the queue |
+| Discard Agent Draft | `riffle.agent_draft.discard` | | `⌫` / `#` | an agent draft is selected; reports `discarded` (D81) |
+| Reject Agent Draft with Reason… | `riffle.agent_draft.reject` | | `⇧⌫` | an agent draft is selected; asks for a reason (optional text field), then reports the outcome `rejected` with that reason to the authoring agent (D81) |
 | — | | | | |
-| Copy Message-ID | `riffle.copy_message_id` † | | | *single* |
-| Copy Link to Message (Gmail web) | `riffle.copy_web_link` † | | | *single*, Gmail account |
-| Open in Gmail | `riffle.open_in_web` † | | | *single*, Gmail account |
+| Copy Message-ID | `riffle.copy_message_id` | ⌥⇧⌘C | | *single* |
+| Copy Link to Message (Gmail web) | `riffle.copy_gmail_link` | ⌥⌘L | | *single*, Gmail account |
+| Open in Gmail | `riffle.open_in_gmail` | ⌥⌘G | | *single*, Gmail account |
 
-The Done row has no ⌘ shortcut. ⌘⏎ is Send in compose, and binding it to Done elsewhere would make a mis-focused keystroke archive a thread instead of sending a reply. 09 binds Done to `E` only; ⌘E is left to its Cocoa meaning by 09.
+The Done row has no ⌘ shortcut. ⌘⏎ is Send in compose, and binding it to Done elsewhere would make a mis-focused keystroke archive a thread instead of sending a reply. 09 binds Done to `E` only; ⌘E keeps its Cocoa meaning.
 
 ## Format
 
@@ -259,25 +273,25 @@ Shown between Message and Window, as in Apple Mail (D90). Compose writes Markdow
 | Quote Level ▸ Increase | `riffle.compose.quote_increase` † | | | *compose* body; adds `> ` to the selected lines |
 | Quote Level ▸ Decrease | `riffle.compose.quote_decrease` † | | | *compose* body, selected lines start with `>` |
 | — | | | | |
-| Plain Text Only | `riffle.compose.plain_text` † | | | *compose*; check-marked when on (REQ-CMP-18) |
+| Plain Text Only | `riffle.compose.plain_text` | ⇧⌘T | | *compose*; check-marked when on (REQ-CMP-18) |
 | Show HTML Preview | `riffle.compose.preview` | ⌥⌘P | | *compose* (REQ-CMP-18) |
 
 ## Window
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Minimize | `system` | ⌘M | | a window is key (09: kept) |
+| Minimize | `window.minimize` | ⌘M | | a window is key |
+| Minimize All | `window.minimize_all` | ⌥⌘M | | a window is open |
 | Zoom | `system` | | | a window is key |
 | Fill / Centre / Move & Resize ▸ (system, macOS 15) | `system` | system | | a window is key |
 | — | | | | |
-| Message Viewer | `riffle.window.viewer` † | | | always; focuses the frontmost viewer, or opens one |
-| Agent Activity | `riffle.window.agent_activity` † | | | always |
-| Sync Activity | `riffle.window.sync_activity` † | | | always |
+| Message Viewer | `riffle.window.viewer` † | | | always; focuses the frontmost viewer, or opens one (no ⌘0: that is All Accounts) |
+| Agent Activity | `riffle.window.agent_activity` | ⌥⌘A | | always |
+| Agent Drafts Review | `riffle.go_to.agent_drafts` | | `G A` | MCP server enabled |
+| Sync Activity | `riffle.window.sync_activity` | ⌥⌘Y | | always |
 | — | | | | |
 | Bring All to Front | `system` | | | always |
 | *open windows list* | `system` | | | |
-
-Agent Drafts is reached through Go › Agent Drafts (`G A`), so the Window menu has no second entry for it.
 
 ## Help
 
@@ -285,7 +299,7 @@ Agent Drafts is reached through Go › Agent Drafts (`G A`), so the Window menu 
 |---|---|---|---|---|
 | Search (system field) | `system` | ⇧⌘/ | | always (09 conflict table: kept) |
 | Riffle Help | `riffle.help` † | | | always |
-| Keyboard Shortcuts | `riffle.shortcuts` | | `?` | always; opens the Keyboard Shortcuts Overlay |
+| Keyboard Shortcuts | `riffle.shortcuts` | ⌘/ | `?` | always; opens the Keyboard Shortcuts Overlay |
 | Connect an Agent (MCP Guide) | `riffle.help.mcp` † | | | always |
 | What's New in Riffle | `riffle.help.whats_new` † | | | always |
 | — | | | | |
@@ -299,12 +313,12 @@ Set with GPUI `cx.set_dock_menu`. The system adds the open-windows list and Opti
 | Item | Command | Enabled when |
 |---|---|---|
 | New Message | `riffle.compose` | at least one account |
-| New Viewer Window | `riffle.window.new_viewer` † | always |
+| New Viewer Window | `riffle.window.new_viewer` | always |
 | Sync All Accounts | `riffle.sync_now` | *online* |
 | Go Offline / Go Online | `riffle.toggle_offline` † | always |
-| Pause Agents / Resume Agents | `agents.toggle_pause` † | MCP server enabled |
+| Pause Agents / Resume Agents | `agents.toggle_pause` | MCP server enabled |
 | — | | |
-| *one line per account needing attention*, for example "Acme: sign-in expired" (click re-authenticates) | `riffle.account.reauth` † | shown only when an account is in an error or auth-expired state |
+| *one line per account needing attention*, for example "Acme: sign-in expired" (click re-authenticates) | `riffle.reauth_account` | shown only when an account is in an error or auth-expired state |
 
 The Dock badge (count source set in SET › General) and the menu agree: an account that needs re-auth appears in the Dock menu as well as in the sidebar.
 
@@ -316,22 +330,22 @@ Context menus contain only actions that apply to the clicked object, grouped as 
 
 | Item | Command | Key | Notes |
 |---|---|---|---|
-| Open in New Window | `riffle.open_in_window` † | | *single* only |
+| Open in New Window | `riffle.open_in_window` | `⌥⏎` | *single* only |
 | — | | | |
 | Reply / Reply All / Forward | `riffle.reply` / `reply_all` / `forward` | `R` / `A` / `F` | *single* only |
 | — | | | |
 | Done | `riffle.done` | `E` | label reads "Done (n)" for multi-selection |
 | Star / Unstar | `riffle.star` | `S` | |
 | Mark as Read / Unread | `riffle.toggle_read` | `⇧U` | |
-| Mute | `riffle.mute` | `M` | |
+| Mute | `riffle.mute` | `⇧M` | |
 | — | | | |
 | Label ▸ (recent five labels, then "Other…") | `riffle.label` | `L` | |
 | Move to ▸ (recent five, then "Other…") | `riffle.move` | `V` | |
-| Reclassify ▸ Critical / Important / Notifications / Marketing | `riffle.reclassify` † | | |
+| Classify ▸ Critical / Important / Notifications / Marketing | `riffle.classify.*` | `⇧C 1` … `⇧C 4` | |
 | — | | | |
-| From *sender* ▸ Show All from Sender, Screen In…, Screen Out, Create Rule… | `riffle.search` (prefilled), `riffle.screener.allow`, `riffle.screener.block`, `riffle.rule_from_message` † | | Screen In and Screen Out only when the sender waits in the Screener |
+| From *sender* ▸ Show All from Sender, Allow Sender…, Screen Out Sender, Create Rule… | `riffle.search` (prefilled), `riffle.screener.allow`, `riffle.screener.block`, `riffle.rule_from_message` † | —, `Y`, `N`, — | Allow and Screen Out only when the sender waits in the Screener |
 | Copy Sender Address | `riffle.copy_sender` † | | |
-| Copy Message-ID | `riffle.copy_message_id` † | | *single* |
+| Copy Message-ID | `riffle.copy_message_id` | | *single* |
 | Show Metadata | `riffle.view.metadata` | `H` | *single* |
 | — | | | |
 | Mark as Spam | `riffle.spam` | `!` | |
@@ -339,11 +353,12 @@ Context menus contain only actions that apply to the clicked object, grouped as 
 
 ### Agent draft row (Agent Drafts)
 
-| Item | Command | Notes |
-|---|---|---|
-| Approve (open in compose) | `riffle.agent_draft.approve` † | opens the draft for human review and send |
-| Reject… | `riffle.agent_draft.reject` † | asks for an optional reason; reports `rejected` (D81) |
-| Discard | `riffle.agent_draft.discard` † | reports `discarded` |
+| Item | Command | Key | Notes |
+|---|---|---|---|
+| Approve (open in compose) | `riffle.agent_draft.approve` | `⏎` | opens the draft for human review and send |
+| Edit | `riffle.agent_draft.edit` | `I` | edits in place; stays in the queue |
+| Reject with Reason… | `riffle.agent_draft.reject` | `⇧⌫` | asks for an optional reason; reports `rejected` (D81) |
+| Discard | `riffle.agent_draft.discard` | `⌫` / `#` | reports `discarded` |
 
 ### Attachment (reader chip or attachment library)
 
@@ -367,7 +382,7 @@ Context menus contain only actions that apply to the clicked object, grouped as 
 
 | Item | Notes |
 |---|---|
-| Show Only This Account | `riffle.account.n` (⌘ + the account's position) |
+| Show Only This Account | the same as ⌘1–⌘9 (`riffle.account.n` at the account's position) |
 | Sync Now | |
 | Pause Sync / Resume Sync | |
 | — | |
@@ -411,29 +426,46 @@ How: GPUI builds NSMenu from `cx.set_menus`, and its `MenuItem` carries a name a
 Windows has no global menu bar. Zed's Windows build sets the pattern Riffle follows.
 
 - **Menu button.** A `≡` button at the left of the 52 pt titlebar band opens the same menu tree as a drop-down: File, Edit, View, Go, Mailbox, Message, Format, Window and Help, with the App menu's items folded in. Pressing and releasing `Alt` alone opens it, and each top-level menu has an underlined access key (`Alt+F` File, `Alt+E` Edit, `Alt+V` View, `Alt+G` Go, `Alt+B` Mailbox, `Alt+M` Message, `Alt+O` Format, `Alt+W` Window, `Alt+H` Help). 09 reserves every `Alt+letter` for menu access keys, so none of these clashes with a binding. `F10` is not used: 09 lists it as never bound.
-- **Shortcuts defer to 09.** The Windows shortcut for every menu item is the one 09's Windows mapping produces: 09's rule (`Cmd` → `Ctrl`, `Opt` → `Alt`, `Shift` → `Shift`), with 09's exception table taking precedence. 11 adds no exception of its own. No menu shortcut uses `Ctrl+Alt` or `Win+`.
-- **What that gives for the ⌃⌘ and ⌥⌘ items in these menus** (all from 09's exception table): Show/Hide Sidebar `Ctrl+Shift+S`; Full Screen `F11`; Raw Source `Ctrl+U`; Search Mail `Ctrl+E`; Actual Size `Ctrl+Shift+0`; Next/Previous Account `Ctrl+PageDown` / `Ctrl+PageUp`; Show HTML Preview `Ctrl+Shift+P` (Page Setup has no shortcut on Windows); Focus Next/Previous Pane `F6` / `Shift+F6`; Quit `Ctrl+Q`. Hide and Hide Others are not present. Sync All Accounts follows the mechanical rule: `Ctrl+Shift+N`.
+- **Modifier translation.** No Windows default uses `Ctrl+Win` or `Ctrl+Alt`; every `⌃⌘` and `⌥⌘` binding has an explicit Windows key in KEY's table. The rule for the rest is 09's: `Cmd` → `Ctrl`, `Opt` → `Alt`, `Shift` → `Shift`; single keys and chords are unchanged.
+- **KEY's table is authoritative for every row.** Each menu item shows the Windows column of 09's binding table for its command, and shows nothing where that column is "—". 11 adds no exception of its own. Rows worth knowing:
+
+| macOS | Windows | Reason (09) |
+|---|---|---|
+| ⌃⌘S Show Sidebar | Ctrl+Shift+E | `Ctrl+Win` is the shell's; `Ctrl+Shift+S` is Save As and `Ctrl+Shift+B` is Bcc (D78) |
+| ⌃⌘F Full Screen | F11 | Windows convention |
+| ⌘⏎ Send / ⇧⌘D Send | Ctrl+Enter / Ctrl+Shift+D | mechanical |
+| ⌥⌘U Raw Source | Ctrl+U | view-source convention; avoids `Ctrl+Alt` |
+| ⌥⌘F Search Mail | Ctrl+E | Outlook convention |
+| ⌥⌘0 Actual Size | Ctrl+Shift+Backspace | `Ctrl+Shift+0` is a layout hotkey (D78) |
+| ⌥⌘→ / ⌥⌘← Next / Previous Account | Ctrl+PageDown / Ctrl+PageUp | tab-switch convention |
+| ⌥⌘N New Viewer Window | Ctrl+Shift+N | avoids `Ctrl+Alt` |
+| ⇧⌘N Sync All Accounts | F9 | Outlook Send/Receive |
+| ⌃Tab / ⌃⇧Tab Focus Next / Previous Pane | F6 / Shift+F6 | Windows pane convention |
+| ⌘[ / ⌘] Back / Forward | Alt+← / Alt+→ | browser convention |
+| ⌘↑ / ⌘↓ First / Last Thread | Ctrl+Home / Ctrl+End | Windows convention |
+| ⌘H Hide, ⌥⌘H Hide Others, ⌘M Minimize | not present / system | no Windows equivalent |
+
 - **Item moves:**
   - About moves to Help.
   - Settings becomes File › Options… (`Ctrl+,`).
-  - Quit becomes File › Exit.
-  - Hide, Hide Others, Show All and Services are dropped.
-  - Window › Minimize and Zoom are left to the system caption buttons.
+  - Quit becomes File › Exit (`Ctrl+Q`).
+  - Hide, Hide Others, Show All, Services and Quit and Keep Windows are dropped.
+  - Window › Minimize, Minimize All and Zoom are left to the system caption buttons.
 - **Command palette (`Ctrl+K`)** is the primary discovery surface on Windows. It lists every menu item with its Windows shortcut, so nothing is reachable only through the menu tree.
 - **Context menus** are identical, drawn by GPUI with Windows 11 styling (Fluent, 8 pt radius).
 
 ## Conflict check
 
-Every ⌘ shortcut in this file is a binding in 09's tables or a "Kept" row of 09's macOS conflict table, so it is covered by 09's checks: no duplicate in a context (REQ-KEY-03) and nothing reserved (REQ-KEY-04). The review's collisions are gone:
+Every ⌘ shortcut, single key and chord in this file is a binding in 09's table for the named command, so 09's checks cover it: no duplicate in a context and nothing reserved (REQ-KEY-03, REQ-KEY-04, and `scripts/keymap-check.py`). The review's collisions are resolved as follows:
 
-| Old 11 shortcut | Collision | Now |
+| Old 11 shortcut | Collision | Now (from 09) |
 |---|---|---|
-| ⌥⌘D Agent Drafts Review | macOS Dock hiding (09: never bound) | removed; Go › Agent Drafts is `G A` |
-| ⌥⌘→ / ⌥⌘← Expand / Collapse All | 09's Next / Previous Account | Expand and Collapse have no key (†); the keys are Next / Previous Account |
-| ⇧⌘L Go to Label or View | 09's Send Later in compose | removed; Go › Label… is `G L`. ⇧⌘L appears only on Send Later, a compose-only item |
-| ⌘1–⌘9 views, ⌃1–⌃9 accounts, ⌘0 Message Viewer | D23 and 09 (⌘0 unified, ⌘1–⌘9 accounts; ⌃digits are Spaces) | ⌘0 All Accounts, ⌘1–⌘9 accounts; views on `G` chords; Message Viewer has no key |
-| `⌥⌘S`, `⇧⌘U`, `⇧⌘J`, `⌘⌫`, `⌥⌘I`, `⇧⌘H`, `⌥⇧⌘D`, `⌘[`, `⌘]`, `⌥⌘N`, `⇧⌘S`, `⌘Y`, `⌘/`, `⌥⌘/`, `⌥⌘A`, `⌥⌘Y`, `⌥⌘G`, `⌥⌘L`, `⌥⇧⌘C`, `⌥⌘W`, `⌘J` | not in 09 | removed. Items that need a command keep it as a † entry for 09 to decide |
-| `G C`, `G F`, `G M`, `G Z`, `G E` = Screener, `G N` = Notifications, `X` / `⇧F` Screener, `⇧C` Mark as Critical, `⏎` / `⌫` in Agent Drafts | not 09's chords and keys | 09's `G E` (Done), `G N` (Screener), `Y` / `B`; the rest have no key until 09 adds one |
+| ⌥⌘D Agent Drafts Review | macOS Dock hiding (09: never bound) | Window › Agent Drafts Review shows `G A` (D79) |
+| ⌥⌘→ / ⌥⌘← Expand / Collapse All | 09's Next / Previous Account | Expand / Collapse are `;` / `:`; ⌥⌘→ / ⌥⌘← are Next / Previous Account |
+| ⇧⌘L Go to Label or View | 09's Send Later in compose | Go to Label or View is `G L` only; ⇧⌘L appears only on Send Later, a compose-only item |
+| ⌘1–⌘9 views, ⌃1–⌃9 accounts, ⌘0 Message Viewer | D23 and 09 (⌃digits switch Spaces) | ⌘0 All Accounts, ⌘1–⌘9 accounts; views on `G` chords; Message Viewer has no key (D74) |
+| `⌥⌘S`, `⇧⌘U`, `⇧⌘J`, `⌘⌫`, `⌥⌘I`, `⇧⌘H`, `⌥⇧⌘D`, `⌘[`, `⌘]`, `⌥⌘N`, `⇧⌘S`, `⌘Y`, `⌘/`, `⌥⌘/`, `⌥⌘A`, `⌥⌘Y`, `⌥⌘G`, `⌥⌘L`, `⌥⇧⌘C`, `⌥⌘W`, `⌘J` | not in 09 at the time of review | 09 now binds all of them except `⌘J`, to the same items (Star, Read, Spam, Trash, Metadata, All Headers, Original Colours, Back, Forward, New Viewer Window, Save As, Quick Look Attachments, Keyboard Shortcuts, Shortcut Bar, Agent Activity, Sync Activity, Open in Gmail, Copy Link, Copy Message-ID, Close All). Jump to Selection (`⌘J`) is removed |
+| `G C`, `G F` Feed, `G M` All Mail, `G E` Screener, `G N` Notifications, `X` / `⇧F` Screener, `⇧C` Mark as Critical, `M` Mute | not 09's | 09's chords (`G P` Marketing, `G E` All Mail, `G Y` Screener, `G N` Notifications, `G M` Muted, `G F` Attachments), Screener `Y` / `N` (D71), Classify `⇧C 1`–`4` and `⇧C S` (D72), Mute `⇧M` (D70) |
 
 ## Decisions
 
@@ -447,16 +479,17 @@ Every ⌘ shortcut in this file is a binding in 09's tables or a "Kept" row of 0
 | Menu set and order | Riffle, File, Edit, View, Go, Mailbox, Message, Format, Window, Help: Apple Mail's order with Go added after View (D90) | The brief's nine menus with no Format (compose formatting commands would have no menu); Format after Mailbox with Mailbox after Message (Format would not sit next to Message, where Apple Mail puts it) |
 | Edit menu text features | Only what Riffle implements: Check Spelling While Typing; AppKit's auto-added Dictation and Emoji items suppressed | Listing AppKit's Spelling, Substitutions, Transformations, Speech and AutoFill submenus (GPUI has no NSTextView, so they would be dead items) |
 | Views in Go | 03's views and names (D36) | Critical and Feed views (03 rejects a Critical tab; Feed is 03's Marketing) |
-| Shortcut overlay grouping | 09's tables (Navigation, Triage, Compose, View, Search, Go to, Account switching) | Grouped by the menus (09 owns the overlay, and a menu grouping would split one table across several menus) |
+| Go shortcuts | `⌘0` all accounts, `⌘1`–`⌘9` accounts; views by `G` chords (D23, D74) | `⌘1`–`⌘9` for views (Apple Mail's favourites), because D23 fixed accounts on them; `⌃1`–`⌃9`, because they switch Spaces |
+| Shortcut overlay grouping | REQ-KEY-14's categories (09) | Grouped by the menus (09 owns the overlay) |
 | Unshipped features | Hidden | Disabled with "coming soon" (the menu promises what is not there, against *calm*) |
-| Windows menus | `≡` drop-down plus command palette, shortcuts from 09's Windows mapping | Classic Win32 menu bar (looks dated next to a custom titlebar); a separate 11 exception table (it contradicted 09) |
+| Windows menus | `≡` drop-down plus command palette, every shortcut from 09's Windows column | Classic Win32 menu bar (looks dated next to a custom titlebar); a separate 11 exception table (it contradicted 09) |
 | Dynamic state | Rebuild per change plus check marks set through `riffle-platform` | Static titles ("Toggle Sidebar"), which lose the Mac convention of naming the next action |
 
 ## Limitations and how they are overcome
 
 - **GPUI menus are a thin wrapper over NSMenu with no checked state.** Titles and items that depend on state need rebuilding, and radio items need checks. Overcome: see Dynamic menu state (rebuild per change, checks set through `riffle-platform`, a visible fallback).
-- **No alternate (⌥) items.** NSMenuItem's `isAlternate` is not exposed by GPUI. Overcome: Riffle has no alternate items; the old Close All, Minimize All and Quit and Keep Windows alternates are dropped.
-- **No AppKit text system.** Spelling, substitutions and the rest of AppKit's text submenus are not free in GPUI. Overcome: only spell checking is offered, through `riffle-platform`'s `NSSpellChecker` / `ISpellChecker` trait, and AppKit's auto-added items are suppressed.
+- **No alternate (⌥) items.** NSMenuItem's `isAlternate` is not exposed by GPUI. Overcome: Close All, Minimize All and Quit and Keep Windows are ordinary items listed below their primary item, with 09's shortcuts.
+- **No AppKit text system.** Spelling, substitutions and the rest of AppKit's text submenus are not free in GPUI. Overcome: only spelling is offered, through `riffle-platform`'s `NSSpellChecker` / `ISpellChecker` trait, and AppKit's auto-added items are suppressed.
 - **A shortcut collision with another app** (a global hotkey from a utility) cannot be detected for every user. Overcome: 09 keeps a checked list of macOS-reserved combinations, Settings › Keyboard flags user bindings that hit them, and every action remains reachable from the palette.
 - **Chords (`G I`) cannot be drawn by NSMenu as key equivalents.** Overcome: the chord is drawn as hint text on the item when it has no ⌘ shortcut, and chords appear in the footer, the palette and the Keyboard Shortcuts Overlay.
 
@@ -468,7 +501,7 @@ Every ⌘ shortcut in this file is a binding in 09's tables or a "Kept" row of 0
   Acceptance: An integration test enumerates the menu tree and, for every item, compares its key equivalent with the keymap's resolved binding for its command; it finds zero differences, and every item's command appears in the palette with the same shortcut.
 - **REQ-MNU-03** Each menu item's enabled state matches its "Enabled when" rule.
   Acceptance: A table-driven test builds one fixture state per condition term (*selection* with 0, 1 and 3 threads; *single*; *compose* inline and in a window; *reader* with and without a displayed message; *online* true and false; plus each item-specific condition such as "2+ recipients" and "has attachments") and, for every state, asserts the enabled flag of every row in this file's menu tables against the expected value generated from the "Enabled when" column; it reports zero mismatches.
-- **REQ-MNU-04** Single-key and chord bindings fire only in 09's List, Reader and Screener contexts and never while a text field, composer or search field has focus.
+- **REQ-MNU-04** Single-key and chord bindings fire only in 09's non-text contexts (`Mail` and below) and never while a text field, composer or search field has focus.
   Acceptance: Typing "es" in a reply body inserts "es" and leaves the thread in the inbox and unstarred.
 - **REQ-MNU-05** Menu shortcuts are read from the live keymap, so rebinding a command in Settings › Keyboard updates the menu immediately.
   Acceptance: Rebind Reply from ⌘R to ⌥⌘R: the Message menu shows ⌥⌘R next to Reply without relaunch, and ⌘R no longer replies.
@@ -489,52 +522,46 @@ Every ⌘ shortcut in this file is a binding in 09's tables or a "Kept" row of 0
 - **REQ-MNU-13** Menus that depend on accounts (Go › Account, Mailbox › Sync Account, Empty Trash, Empty Spam, Dock error lines) rebuild within one second of an account being added, removed, reordered or changing health.
   Acceptance: Adding a fourth account makes Go › Account list it with ⌘4 within 1 s, without relaunch.
 - **REQ-MNU-14** On Windows, a `≡` titlebar button and a press of `Alt` alone open the same menu tree, with the App menu folded in and every shortcut produced by 09's Windows mapping.
-  Acceptance: On Windows 11, pressing `Alt` then `M` opens the Message menu, which shows Reply as Ctrl+R and Send as Ctrl+Enter; a test over the Windows menu tree finds no `Ctrl+Alt` or `Win+` shortcut and no use of `F10`.
+  Acceptance: On Windows 11, pressing `Alt` then `M` opens the Message menu, which shows Reply as Ctrl+R and Send as Ctrl+Enter, and View shows Show Sidebar as Ctrl+Shift+E; a test over the Windows menu tree finds every shortcut equal to 09's Windows column, no `Ctrl+Alt` or `Win+` shortcut and no use of `F10`.
 - **REQ-MNU-15** Every menu command is reachable from the command palette (⌘K or Ctrl+K), which shows each command's current shortcut on the active platform.
   Acceptance: Typing "raw" in the palette lists "Raw Source ⌥⌘U" on macOS and "Raw Source Ctrl+U" on Windows.
-- **REQ-MNU-16** Help › Keyboard Shortcuts (`?`) opens the Keyboard Shortcuts Overlay, which is grouped as 09's tables.
-  Acceptance: Pressing `?` in the list opens the overlay, and its section headings are 09's table names (Navigation, Triage, Compose, View, Search, Go to, Account switching), with the List section's bindings first.
+- **REQ-MNU-16** Help › Keyboard Shortcuts (⌘/ or `?`) opens the Keyboard Shortcuts Overlay, listing every binding grouped as in REQ-KEY-14.
+  Acceptance: Pressing `?` in the list opens the overlay, and its section headings match REQ-KEY-14's categories (Navigation, Triage, Classify, Compose, View, Search, Go to, Accounts, Attachments, Agents), with the focused context's section first.
 - **REQ-MNU-17** Destructive menu items (Move to Trash above the bulk threshold, Mark All in View Done, Empty Trash, Empty Spam, Revoke Access) ask for confirmation, and every confirmation states the count or the account affected.
   Acceptance: Choosing Empty Trash › Deverge shows a dialog naming Deverge and the number of messages, and Cancel leaves Trash unchanged.
 - **REQ-MNU-18** Menu titles and check marks track state: titles change with the state that drives them, and radio and check items show a check on the current value, without relaunch.
   Acceptance: After View › Reader › Below, reopening View › Reader shows the check on Below and not on Right; after pressing `S` on an unstarred thread, Edit shows "Undo Star" and Message shows "Unstar"; in CI the "✓ " title fallback is never used.
 - **REQ-MNU-19** Single-key and chord bindings are never registered as NSMenuItem key equivalents; a menu item whose command has only a single-key binding draws that key as a hint, and the hint follows the live keymap.
   Acceptance: Rebinding Done from `E` to `D` in `keymap.json` makes Message › Done draw "D" within 1 s, and reading the item through the accessibility API shows an empty key equivalent.
-- **REQ-MNU-20** Edit › Spelling › Check Spelling While Typing underlines misspelt words in the compose body through `riffle-platform`'s spell-check trait, and the Edit menu contains no AppKit text-system submenu Riffle does not implement.
+- **REQ-MNU-20** Edit › Spelling (Show Spelling and Grammar, Check Document Now, Check Spelling While Typing) runs through `riffle-platform`'s spell-check trait, and the Edit menu contains no AppKit text-system submenu Riffle does not implement.
   Acceptance: With the item checked, typing "teh" in a compose body draws a dotted underline under it and its context menu offers "the"; reading the Edit menu shows no Substitutions, Transformations, Speech, AutoFill, Start Dictation or Emoji & Symbols item.
 - **REQ-MNU-21** Mark All in View Done excludes the Critical band unless the user ticks "Also mark the N Critical threads done" in its confirmation.
   Acceptance: In Inbox with 3 critical and 10 important threads, confirming with the box unticked clears the 10 and leaves the 3; ticking it clears all 13.
 - **REQ-MNU-22** The Format menu holds Bold, Italic, Insert Link, Quote Level, Plain Text Only and Show HTML Preview, and the Message menu holds Send and Done, Choose From Address, Show Cc Field and Show Bcc Field, each with 09's shortcut and enabled only in compose.
-  Acceptance: In a compose window, Format shows Bold ⌘B, Italic ⌘I, Insert Link ⇧⌘K and Show HTML Preview ⌥⌘P, and Message shows Send and Done ⇧⌘⏎, Choose From Address ⇧⌘M, Show Cc Field ⇧⌘C and Show Bcc Field ⇧⌘B; with the list focused, all of them are disabled.
-- **REQ-MNU-23** Message › Reject Agent Draft asks for an optional reason and reports the outcome `rejected` with that reason to the authoring agent.
-  Acceptance: Selecting a draft by `bob` in Agent Drafts, choosing Reject Agent Draft… and entering "wrong tone" removes the draft from the queue, and `bob` receives a `draft_reviewed` event with outcome `rejected` and reason "wrong tone".
+  Acceptance: In a compose window, Format shows Bold ⌘B, Italic ⌘I, Insert Link ⇧⌘K, Plain Text Only ⇧⌘T and Show HTML Preview ⌥⌘P, and Message shows Send and Done ⇧⌘⏎, Choose From Address ⇧⌘M, Show Cc Field ⇧⌘C and Show Bcc Field ⇧⌘B; with the list focused, all of them are disabled.
+- **REQ-MNU-23** Message › Reject Agent Draft with Reason… (`⇧⌫` in Agent Drafts) asks for an optional reason and reports the outcome `rejected` with that reason to the authoring agent.
+  Acceptance: Selecting a draft by `bob` in Agent Drafts, pressing `⇧⌫` and entering "wrong tone" removes the draft from the queue, and `bob` receives a `draft_reviewed` event with outcome `rejected` and reason "wrong tone".
 
 ## Cross-file dependencies
 
-**For the 09 fixer.** Commands 11 needs that 09's tables do not list. 11 shows no key for any of them until 09 decides.
+**For the 09 fixer.** 09's final table covers every key the menus show. These commands appear in menus with no key and are not in 09's table; 09 should register them as named commands (no keys needed) so REQ-KEY-01's palette test covers them:
 
-| Command | Menu | What 09 needs to decide |
-|---|---|---|
-| `riffle.open_in_window` | File, message row | A key; the WIN review asks for `Opt-Enter` in List and Reader |
-| `riffle.go_to.inbox`, `riffle.go_to.notifications`, `riffle.go_to.marketing`, `riffle.go_to.snoozed`, `riffle.go_to.muted`, `riffle.go_to.screened_out` | Go | Chords. REQ-TRI-44 requires a key for every inbox and label view. 09 also needs to say whether 03's "Go to All Mail" is `riffle.go_to.done` (`G E`) |
-| `riffle.open_possibly_critical` | Go | A single key (REQ-TRI-39) |
-| `riffle.reclassify` | Message, message row | A key that is not `C` (D14, REQ-TRI-15); 03 and 09 must settle one key, and 09 decides |
-| `riffle.view.expand_all`, `riffle.view.collapse_all` | View | Keys, if any (the old `⌥⌘→/←` are 09's account keys) |
-| `riffle.view.reader_position`, `riffle.view.footer`, `riffle.view.density`, `riffle.view.theme`, `riffle.view.dark_html_toggle` | View | Registration as named commands; keys optional |
-| `riffle.window.new_viewer`, `riffle.window.viewer`, `riffle.window.agent_activity`, `riffle.window.sync_activity` | File, Window | Registration; keys optional |
-| `riffle.compose.quote_increase`, `riffle.compose.quote_decrease`, `riffle.compose.plain_text`, `riffle.compose.spellcheck_toggle` | Format, Edit | Registration; keys optional |
-| `riffle.agent_draft.approve`, `riffle.agent_draft.reject`, `riffle.agent_draft.discard` | Message, agent draft row | Keys in the Agent Drafts list, if any |
-| `agents.toggle_pause` | App, Dock | 08 names it; 09 registers it (keys optional) |
-| Every other † command (About, updates, saved searches, rules, account actions, sync, trash and spam, copy and export items, help items) | various | Registration as named commands so REQ-KEY-01 covers them; no keys needed |
+| Command | Menu |
+|---|---|
+| `riffle.go_to.screened_out` | Go › Screened Out. 03 lists Screened Out as a view; REQ-TRI-44's list does not include it, so no chord is required, but 09 may add one |
+| `riffle.view.reader_position`, `riffle.view.density`, `riffle.view.theme` | View (radio submenus) |
+| `riffle.compose.spellcheck_toggle`, `riffle.compose.quote_increase`, `riffle.compose.quote_decrease` | Edit › Spelling, Format › Quote Level |
+| `riffle.window.viewer` | Window › Message Viewer |
+| `riffle.forward_as_attachment`, `riffle.redirect`, `riffle.unsubscribe`, `riffle.rule_from_message`, `riffle.copy_sender` | Message, message row |
+| `riffle.about`, `riffle.check_updates`, `riffle.settings.accounts`, `riffle.make_default_mail_app`, `riffle.account.add`, `riffle.sync_account`, `riffle.toggle_offline`, `riffle.mark_all_read`, `riffle.done_all_in_view`, `riffle.search.save`, `riffle.search.edit_saved`, `riffle.rules`, `riffle.empty_trash`, `riffle.empty_spam`, `riffle.account.resync`, `riffle.account.toggle_sync`, `riffle.account.remove`, `riffle.sync_status`, `riffle.help`, `riffle.help.mcp`, `riffle.help.whats_new`, `riffle.report_issue`, `riffle.export_diagnostics` | App, File, Mailbox, Help |
 
 **For other files.**
 
 | File | What 11 needs |
 |---|---|
 | 14 | REQ-PLT-04's Acceptance expects rebinding Done to `D` to change the menu item's key equivalent to `D`. Under 11's rule single keys are never key equivalents; change it to assert the drawn hint changes and no key equivalent is registered (as REQ-MNU-19), or to use a ⌘ binding such as Reply → `⌥⌘R`. |
-| 14 | The `riffle-platform` spell-check trait (`NSSpellChecker`, `ISpellChecker`), the menu check-state walk, and suppression of AppKit's Dictation and Emoji Edit items (Dynamic menu state, Edit). |
-| 02 | REQ-PRV-27 uses `G 1`–`G 9` for accounts; D23 and 09 use `Cmd-1`…`Cmd-9`. |
-| 03 | Reclassify… and the Screener keys: 03 names them as commands only; 09 decides the keys. |
+| 14 | The `riffle-platform` spell-check trait (`NSSpellChecker`, `ISpellChecker`, the spelling panel), the menu check-state walk, and suppression of AppKit's Dictation and Emoji Edit items. |
+| 02 | REQ-PRV-27 uses `G 1`–`G 9`; 09's "Changes other files must make" gives the exact edit to `Cmd-1`–`Cmd-9`. |
 
 ## References
 
