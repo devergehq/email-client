@@ -375,6 +375,10 @@ impl WindowModel {
         if let Some(t) = &self.thread {
             return (i == 0).then(|| t.clone());
         }
+        // An area's own list (search results, REQ-SRC-11) wins, as in `rows`.
+        if let Some(rows) = self.areas.iter().find_map(|a| a.rows(&self.view, self)) {
+            return rows.get(i).map(|r| r.thread.clone());
+        }
         self.shared.borrow().mailbox.rows_shared(&self.view, &self.filter).get(i).map(|r| r.thread.clone())
     }
 

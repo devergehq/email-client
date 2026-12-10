@@ -17,6 +17,7 @@ pub mod views;
 // Feature areas: one module each, registered in `areas::all`.
 pub mod attachments;
 pub mod compose;
+pub mod help;
 pub mod inbox;
 pub mod integration;
 pub mod reader;

@@ -225,3 +225,45 @@ fn plt_05_controls_and_rows_expose_roles_and_labels(cx: &mut TestAppContext) {
     assert!(nodes.iter().any(|(r, l)| r == "ListItem" && l == "GitHub, Review requested #812, DEV, Important, unread"), "{nodes:?}");
     assert!(nodes.iter().any(|(r, l)| r == "Button" && l == "Compose"));
 }
+
+/// REQ-USR-20 (D125): Help › Use Riffle with Your Phone is in the live menu
+/// bar, runs `riffle.help.phone` through the menu action, and draws a sheet
+/// explaining the Gmail mobile app pairing. (The palette half of USR-20 is
+/// `usr_20_palette_offers_no_chat_calendar_crm_or_assignment_commands`.)
+#[gpui::test]
+fn usr_20_help_menu_use_riffle_with_your_phone_opens_gmail_app_pairing_help(cx: &mut TestAppContext) {
+    use riffle_app::help::{HelpArea, Topic};
+    let (view, vcx, _) = open(cx, fixture::demo());
+    view.update_in(vcx, |v, window, cx| v.after_change(window, cx));
+    vcx.run_until_parked();
+    let action = vcx.update(|_, cx| {
+        let menus = cx.get_menus().unwrap();
+        let help = menus.iter().find(|m| m.name.as_ref() == "Help").expect("Help menu");
+        help.items
+            .iter()
+            .find_map(|i| match i {
+                gpui::OwnedMenuItem::Action { name, action, disabled, .. } if name == "Use Riffle with Your Phone" => {
+                    assert!(!disabled, "always enabled (11 Help table)");
+                    Some(action.boxed_clone())
+                }
+                _ => None,
+            })
+            .expect("Help › Use Riffle with Your Phone")
+    });
+    let run = action.as_any().downcast_ref::<RunCommand>().expect("runs a Riffle command");
+    assert_eq!(run.id, "riffle.help.phone");
+    assert!(vcx.debug_bounds("help-phone").is_none());
+    // Choose the menu item: the same action AppKit sends.
+    view.update_in(vcx, |v, window, cx| v.run(&run.id, run.arg.as_deref(), window, cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("help-phone").is_some(), "the help sheet is drawn");
+    let open = view.update(vcx, |v, _| riffle_app::areas::with_area::<HelpArea, _>(&mut v.model, |a, _| a.open).flatten());
+    assert_eq!(open, Some(Topic::Phone));
+    let text = Topic::Phone.paragraphs().join(" ");
+    assert!(text.contains("Gmail app"), "{text}");
+    assert!(text.contains("same Google accounts"), "explains how to pair: {text}");
+    // Escape closes it.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("help-phone").is_none());
+}
