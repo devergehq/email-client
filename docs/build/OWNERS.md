@@ -24,3 +24,13 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - Integration seam (owner: app integration worker): riffle_triage OpQueue drains into LabelSink -> implement over riffle_sync outbox, with sync reporting 4xx back for revert; build riffle_rules::MailItem at ingest from sync+mime (verified DKIM/DMARC from riffle_mime::localauth).
 - core requests (core-store): serde derives on ids; extra state on UndoEntry.
 - APP-16: the pen design-token frame uses $bg/$panel/$accent(orange) names, not 13's tokens. Owner: orchestrator (pencil), rename design variables to 13 vocabulary.
+
+## Wave 3 (riffle-app areas, layout 10fc884)
+
+| Worker (session) | Owns | Ids |
+|---|---|---|
+| build-inbox-integration (ce1f1fff) | src/inbox, src/views/inbox, src/integration | TRI view halves, triage-loop USR ids, integration seam, PRV-10 wiring |
+| build-reader (593935fe) | src/reader, src/views/reader | RDR-06, RDR-07, RDR view parts, RDR-28 AccessKit |
+| build-compose (f5912177) | src/compose, src/views/compose | CMP |
+| build-settings (a28c6a33) | src/settings, src/views/settings | SET, PRV-26/27 UI, AGT-25 Preview |
+| pending | src/search, src/attachments | SRC, ATT, remaining USR |

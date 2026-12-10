@@ -1,0 +1,30 @@
+# Exported from the "Design Tokens — Light & Dark" frame of ~/Documents/email-client.pen
+# (pencil execute, orchestrator build turn 11). One row per token: name light dark.
+accent.fill #1F5FD6 #2F64D0
+accent.on #FFFFFF #FFFFFF
+accent.text #1F5FD6 #7EA6F8
+bg.agent.tint #F3F1FA #24222C
+bg.badge #EDEDF0 #2E2E32
+bg.critical.tint #FDECEA #3A1F1E
+bg.overlay.scrim #0000003D #0000007A
+bg.raised #FFFFFF #242427
+bg.row.hover #F2F2F5 #232326
+bg.row.selected #E4ECFA #223253
+bg.row.selected.inactive #ECECEF #2A2A2D
+bg.sidebar #F5F5F7 #151517
+bg.toolbar #FFFFFF #1C1C1E
+bg.warning.tint #FDF3E1 #33291A
+bg.window #FFFFFF #1C1C1E
+border.strong #86868C #77777E
+border.subtle #E5E5EA #2C2C2F
+critical.bar #B42318 #FF8A80
+critical.text #B42318 #FF8A80
+danger.fill #C0291D #C4352A
+danger.on #FFFFFF #FFFFFF
+focus.ring #1F5FD6 #7EA6F8
+success.text #17693A #6CCB8F
+text.primary #1D1D1F #F2F2F4
+text.secondary #5F5F66 #A8A8AF
+text.tertiary #66666C #9E9EA5
+unread.dot #1F5FD6 #7EA6F8
+warning.text #8A4B00 #F2B45A
