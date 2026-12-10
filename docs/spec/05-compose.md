@@ -65,8 +65,9 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 **Representation and placement** (all providers):
 
 - **HTML part:** the alias's HTML signature is passed through the same sanitiser as the reader (RDR) and inserted as `<div class="gmail_signature">`, preceded by `<br>`, after the body.
-- **Plain part, and *Plain text only*:** the signature is converted to text (block elements and `<br>` become line breaks, links become `text <url>`, images become their `alt` text or nothing) and preceded by the RFC 3676 delimiter line `-- ` (dash, dash, space), as Gmail does in plain-text mode. No HTML tag ever reaches the `text/plain` part.
-- **Position in a reply or forward:** above the quoted text, directly after the body, as Gmail's default does. The quote follows the signature.
+- **Plain part, and *Plain text only*:** the signature is converted to text (block elements and `<br>` become line breaks, links become `text <url>`, images become their `alt` text or nothing). No HTML tag ever reaches the `text/plain` part.
+- **The `-- ` delimiter only when nothing follows the signature.** The RFC 3676 delimiter line `-- ` (dash, dash, space) precedes the plain-text signature only when the signature is the last thing in the part: a new message, or a reply or forward whose quote was removed before sending. When a quote or forwarded message follows the signature, there is **no** `-- ` line and no `--` line of any kind. This is decided at send, from what the message actually contains. The reason is that RFC 3676-aware readers treat everything after `-- ` as signature. Thunderbird greys that text out and drops it from the quote when the recipient replies (preference `mail.strip_sig_on_reply`, on by default; Mozilla bugs 142439, 201581 and 216678). A delimiter above the quote would therefore cost every Riffle reply its quoted history in those clients. The HTML part never carries a `--` line.
+- **Position in a reply or forward:** above the quoted text, directly after the body. The quote follows the signature. This is **not** Gmail's default: Gmail puts the signature below the quoted text and precedes it with a `--` line. Gmail offers the placement Riffle uses only as an opt-in setting, *"Insert this signature before quoted text in replies and remove the '--' line that precedes it"*, which moves the signature above the quote and drops the delimiter in the same step, as Riffle does. Riffle puts it above because a reply is read top-first, and a signature under a long quote is buried.
 - **In the editor:** a read-only block under the body, rendered. It can be **removed** for this message (the block's × or the palette command *Remove Signature*, undone with `Cmd-Z`), or **converted to text** (*Convert Signature to Text*), which inserts its plain-text form into the Markdown body where it can be edited for this message only. The alias's stored signature is never changed from compose.
 - **Empty signature:** if the alias has no signature, nothing is inserted: no block, no `-- ` line, no extra blank lines.
 - **Changing From** swaps the block for the new alias's signature (REQ-CMP-15). A signature that was removed or converted stays removed for that message.
@@ -128,9 +129,17 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 **Chosen:** a draft created through MCP `create_draft` goes into Riffle's Agent Drafts queue in the local store. It does not become a Gmail draft. When a human approves it, it becomes an ordinary provider draft open in compose, and the human sends it from there with the normal keys. No send action exists in the queue itself.
 
-**The queue, by keyboard** (bindings in 09's `AgentDrafts` context): `J`/`K` move between drafts; `Enter` **Approve** opens the draft as an ordinary provider draft in compose (the provider write happens only here, decisions.md D34); `I` **Edit** edits the draft in place, where it stays local and pending; `Delete` or `#` **Discard** removes it; `Shift-Delete` **Reject** asks for an optional reason in a one-line field (`Enter` confirms, `Esc` cancels) and removes it. Approve is never `Cmd-Enter`, and `Cmd-Enter` does nothing in the queue.
+**The queue, by keyboard** (bindings in 09's `AgentDrafts` context): `J`/`K` move between drafts; `Enter` **Approve** opens the draft as an ordinary provider draft in compose (the provider write happens only here, decisions.md D34); `I` **Edit** edits the draft in place, where it stays local and pending (09's `AgentDraftEdit` context: it has no Send binding, `Cmd-Enter` there sends nothing and shows "Approve first", and `Esc` keeps the edit and returns to the queue, where `Enter` approves); `Delete` or `#` **Discard** removes it; `Shift-Delete` **Reject** asks for an optional reason in a one-line field (`Enter` confirms, `Esc` cancels) and removes it. Approve is never `Cmd-Enter`, and `Cmd-Enter` does nothing in the queue.
 
-**Outcomes** returned to the authoring agent as a `draft_reviewed` event (08 REQ-AGT-19, decisions.md D81): `approved` when the draft is approved unchanged; `edited` when it was edited in the queue or changed in compose before it was saved or sent; `discarded` for Discard, with no reason; `rejected` for Reject, carrying the reason if one was typed. Discard and Reject both leave nothing at the provider.
+**Outcomes** go back to the authoring agent as a `draft_reviewed` event (08 REQ-AGT-19, decisions.md D57, D81). Each agent draft produces **exactly one** event, and only at its terminal event. **Approve emits nothing**: it only writes the provider draft (D34), and the review stays open until the draft is sent, discarded or rejected.
+
+| Terminal event | When it is emitted | Outcome |
+|---|---|---|
+| Send of the approved draft | when the provider accepts the send, after the undo-send hold (D5). An undone send emits nothing | `approved` if the sent body is the body the agent wrote; `edited` if it differs, whether changed with `I` in the queue or in compose after Approve |
+| Discard, in the queue (`Delete`/`#`) or of the approved draft in compose (`Cmd-Shift-Delete`) | when the discard can no longer be undone (its entry leaves the undo stack, or Riffle quits). An undone discard emits nothing | `discarded`, with no reason |
+| Reject, in the queue (`Shift-Delete`, reason, `Enter`) | at once | `rejected`, carrying the reason if one was typed |
+
+An approved draft that is sent or deleted in another client (Gmail web or iOS) ends its review when sync sees it. If it was sent, the outcome is `approved` or `edited` by the same body comparison. If it was deleted without a send, the outcome is `discarded`. An approved draft that is never sent or deleted keeps its review open, and no event is emitted. Discard and Reject in the queue leave nothing at the provider.
 
 **Rejected:**
 - *Writing agent drafts straight to Gmail drafts.* An unreviewed draft would then show in Gmail iOS beside the human's own drafts, where one tap sends it. That breaks "agents draft, humans send" in practice, even though it holds in the code.
@@ -313,8 +322,8 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 ### Signatures
 
-- **REQ-CMP-41** The signature sits after the body and above any quoted text. In the `text/plain` part, and with *Plain text only*, it is the HTML signature converted to text and preceded by a `-- ` line, with no HTML tags.
-  Acceptance: A reply from an alias whose signature is HTML with a link and a bold name, sent with *Plain text only*, has a single `text/plain` part in which the signature appears as readable text after `-- ` and above the `> ` quoted lines, and the part contains no `<` tags.
+- **REQ-CMP-41** The signature sits after the body and above any quoted text. In the `text/plain` part, and with *Plain text only*, it is the HTML signature converted to text, with no HTML tags. A `-- ` delimiter line precedes it only when nothing follows the signature. A signature placed above quoted or forwarded text has no delimiter line (D3).
+  Acceptance: A reply from an alias whose signature is HTML with a link and a bold name, sent with *Plain text only*, has a single `text/plain` part in which the signature appears as readable text after the body and above the `> ` quoted lines. No line of that part is `-- ` or `--`, and the part contains no `<` tags. A new message from the same alias, and a reply whose quote was removed before sending, each end with a `-- ` line followed by the signature text.
 - **REQ-CMP-42** The signature block can be removed or converted to editable text for one message without changing the alias's stored signature; an alias with no signature adds nothing.
   Acceptance: Removing the block and sending gives a message with no signature, and the next new draft from that alias has it again. A draft from an alias with an empty Gmail signature contains no `-- ` line and no `gmail_signature` element.
 
@@ -358,8 +367,8 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 - **REQ-CMP-52** The Agent Drafts queue is operable with the keyboard alone (09 `AgentDrafts`), and Approve is never bound to `Cmd-Enter`.
   Acceptance: From the inbox, `G A`, `J`, `Enter` opens the second agent draft in a composer as a provider draft, with no mouse use; pressing `Cmd-Enter` in the queue beforehand left every draft in the queue.
-- **REQ-CMP-53** Reject takes an optional one-line reason and removes the draft; the authoring agent receives `draft_reviewed` with outcome `rejected` and the reason. Approving a draft that was edited in the queue or in compose reports `edited`.
-  Acceptance: `Shift-Delete`, typing "too formal" and `Enter` removes the draft and yields a `rejected` event with that reason; editing a draft with `I`, then approving and saving it, yields an `edited` event; nothing is written to the provider by Reject.
+- **REQ-CMP-53** Reject takes an optional one-line reason and removes the draft. Each agent draft yields exactly one `draft_reviewed` event, at its terminal event (D8, decisions.md D57). Send emits `approved` if the body is unchanged since the agent wrote it, otherwise `edited`. Discard emits `discarded`. Reject emits `rejected` with the reason. Approve emits nothing.
+  Acceptance: Read with `events_since` by the authoring client. (1) `Shift-Delete`, typing "too formal" and `Enter` yields one `rejected` event with that reason, and nothing is written to the provider. (2) `Enter` on a second draft yields no event; sending it unchanged yields one `approved` event once the undo-send hold ends. (3) On a third draft, `I`, changing one word, `Esc`, `Enter`, then sending yields one `edited` event. (4) A fourth draft approved, changed in compose and sent yields one `edited` event. (5) A fifth draft approved, then discarded with `Cmd-Shift-Delete` and undone with `U`, yields no event. (6) Each draft yields no second event.
 
 ## References
 
@@ -378,6 +387,8 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 - RFC 2392, Content-ID and Message-ID URLs: https://www.rfc-editor.org/rfc/rfc2392
 - RFC 2387, `multipart/related`: https://www.rfc-editor.org/rfc/rfc2387
 - RFC 3676, `text/plain` format and the signature delimiter: https://www.rfc-editor.org/rfc/rfc3676
+- Gmail's opt-in placement, "Insert this signature before quoted text in replies and remove the '--' line that precedes it" (default is below the quote): https://www.bettercloud.com/monitor/the-academy/insert-gmail-signature-before-quoted-text/
+- Thunderbird strips text after `-- ` from the quote on reply: https://bugzilla.mozilla.org/show_bug.cgi?id=142439, https://bugzilla.mozilla.org/show_bug.cgi?id=201581, https://bugzilla.mozilla.org/show_bug.cgi?id=216678
 - RFC 6068, the `mailto` URI scheme: https://www.rfc-editor.org/rfc/rfc6068
 - RFC 6154, IMAP special-use mailboxes (`\Drafts`, `\Sent`): https://www.rfc-editor.org/rfc/rfc6154
 - Microsoft Graph, `message: send`: https://learn.microsoft.com/en-us/graph/api/message-send

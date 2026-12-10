@@ -6,16 +6,24 @@ collisions, undeclared shadows, chord-prefix conflicts, unmodified keys reachabl
 from text contexts, reserved shortcuts, Kept shortcuts, the Windows mechanical
 rule, the preset diff, and Send modifiers.
 
-Usage: keymap-check.py <09-file> [--write] [--fixture]
-  --write    replace the check-summary block in the file with this run's output
+Usage: keymap-check.py <09-file> [--write] [--fixture] [--crossref]
+  --write    replace the check-summary block (or, with --crossref, the
+             crossref-summary block) in the file with this run's output
   --fixture  print the resolved default keymap as JSON (REQ-KEY-02 fixture)
+  --crossref REQ-KEY-32: check the other spec files against 09 instead
+             (command ids in docs/spec/*.md, keys in 11's menu tables)
 """
+import glob
 import json
+import os
 import re
 import sys
 
 MODS = ["ctrl", "alt", "shift", "cmd", "win"]
 SEND_CMDS = {"riffle.send", "riffle.send_and_done", "riffle.send_later"}
+# Contexts from which no Send command may be reachable, even through fallback
+# (D34, REQ-CMP-35, REQ-KEY-29, REQ-KEY-33): the Agent Drafts queue and its editor.
+NO_SEND_CTX = ("AgentDrafts", "AgentDraftEdit")
 
 
 def block(text, name):
@@ -104,10 +112,158 @@ def is_printable_unmodified(ks):
     return len(key) == 1 or key == "space"
 
 
+# ---------------------------------------------------------------- --crossref
+# REQ-KEY-32. Two checks, both mechanical:
+#  A. every backticked `riffle.*` command id in docs/spec/*.md is a command in
+#     09's binding table (file names such as `riffle.db` are not command ids);
+#  B. every key in a menu table of 11 (tables headed "| Item | ⌘ shortcut | Key |")
+#     resolves, on macOS, to a 09 binding whose action names the same thing as
+#     the menu item (shared title word), or is a Kept/reserved system shortcut
+#     with that meaning. A mismatch is "listed" when the item's title appears in
+#     09's "### 11-menus.md" change list, and "unlisted" otherwise.
+# RESULT=PASS when unknown_ids=0 and menu_mismatch_unlisted=0.
+
+FILE_EXT = {"db", "json", "toml", "md", "log", "plist", "sqlite", "app", "txt"}
+GLYPH_MODS = {"⌘": "cmd", "⌥": "alt", "⇧": "shift", "⌃": "ctrl"}
+GLYPH_KEYS = {"⏎": "enter", "⌫": "delete", "→": "right", "←": "left", "↑": "up", "↓": "down",
+              "+": "=", "−": "-", "esc": "escape", "space": "space", "tab": "tab"}
+STOP = {"the", "a", "an", "to", "of", "in", "for", "as", "and", "or", "with", "from", "this",
+        "riffle", "all", "message", "messages", "each", "is", "it", "menu", "n", "thread"}
+# Menu words that name the same action as a different 09 word.
+SYNONYM = {"top": "first", "bottom": "last", "delete": "trash"}
+
+
+def glyph_stroke(tok):
+    """'⇧⌘D' -> 'cmd-shift-d', '⌃1–⌃9' -> list of 9, 'G I' -> 'g i'."""
+    tok = tok.strip().strip("`").strip()
+    if not tok:
+        return []
+    m = re.fullmatch(r"(\W*)(\d)[–-]\1?(\d)", tok)
+    if m:
+        return [x for d in range(int(m.group(2)), int(m.group(3)) + 1) for x in glyph_stroke(m.group(1) + str(d))]
+    strokes = []
+    for part in tok.split(" "):
+        mods, rest = [], part
+        while rest and rest[0] in GLYPH_MODS:
+            mods.append(GLYPH_MODS[rest[0]])
+            rest = rest[1:]
+        if not rest:
+            return []
+        key = GLYPH_KEYS.get(rest.lower(), rest.lower())
+        strokes.append(norm_stroke("-".join(mods + [key])))
+    return [" ".join(strokes)]
+
+
+def words(s):
+    s = re.sub(r"\*\\?<.*?\\?>\*|[…()]", " ", s.lower())
+    out = set()
+    for w in re.findall(r"[a-z]+", s):
+        if w in STOP:
+            continue
+        for suf in ("ies", "s"):
+            if w.endswith(suf) and len(w) > 3:
+                w = w[: -len(suf)] + ("y" if suf == "ies" else "")
+                break
+        out.add(SYNONYM.get(w, w))
+    return out
+
+
+def crossref(path, text, args):
+    spec_dir = os.path.dirname(os.path.abspath(path))
+    km = block(text, "keymap")
+    by_mac = {}
+    cmds = set()
+    for r in km:
+        cmd, action, mac = unquote(r[1]), r[2], unquote(r[3])
+        cmds.add(cmd)
+        if mac == "—":
+            continue
+        for k in expand(mac):
+            by_mac.setdefault(norm(k), []).append((r[0], cmd, action))
+    system = {}
+    for name in ("kept-mac", "reserved-mac"):
+        for r in block(text, name):
+            for k in expand(unquote(r[0])):
+                system.setdefault(norm(k), []).append(("system", "", r[1]))
+
+    # A. command ids
+    unknown, ids = [], set()
+    for f in sorted(glob.glob(os.path.join(spec_dir, "*.md"))):
+        for cid in re.findall(r"`(riffle\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)`", open(f, encoding="utf-8").read()):
+            if cid.rsplit(".", 1)[-1] in FILE_EXT:
+                continue
+            ids.add(cid)
+            if cid not in cmds:
+                unknown.append("%s %s" % (os.path.basename(f), cid))
+
+    # B. 11's menu tables
+    mpath = os.path.join(spec_dir, "11-menus.md")
+    mtext = open(mpath, encoding="utf-8").read()
+    cl = re.search(r"### 11-menus\.md\n(.*?)(?=\n### |\n## )", text, re.S)
+    change_words = words(cl.group(1)) if cl else set()
+    rows, menu = [], None
+    for line in mtext.splitlines():
+        h = re.match(r"## (.+)", line)
+        if h:
+            menu = h.group(1).strip()
+        if line.startswith("| Item | ⌘ shortcut | Key |"):
+            in_tab = True
+            continue
+        if not line.startswith("|"):
+            in_tab = False
+            continue
+        if not locals().get("in_tab") or set(line) <= set("|-: "):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 3 or cells[0] in ("—", ""):
+            continue
+        item, sc, key = cells[0], cells[1], cells[2]
+        keys = []
+        for cell in (sc, key):
+            hint = "AgentDrafts" if "in Agent Drafts" in cell else None
+            # backticked keys, or a bare glyph shortcut such as ⇧⌘D (never prose like "system")
+            bare = [cell] if cell and cell[0] in GLYPH_MODS else []
+            for tok in re.findall(r"`([^`]+)`", cell) or bare:
+                for alt in tok.split(" / "):
+                    keys += [(k, hint) for k in glyph_stroke(alt)]
+        for k, hint in keys:
+            rows.append((menu, item, k, hint))
+    checked, mismatch = 0, []
+    for menu, item, k, hint in rows:
+        checked += 1
+        iw = words(item.split("▸")[-1]) or words(item)
+        cands = [c for c in by_mac.get(k, []) if not hint or c[0] == hint] + system.get(k, [])
+        if any(iw & (words(a) | words(c.replace(".", " ").replace("_", " "))) for _, c, a in cands):
+            continue
+        got = ", ".join(sorted({c or a for _, c, a in cands})) or "nothing"
+        title = words(re.split(r" / |▸", item)[0])
+        listed = bool(title) and title <= change_words
+        mismatch.append((listed, "%s › %s `%s` -> 09: %s" % (menu, item, k, got)))
+    unl = [m for l, m in mismatch if not l]
+    lst = [m for l, m in mismatch if l]
+    for u in unknown:
+        print("  unknown id %s" % u)
+    for m in unl:
+        print("  menu mismatch (unlisted) %s" % m)
+    for m in lst:
+        print("  menu mismatch (listed) %s" % m)
+    ok = not unknown and not unl
+    summary = ("CROSSREF ids=%d unknown_ids=%d menu_keys=%d menu_mismatch=%d listed=%d unlisted=%d RESULT=%s"
+               % (len(ids), len(unknown), checked, len(mismatch), len(lst), len(unl), "PASS" if ok else "FAIL"))
+    print(summary)
+    if "--write" in args:
+        new = re.sub(r"(<!-- crossref-summary:begin -->\n```\n).*?(\n```\n<!-- crossref-summary:end -->)",
+                     lambda m: m.group(1) + summary + m.group(2), text, flags=re.S)
+        open(path, "w", encoding="utf-8").write(new)
+    return 0 if ok else 1
+
+
 def main():
     args = sys.argv[1:]
     path = args[0]
     text = open(path, encoding="utf-8").read()
+    if "--crossref" in args:
+        return crossref(path, text, args)
 
     ctx_rows = block(text, "contexts")
     parent = {}
@@ -227,6 +383,7 @@ def main():
              "reserved_hits": 0, "kept_violations": 0}
     details = []
     counts = {}
+    send_reachable = []
     for plat in ("mac", "win"):
         for preset in ("riffle", "superhuman"):
             b = apply_preset(plat, preset)
@@ -269,6 +426,10 @@ def main():
                         if is_printable_unmodified(k):
                             total["text_leaks"] += 1
                             details.append("%s text leak %s %s" % (tag, ctx, k))
+                if ctx in NO_SEND_CTX:
+                    for k, c in eff.items():
+                        if c in SEND_CMDS:
+                            send_reachable.append((tag, ctx, k, c))
                 kept_map = kept_mac if plat == "mac" else kept_win
                 for k, allowed in kept_map.items():
                     _, cmd = resolve(b, ctx, k)
@@ -288,7 +449,9 @@ def main():
         print(json.dumps(out, indent=1, ensure_ascii=False))
         return 0
 
-    ok = (all(v == 0 for v in total.values()) and not mech_mismatch and not send_bad and preset_ok)
+    missing_ns = [c for c in NO_SEND_CTX if c not in parent]
+    ok = (all(v == 0 for v in total.values()) and not mech_mismatch and not send_bad and preset_ok
+          and not send_reachable and not missing_ns)
     lines = []
     lines.append("contexts=%d table_rows=%d" % (len(parent), len(km_rows)))
     for tag in sorted(counts):
@@ -298,6 +461,7 @@ def main():
     lines.append("win_exceptions=%d win_mechanical_mismatch=%d" % (exceptions, len(mech_mismatch)))
     lines.append("preset_diff=%d keys %s (expected %s)" % (len(diff), " ".join(diff), " ".join(preset_keys)))
     lines.append("send_without_modifier=%d" % len(send_bad))
+    lines.append("agent_draft_send_reachable=%d" % (len(send_reachable) + len(missing_ns)))
     lines.append("KEYMAP-CHECK collisions=%(collisions)d undeclared_shadows=%(undeclared_shadows)d "
                  "chord_conflicts=%(chord_conflicts)d text_leaks=%(text_leaks)d reserved_hits=%(reserved_hits)d "
                  "kept_violations=%(kept_violations)d" % total + " RESULT=%s" % ("PASS" if ok else "FAIL"))
@@ -307,6 +471,10 @@ def main():
         print("  mechanical mismatch %s" % (m,))
     for s in send_bad:
         print("  send without modifier %s" % (s,))
+    for s in send_reachable:
+        print("  send reachable from agent-draft context %s" % (s,))
+    for c in missing_ns:
+        print("  missing context %s" % c)
     summary = "\n".join(lines)
     print(summary)
     if "--write" in args:
