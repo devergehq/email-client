@@ -246,6 +246,11 @@ impl ComposeEngine {
         }
     }
 
+    /// Remove Account: compose stops reaching the account's provider.
+    pub fn unregister(&mut self, account: &AccountId) {
+        self.backends.remove(account);
+    }
+
     pub fn register(&mut self, account: AccountId, backend: Backend) {
         self.backends.insert(account.clone(), backend);
         self.jobs.push(Job::ListSendAs { account });

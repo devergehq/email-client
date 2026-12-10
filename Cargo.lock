@@ -6184,6 +6184,7 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "pulldown-cmark",
+ "reqwest",
  "riffle-core",
  "riffle-mime",
  "riffle-platform",

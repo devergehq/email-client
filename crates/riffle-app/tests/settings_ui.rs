@@ -307,3 +307,119 @@ fn agt_25_preview_button_lists_matches_and_saves_nothing(cx: &mut TestAppContext
     assert_eq!(p.rows[0].new, "Notifications");
     assert_eq!(cached[0].message.labels, [Label::Inbox, Label::Class(MailClass::Important)].into_iter().collect(), "labels unchanged");
 }
+
+mod add_account {
+    use super::*;
+    use riffle_app::accounts::{self, Connector, Screen, Step};
+    use riffle_app::integration::engine::{Cmd, Integration};
+    use riffle_app::integration::runtime;
+    use riffle_sync::test_support::{MockGmail, MOCK_CLIENT_ID, MOCK_CLIENT_SECRET};
+    use riffle_sync::{BrowserOpener, GoogleOrigin, ManualClock, MemorySyncStore, SyncStore};
+    use std::sync::Arc;
+
+    /// The user's browser: signs in and clicks Allow on the mock's consent page.
+    struct Allow;
+
+    #[async_trait::async_trait]
+    impl BrowserOpener for Allow {
+        async fn open(&self, url: &url::Url) {
+            let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(3)).build().unwrap();
+            let _ = c.get(url.clone()).send().await;
+        }
+    }
+
+    fn sheet(h: &WindowHandle<SettingsView>, vcx: &mut VisualTestContext) -> Option<Step> {
+        h.update(vcx, |v, _, _| v.adding.as_ref().map(|a| a.step.clone())).unwrap()
+    }
+
+    /// Settings › Accounts › +: picker tile, the provider's consent in the
+    /// browser, the one Confirm screen, then the first synced row in the main
+    /// window (REQ-PRV-29, REQ-USR-25, D126). Then the account's buttons reach
+    /// sync and compose, and − removes it.
+    #[gpui::test]
+    fn prv_29_usr_25_settings_plus_adds_a_google_account_through_one_confirm_screen(cx: &mut TestAppContext) {
+        let h = setup(cx, "add-account", |s| s.accounts.clear());
+        let mock = runtime::runtime().block_on(MockGmail::start());
+        mock.register_client(MOCK_CLIENT_ID, MOCK_CLIENT_SECRET);
+        let secrets: Arc<dyn riffle_core::SecretStore> = Arc::new(riffle_core::secret::MemorySecretStore::new());
+        riffle_sync::set_google_shared_client(secrets.as_ref(), MOCK_CLIENT_ID, MOCK_CLIENT_SECRET).unwrap();
+        accounts::install(Connector {
+            origin: GoogleOrigin::Local(mock.origin()),
+            secrets: secrets.clone(),
+            opener: Arc::new(Allow),
+            clock: ManualClock::new(1_765_400_000_000),
+            store: Arc::new(MemorySyncStore::new()) as Arc<dyn SyncStore>,
+            wipe: None,
+        });
+        let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+        runtime::install(integ.hub.clone());
+        let s3 = h.shared.clone();
+        let (main, mcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+        let _ = mcx;
+        let (sh, mut vcx) = open(cx);
+        pane(&mut vcx, Pane::Accounts);
+
+        // +: the picker, four tiles, only Google enabled.
+        click(&mut vcx, "account-add");
+        assert_eq!(sheet(&sh, &mut vcx), Some(Step::Picker));
+        click(&mut vcx, "add-tile-microsoft");
+        assert_eq!(sheet(&sh, &mut vcx), Some(Step::Picker), "Microsoft is coming later");
+        click(&mut vcx, "add-tile-gmail");
+        assert!(matches!(sheet(&sh, &mut vcx), Some(Step::Waiting { .. })), "the client is stored: straight to the browser");
+
+        // The provider's own screens run on the app's runtime; wait for the callback.
+        for _ in 0..500 {
+            if matches!(sheet(&sh, &mut vcx), Some(Step::Confirm(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            vcx.executor().advance_clock(Duration::from_millis(60));
+            vcx.run_until_parked();
+        }
+        let after = sh.update(&mut vcx, |v, _, _| v.adding.as_ref().unwrap().screens_after_consent()).unwrap();
+        assert_eq!(after, [Screen::Confirm], "exactly one Riffle screen after consent");
+        assert!(has(&mut vcx, "add-confirm-screen"));
+        click(&mut vcx, "add-swatch-Orchid");
+        click(&mut vcx, "add-ownership-client");
+        click(&mut vcx, "add-confirm");
+        assert!(sh.update(&mut vcx, |v, _, _| v.adding.is_none()).unwrap(), "the sheet closes on Confirm");
+        let account = riffle_core::AccountId::new("google-1");
+        let a = h.shared.borrow().settings.account("google-1").cloned().expect("in Settings");
+        assert_eq!((a.address.as_str(), a.ownership()), ("pat@example.com", Ownership::Client));
+        assert_eq!(file(&h)["accounts"][0]["address"], json!("pat@example.com"), "written to settings.json");
+
+        // Sync takes it; the first synced row reaches the main window.
+        let mut seen = 0;
+        for _ in 0..20 {
+            runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+            seen = runtime::mirror_if_changed(&integ.hub, &h.shared, seen);
+            if accounts::has_row(&h.shared.borrow().mailbox, &account) {
+                break;
+            }
+        }
+        assert!(main.read_with(&vcx, |v, _| v.model.rows().iter().any(|r| r.account == account)), "first synced row in the inbox");
+
+        // The account's buttons reach sync (and compose for send-as).
+        integ.hub.cmds.lock().unwrap().clear();
+        vcx.run_until_parked();
+        click(&mut vcx, "btn-Re-authenticate…");
+        click(&mut vcx, "btn-Full Resync…");
+        click(&mut vcx, "send-as-refresh");
+        let cmds = integ.hub.cmds.lock().unwrap().clone();
+        assert_eq!(cmds, [Cmd::Reauth(account.clone()), Cmd::FullResync(account.clone()), Cmd::RefreshSendAs(account.clone())]);
+        let before = mock.count("GET", "settings/sendAs");
+        runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+        assert!(mock.count("GET", "settings/sendAs") > before, "Refresh read sendAs");
+
+        // −, confirmed: gone from Settings, sync and the list.
+        click(&mut vcx, "account-remove");
+        assert!(has(&mut vcx, "remove-confirm"));
+        click(&mut vcx, "remove-confirm-button");
+        assert!(h.shared.borrow().settings.account("google-1").is_none());
+        runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+        runtime::mirror_if_changed(&integ.hub, &h.shared, 0);
+        assert!(!integ.accounts.contains_key(&account));
+        assert!(!main.read_with(&vcx, |v, _| v.model.rows().iter().any(|r| r.account == account)));
+        runtime::uninstall();
+    }
+}

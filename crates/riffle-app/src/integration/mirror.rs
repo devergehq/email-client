@@ -25,6 +25,10 @@ pub fn shell_health(s: &SyncState) -> Health {
 pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
     let t = hub.triage.lock().unwrap();
     let status = hub.status.lock().unwrap().clone();
+    for id in hub.removed.lock().unwrap().iter() {
+        mb.accounts.retain(|a| a.id() != id);
+        let _ = mb.registry.remove(id);
+    }
     mirror_triage(&t, mb);
     for a in &mut mb.accounts {
         if let Some(s) = status.get(a.id()) {

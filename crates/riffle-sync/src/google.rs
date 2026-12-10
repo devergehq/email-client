@@ -60,14 +60,75 @@ impl std::error::Error for GoogleAccountError {}
 /// The provider and auth handle for one Google account, ready for
 /// `AccountSync::new` (or riffle-app's `Integration::add_account`).
 pub fn google_account(spec: GoogleAccountSpec) -> Result<(Arc<dyn Provider>, Arc<dyn AccountAuth>), GoogleAccountError> {
+    let a = google_account_parts(spec)?;
+    Ok((a.provider, a.auth))
+}
+
+/// One Google account's handles: the provider, its sign-in, and fresh access tokens for
+/// the send path (riffle-app wraps [`GoogleAccessTokens`] as riffle-send's token source,
+/// so this crate never links send code, D32).
+pub struct GoogleAccount {
+    pub provider: Arc<dyn Provider>,
+    pub auth: Arc<dyn AccountAuth>,
+    pub tokens: Arc<GoogleAccessTokens>,
+}
+
+/// Why an access token could not be had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessTokenError {
+    /// The grant is gone or refused: the account needs signing in again.
+    Auth(String),
+    /// Offline or a server error: try again later.
+    Transient(String),
+}
+
+/// Fresh access tokens for one Google account, refreshed from its stored refresh token.
+pub struct GoogleAccessTokens {
+    creds: Arc<GoogleCredentials>,
+    http: reqwest::Client,
+    endpoints: GoogleEndpoints,
+}
+
+impl GoogleAccessTokens {
+    pub async fn access_token(&self) -> Result<String, AccessTokenError> {
+        match self.creds.access_token(&self.http, &self.endpoints).await {
+            Ok(t) => Ok(t),
+            Err(riffle_gmail::oauth::TokenError::Auth(f)) => Err(AccessTokenError::Auth(format!("{f:?}"))),
+            Err(e) => Err(AccessTokenError::Transient(e.to_string())),
+        }
+    }
+
+    /// The origin Gmail's API is served from, for the send path's base URL.
+    pub fn api_base(&self) -> String {
+        self.endpoints.api.to_string()
+    }
+}
+
+/// [`google_account`], also returning the account's access-token handle.
+pub fn google_account_parts(spec: GoogleAccountSpec) -> Result<GoogleAccount, GoogleAccountError> {
     let client = GoogleOAuthClient::new(&spec.client_id, &spec.client_secret).map_err(|e| GoogleAccountError(e.to_string()))?;
     let endpoints = spec.origin.endpoints();
     let http = riffle_gmail::http_client();
     let creds = Arc::new(GoogleCredentials::new(client, spec.secrets, riffle_gmail::onboarding::refresh_token_key(&spec.account)));
     let provider: Arc<dyn Provider> = Arc::new(GmailProvider::new(http.clone(), endpoints.clone(), creds.clone(), spec.address.clone()));
+    let tokens = Arc::new(GoogleAccessTokens { creds: creds.clone(), http: http.clone(), endpoints: endpoints.clone() });
     let auth: Arc<dyn AccountAuth> =
-        Arc::new(GmailAuth { creds, http, endpoints, opener: spec.opener, clock: spec.clock, login_hint: Some(spec.address) });
-    Ok((provider, auth))
+        Arc::new(GmailAuth { creds, http, endpoints, opener: spec.opener, clock: spec.clock, login_hint: (!spec.address.is_empty()).then_some(spec.address) });
+    Ok(GoogleAccount { provider, auth, tokens })
+}
+
+/// The Google OAuth client entered at the first Google account (REQ-PRV-32): every later
+/// Google account reuses it without asking. `None` until one is stored.
+pub fn google_shared_client(secrets: &dyn SecretStore) -> Option<(String, String)> {
+    let reg = riffle_gmail::onboarding::GoogleClientRegistry::new(secrets);
+    reg.load(&riffle_gmail::onboarding::ClientRef(riffle_gmail::onboarding::shared_client_key())).map(|c| (c.client_id, c.client_secret))
+}
+
+/// Store the shared Google OAuth client (REQ-PRV-32).
+pub fn set_google_shared_client(secrets: &dyn SecretStore, client_id: &str, client_secret: &str) -> Result<(), GoogleAccountError> {
+    let c = GoogleOAuthClient::new(client_id, client_secret).map_err(|e| GoogleAccountError(e.to_string()))?;
+    riffle_gmail::onboarding::GoogleClientRegistry::new(secrets).set_shared(&c);
+    Ok(())
 }
 
 /// The key the account's refresh token is stored under.

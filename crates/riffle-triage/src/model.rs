@@ -120,6 +120,14 @@ impl Inbox {
         self.accounts.insert(info.account.id.clone(), info);
     }
 
+    /// Forget an account and every message and thread it brought (Remove Account).
+    pub fn remove_account(&mut self, id: &AccountId) -> Option<AccountInfo> {
+        self.messages.retain(|k, _| &k.account != id);
+        self.meta.retain(|k, _| &k.account != id);
+        self.threads.retain(|k, _| &k.account != id);
+        self.accounts.remove(id)
+    }
+
     pub fn account(&self, id: &AccountId) -> Option<&AccountInfo> {
         self.accounts.get(id)
     }

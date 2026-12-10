@@ -192,6 +192,11 @@ impl Triage {
         self.inbox.add_account(info);
     }
 
+    /// Remove an account and its mail from the model (Settings › Accounts › −).
+    pub fn remove_account(&mut self, id: &AccountId) -> Option<AccountInfo> {
+        self.inbox.remove_account(id)
+    }
+
     fn local_only(&self, a: &AccountId) -> bool {
         self.inbox.account(a).is_some_and(AccountInfo::local_only)
     }

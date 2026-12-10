@@ -95,3 +95,18 @@ fn tri_47_local_only_account_gets_no_riffle_labels_or_state_and_survives_restart
     r.ingest(later, NOW + MIN);
     assert!(r.inbox.view_threads(&View::ScreenedOut, &AccountFilter::All).contains(&key(CLIENT, "out2")));
 }
+
+#[test]
+fn remove_account_drops_its_threads_and_keeps_the_others() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "d", NOW), NOW);
+    deliver(&mut t, &mut g, important(PERSONAL, "p", NOW), NOW);
+    assert!(t.inbox.thread_class(&key(DEVERGE, "d")).is_some());
+    let gone = t.remove_account(&riffle_core::AccountId::new(DEVERGE)).expect("was there");
+    assert_eq!(gone.account.id.as_str(), DEVERGE);
+    assert!(t.inbox.account(&riffle_core::AccountId::new(DEVERGE)).is_none());
+    assert_eq!(t.inbox.thread_class(&key(DEVERGE, "d")), None, "its threads are gone");
+    assert_eq!(t.inbox.thread_class(&key(PERSONAL, "p")), Some(MailClass::Important), "others stay");
+    assert!(t.inbox.thread_keys().all(|k| k.account.as_str() != DEVERGE));
+}

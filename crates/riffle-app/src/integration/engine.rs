@@ -93,6 +93,21 @@ pub enum Cmd {
     /// Settings › General › Check for new mail: the poll interval, the same
     /// focused or not (REQ-SET-21); `None` is Manually.
     PollInterval(Option<u64>),
+    /// Settings › Accounts › Full Resync…: forget the sync cursor and fetch
+    /// the whole mailbox again (`riffle.account.resync`).
+    FullResync(AccountId),
+    /// Settings › Accounts › Send-as › Refresh: read `users.settings.sendAs` now.
+    RefreshSendAs(AccountId),
+}
+
+/// An account the UI connected, waiting for the sync side to take it
+/// (Settings › Accounts › +, REQ-PRV-29). `Integration::tick` adds it.
+pub struct NewAccount {
+    pub info: AccountInfo,
+    pub provider: Arc<dyn Provider>,
+    pub store: Arc<dyn SyncStore>,
+    pub auth: Arc<dyn AccountAuth>,
+    pub clock: Arc<dyn Clock>,
 }
 
 /// State both halves read. Lock order: `triage` before `badge`.
@@ -108,6 +123,14 @@ pub struct Hub {
     pub reauth_log: Mutex<Vec<(AccountId, ReauthOutcome)>>,
     /// Threads to open, from notification clicks (REQ-TRI-42).
     pub open_requests: Mutex<Vec<ThreadKey>>,
+    /// Accounts the UI connected, for the next tick to add.
+    pub adds: Mutex<Vec<NewAccount>>,
+    /// Accounts the UI removed, for the next tick to drop.
+    pub removes: Mutex<Vec<AccountId>>,
+    /// The UI has mirrored this hub at least once.
+    pub mirrored: std::sync::atomic::AtomicBool,
+    /// Accounts removed since launch: the mirror drops them from the shell.
+    pub removed: Mutex<BTreeSet<AccountId>>,
     /// Bumped whenever the model changes; the UI mirrors on change.
     pub generation: AtomicU64,
 }
@@ -122,6 +145,10 @@ impl Hub {
             cmds: Mutex::default(),
             reauth_log: Mutex::default(),
             open_requests: Mutex::default(),
+            adds: Mutex::default(),
+            removes: Mutex::default(),
+            mirrored: Default::default(),
+            removed: Mutex::default(),
             generation: AtomicU64::new(1),
         })
     }
@@ -136,6 +163,16 @@ impl Hub {
 
     pub fn request(&self, c: Cmd) {
         self.cmds.lock().unwrap().push(c);
+    }
+
+    /// Hand a connected account to the sync side (the next `tick` adds it).
+    pub fn connect(&self, a: NewAccount) {
+        self.adds.lock().unwrap().push(a);
+    }
+
+    /// Ask the sync side to drop an account.
+    pub fn disconnect(&self, id: AccountId) {
+        self.removes.lock().unwrap().push(id);
     }
 
     /// Push the Dock badge for the current model (REQ-TRI-29).
@@ -296,21 +333,61 @@ impl Integration {
             sync.set_poll_interval_ms(ms);
         }
         self.hub.status.lock().unwrap().insert(id.clone(), sync.status().clone());
+        self.hub.removed.lock().unwrap().remove(&id);
         self.hub.triage.lock().unwrap().add_account(info);
         self.accounts.insert(id, Linked { sync, provider, store, seen: HashMap::new(), pending: vec![], connected: false, own });
         self.hub.bump();
     }
 
-    /// One pass: run UI requests, drain triage's queue into the outboxes,
+    /// Remove an account: its sync engine, status and mail leave the model.
+    pub fn remove_account(&mut self, id: &AccountId) {
+        self.accounts.remove(id);
+        self.hub.removed.lock().unwrap().insert(id.clone());
+        self.hub.status.lock().unwrap().remove(id);
+        self.hub.triage.lock().unwrap().remove_account(id);
+        self.hub.bump();
+    }
+
+    /// Full Resync: the cursor and any half-done full sync are dropped, so the
+    /// next pass lists the mailbox from the start; cached rows are refreshed
+    /// in place as they come back.
+    pub fn full_resync(&mut self, id: &AccountId) {
+        let Some(l) = self.accounts.get_mut(id) else { return };
+        l.store.set_cursor(id, None);
+        l.store.set_full_sync(id, None);
+        l.sync.poll_now();
+        self.hub.bump();
+    }
+
+    /// Take the accounts the UI connected or removed since the last pass.
+    pub fn take_account_changes(&mut self) {
+        let adds = std::mem::take(&mut *self.hub.adds.lock().unwrap());
+        for a in adds {
+            self.add_account(a.info, a.provider, a.store, a.auth, a.clock);
+        }
+        let removes = std::mem::take(&mut *self.hub.removes.lock().unwrap());
+        for id in removes {
+            self.remove_account(&id);
+        }
+    }
+
+    /// One pass: take connected and removed accounts, run UI requests, drain triage's queue into the outboxes,
     /// tick every account's sync, revert refused changes, mirror remote label
     /// changes and ingest new mail through the rules pipeline.
     pub async fn tick(&mut self, now_ms: i64) {
+        self.take_account_changes();
         let cmds = std::mem::take(&mut *self.hub.cmds.lock().unwrap());
         for c in cmds {
             match c {
                 Cmd::Reauth(a) => self.reauthenticate(&a).await,
                 Cmd::PollNow => self.accounts.values_mut().for_each(|l| l.sync.poll_now()),
                 Cmd::PollInterval(ms) => self.set_poll_interval_ms(ms),
+                Cmd::FullResync(a) => self.full_resync(&a),
+                Cmd::RefreshSendAs(a) => {
+                    if let Some(l) = self.accounts.get_mut(&a) {
+                        let _ = l.sync.refresh_send_as().await;
+                    }
+                }
             }
         }
         self.flush(now_ms);

@@ -25,6 +25,14 @@ fn main() {
         let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
         // Compose: the HumanCaller for sends, the on-disk Outbox, the provider driver.
         riffle_app::compose::boot(cx, &shared, boot.human.take());
+        // Accounts: Google, the Keychain, the browser and the encrypted store
+        // under writer.lock; configured accounts reconnect (REQ-PRV-29).
+        if let Some(c) = riffle_app::accounts::production(boot.writer_lock.as_ref()) {
+            let compose = riffle_app::compose::engine(&shared);
+            let settings = shared.borrow().settings.clone();
+            riffle_app::accounts::reconnect_all(&c, &settings, &boot.hub, &compose);
+            riffle_app::accounts::install(c);
+        }
         Box::leak(Box::new(boot)); // holds writer.lock for the app's life
         app::init(cx, shared.clone());
         // Edit › Spelling and compose underlines: the system spell checker (REQ-MNU-20).

@@ -135,6 +135,12 @@ impl Settings {
         self.accounts.last().expect("just pushed")
     }
 
+    /// Remove Account: the row goes; the rest keep their order and colours.
+    pub fn remove_account(&mut self, id: &str) -> Option<AccountSettings> {
+        let i = self.accounts.iter().position(|a| a.id == id)?;
+        Some(self.accounts.remove(i))
+    }
+
     /// The drag in the accounts table: move `id` to 1-based `position`.
     pub fn move_account(&mut self, id: &str, position: usize) -> Result<(), String> {
         let mut r = self.registry();

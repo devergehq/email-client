@@ -181,6 +181,10 @@ pub enum EditTarget {
     RuleHeader,
     RuleValue,
     ShortcutFilter,
+    /// Add Account: the client step's fields and the confirm screen's name.
+    AddClientId,
+    AddClientSecret,
+    AddName,
 }
 
 pub struct SettingsView {
@@ -203,6 +207,12 @@ pub struct SettingsView {
     /// The row the keyboard focus ring is on, an index into
     /// [`SettingsView::kb_controls`] (REQ-USR-06).
     pub kb: Option<usize>,
+    /// The Add Account sheet, while open (REQ-PRV-29).
+    pub adding: Option<crate::accounts::AddAccount>,
+    /// The account whose removal waits for confirmation.
+    pub removing: Option<String>,
+    /// What the last account action reported (removal, re-authentication).
+    pub account_note: Option<String>,
 }
 
 /// A control the generic form edits that the keyboard can change.
@@ -237,6 +247,9 @@ impl SettingsView {
             preview: None,
             error: None,
             kb: None,
+            adding: None,
+            removing: None,
+            account_note: None,
         }
     }
 
@@ -418,6 +431,16 @@ impl SettingsView {
                 }
             }
             EditTarget::ShortcutFilter => self.shortcut_filter = buf,
+            EditTarget::AddClientId | EditTarget::AddClientSecret => {
+                if let Some(crate::accounts::Step::Client { client_id, client_secret }) = self.adding.as_mut().map(|a| &mut a.step) {
+                    *(if target == EditTarget::AddClientId { client_id } else { client_secret }) = buf;
+                }
+            }
+            EditTarget::AddName => {
+                if let Some(f) = self.adding.as_mut().and_then(|a| a.form_mut()) {
+                    f.name = buf;
+                }
+            }
         }
         cx.notify();
     }
@@ -1003,9 +1026,28 @@ impl SettingsView {
                     })),
             );
         }
-        let detail = match self.selected_account.as_deref().and_then(|id| s.account(id)) {
-            Some(a) => self.account_detail(t, s, a.clone(), cx),
-            None => text(t, "Add an account with +", "text.tertiary", "font.ui").into_any_element(),
+        let sel = self.selected_account.clone().filter(|id| s.account(id).is_some());
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .gap(px(SPACING[1]))
+            .child(chip(t, "account-add", "+", false).aria_label("Add Account…").on_click(cx.listener(|this, _, _, cx| this.open_add_account(cx))))
+            .child(chip(t, "account-remove", "−", false).aria_label("Remove Account…").when_some(sel, |d, id| {
+                d.on_click(cx.listener(move |this, _, _, cx| {
+                    this.removing = Some(id.clone());
+                    cx.notify();
+                }))
+            }));
+        let list = div().flex().flex_col().gap(px(SPACING[2])).child(list).child(buttons);
+        let detail = if let Some(a) = &self.adding {
+            self.add_account_sheet(t, a, cx)
+        } else if let Some(id) = self.removing.clone() {
+            self.remove_confirm(t, s, id, cx)
+        } else {
+            match self.selected_account.as_deref().and_then(|id| s.account(id)) {
+                Some(a) => self.account_detail(t, s, a.clone(), cx),
+                None => text(t, self.account_note.clone().unwrap_or_else(|| "Add an account with +".into()), "text.tertiary", "font.ui").into_any_element(),
+            }
         };
         div().flex().flex_row().gap(px(SPACING[4])).child(list).child(div().flex_1().child(detail)).into_any_element()
     }
@@ -1096,7 +1138,8 @@ impl SettingsView {
         if a.aliases_editable() {
             send_as = send_as.child(self.text_field(t, EditTarget::NewAlias(id.clone()), "", "Add alias", cx));
         } else {
-            send_as = send_as.child(chip(t, "send-as-refresh", "Refresh", false));
+            let id2 = id.clone();
+            send_as = send_as.child(chip(t, "send-as-refresh", "Refresh", false).on_click(cx.listener(move |this, _, _, cx| this.refresh_send_as(&id2, cx))));
         }
         col = col.child(line("Send-as addresses", send_as.into_any_element()));
         let mut from = div().flex().flex_col().items_end();
@@ -1114,8 +1157,20 @@ impl SettingsView {
         }
         col = col.child(line("Default From address", from.into_any_element()));
         col = col.child(line("OAuth client", text(t, a.oauth_client.clone().unwrap_or_else(|| "The client used at sign-in".into()), "text.secondary", "font.ui").into_any_element()));
-        for b in ["Re-authenticate…", "Full Resync…", "Revoke Access and Remove…"] {
-            col = col.child(line(b, chip(t, format!("btn-{b}"), b, false).into_any_element()));
+        for (n, b) in ["Re-authenticate…", "Full Resync…", "Revoke Access and Remove…"].into_iter().enumerate() {
+            let id2 = id.clone();
+            let c = chip(t, format!("btn-{b}"), b, false).on_click(cx.listener(move |this, _, _, cx| match n {
+                0 => this.account_cmd(crate::integration::engine::Cmd::Reauth(riffle_core::AccountId::new(id2.as_str())), "Signing in again in your browser…", cx),
+                1 => this.account_cmd(crate::integration::engine::Cmd::FullResync(riffle_core::AccountId::new(id2.as_str())), "Full resync started", cx),
+                _ => {
+                    this.removing = Some(id2.clone());
+                    cx.notify();
+                }
+            }));
+            col = col.child(line(b, c.into_any_element()));
+        }
+        if let Some(n) = &self.account_note {
+            col = col.child(text(t, n.clone(), "text.secondary", "font.footer").debug_selector(|| "account-note".into()));
         }
         col.into_any_element()
     }
@@ -1222,6 +1277,263 @@ impl SettingsView {
             for c in schema::controls(self.pane) {
                 let ctl = self.control(t, c, &s, cx);
                 col = col.child(self.row(t, c, text(t, c.label, "text.primary", "font.ui").into_any_element(), ctl));
+            }
+        }
+        col.into_any_element()
+    }
+}
+
+// ------------------------------------------------------------- accounts: + and −
+
+impl SettingsView {
+    pub fn open_add_account(&mut self, cx: &mut Context<Self>) {
+        self.adding = Some(crate::accounts::AddAccount::new());
+        self.removing = None;
+        self.editing = None;
+        cx.notify();
+    }
+
+    /// A picker tile: Google signs in (after the client step the first time).
+    pub fn choose_tile(&mut self, kind: riffle_core::ProviderKind, cx: &mut Context<Self>) {
+        let Some(c) = crate::accounts::connector() else {
+            self.error = Some("Accounts cannot be added in this build".into());
+            return cx.notify();
+        };
+        let settings = self.shared.borrow().settings.clone();
+        let account = self.adding.as_mut().and_then(|a| a.choose(kind, c.secrets.as_ref(), &settings));
+        if let Some(account) = account {
+            self.start_sign_in(account, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn submit_client(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit(cx);
+        let Some(c) = crate::accounts::connector() else { return };
+        let settings = self.shared.borrow().settings.clone();
+        match self.adding.as_mut().map(|a| a.submit_client(c.secrets.as_ref(), &settings)) {
+            Some(Ok(account)) => self.start_sign_in(account, cx),
+            Some(Err(e)) => self.error = Some(e),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Run `fut` on the app's I/O runtime and hand its result to `done` on
+    /// the UI thread. The UI polls for it every 50 ms rather than awaiting
+    /// the I/O thread's wake-up, as the integration's mirror loop does.
+    fn on_io<T: Send + 'static>(
+        cx: &mut Context<Self>,
+        fut: impl std::future::Future<Output = T> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let slot: std::sync::Arc<std::sync::Mutex<Option<T>>> = Default::default();
+        let s2 = slot.clone();
+        crate::integration::runtime::spawn(async move {
+            let r = fut.await;
+            *s2.lock().unwrap() = Some(r);
+        });
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let r = slot.lock().unwrap().take();
+            if let Some(r) = r {
+                let _ = this.update(cx, |v, cx| {
+                    done(v, r, cx);
+                    cx.notify();
+                });
+                return;
+            }
+        })
+        .detach();
+    }
+
+    /// The provider's own screens, in the browser; the sheet waits, then shows Confirm.
+    fn start_sign_in(&mut self, account: riffle_core::AccountId, cx: &mut Context<Self>) {
+        let Some(c) = crate::accounts::connector() else { return };
+        Self::on_io(cx, crate::accounts::sign_in(&c, account), |v, r, _| {
+            let settings = v.shared.borrow().settings.clone();
+            if let Some(a) = v.adding.as_mut() {
+                a.signed_in(r, &settings);
+            }
+        });
+    }
+
+    /// Confirm: the account joins Settings, sync and compose; the sheet closes.
+    pub fn confirm_add(&mut self, cx: &mut Context<Self>) {
+        self.commit_edit(cx);
+        let Some(form) = self.adding.as_mut().and_then(|a| a.form_mut()).cloned() else { return };
+        let (Some(c), Some(hub)) = (crate::accounts::connector(), crate::integration::runtime::hub()) else {
+            self.error = Some("Sync is not running".into());
+            return cx.notify();
+        };
+        let compose = crate::compose::engine(&self.shared);
+        let mut ok = false;
+        self.edit(cx, |s| {
+            crate::accounts::commit(&form, &c, s, &hub, &compose)?;
+            ok = true;
+            Ok(())
+        });
+        if ok {
+            self.adding = None;
+            self.selected_account = Some(form.account.as_str().to_string());
+        }
+        cx.notify();
+    }
+
+    /// −, or Revoke Access and Remove…, confirmed.
+    pub fn confirm_remove(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.removing.take() else { return };
+        let account = riffle_core::AccountId::new(id.as_str());
+        let (Some(c), Some(hub)) = (crate::accounts::connector(), crate::integration::runtime::hub()) else {
+            self.error = Some("Sync is not running".into());
+            return cx.notify();
+        };
+        let compose = crate::compose::engine(&self.shared);
+        let mut wipe = None;
+        self.edit(cx, |s| {
+            wipe = Some(crate::accounts::remove(&account, &c, s, &hub, &compose));
+            Ok(())
+        });
+        self.selected_account = self.shared.borrow().settings.accounts.first().map(|a| a.id.clone());
+        if let Some(w) = wipe {
+            Self::on_io(cx, w, |v, r, _| {
+                v.account_note = Some(match r {
+                    Ok(Some(rep)) => format!("Removed. {}", rep.to_text()),
+                    Ok(None) => "Removed.".into(),
+                    Err(e) => format!("Removed from Riffle; cleanup failed: {e}"),
+                });
+            });
+        }
+        cx.notify();
+    }
+
+    /// Re-authenticate… and Full Resync…: requests to the sync side.
+    pub fn account_cmd(&mut self, c: crate::integration::engine::Cmd, note: &str, cx: &mut Context<Self>) {
+        match crate::integration::runtime::hub() {
+            Some(h) => {
+                h.request(c);
+                self.account_note = Some(note.into());
+            }
+            None => self.error = Some("Sync is not running".into()),
+        }
+        cx.notify();
+    }
+
+    /// Send-as › Refresh: sync re-reads `users.settings.sendAs`, and compose
+    /// refetches aliases and signatures (REQ-CMP-14).
+    pub fn refresh_send_as(&mut self, id: &str, cx: &mut Context<Self>) {
+        crate::compose::engine(&self.shared).borrow_mut().refresh_signatures();
+        crate::views::compose::kick(&crate::compose::engine(&self.shared));
+        self.account_cmd(crate::integration::engine::Cmd::RefreshSendAs(riffle_core::AccountId::new(id)), "Refreshing send-as addresses…", cx);
+    }
+
+    fn remove_confirm(&self, t: &Theme, s: &Settings, id: String, cx: &mut Context<Self>) -> AnyElement {
+        let address = s.account(&id).map(|a| a.address.clone()).unwrap_or_default();
+        div()
+            .id("remove-confirm")
+            .debug_selector(|| "remove-confirm".into())
+            .role(Role::AlertDialog)
+            .aria_label("Remove account")
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[2]))
+            .child(text(t, format!("Remove {address}?"), "text.primary", "font.ui.emphasis"))
+            .child(text(t, "Riffle revokes its access at Google and deletes this account's mail, drafts and Keychain items from this Mac. Mail in Gmail is not touched.", "text.secondary", "font.ui"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(SPACING[1]))
+                    .child(chip(t, "remove-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.removing = None;
+                        cx.notify();
+                    })))
+                    .child(chip(t, "remove-confirm-button", "Revoke and Remove", false).on_click(cx.listener(|this, _, _, cx| this.confirm_remove(cx)))),
+            )
+            .into_any_element()
+    }
+
+    fn add_account_sheet(&self, t: &Theme, a: &crate::accounts::AddAccount, cx: &mut Context<Self>) -> AnyElement {
+        use crate::accounts::Step;
+        let mut col = div().id("add-account").debug_selector(|| "add-account".into()).role(Role::Dialog).aria_label("Add Account").flex().flex_col().gap(px(SPACING[2]));
+        let cancel = chip(t, "add-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+            this.adding = None;
+            cx.notify();
+        }));
+        match &a.step {
+            Step::Picker | Step::Failed(_) => {
+                col = col.child(text(t, "Add Account", "text.primary", "font.ui.emphasis")).debug_selector(|| "add-picker".into());
+                if let Step::Failed(e) = &a.step {
+                    col = col.child(text(t, e.clone(), "text.secondary", "font.footer"));
+                }
+                let mut tiles = div().flex().flex_row().gap(px(SPACING[2]));
+                for tile in &a.tiles {
+                    let kind = tile.kind;
+                    let title = match tile.badge {
+                        Some(b) => format!("{} · {b}", tile.title),
+                        None => tile.title.to_string(),
+                    };
+                    let sel = format!("add-tile-{}", crate::settings::accounts::kind_str(kind));
+                    let mut c = chip(t, sel, title, false);
+                    c = if tile.enabled {
+                        c.on_click(cx.listener(move |this, _, _, cx| this.choose_tile(kind, cx)))
+                    } else {
+                        c.text_color(t.hsla("text.tertiary"))
+                    };
+                    tiles = tiles.child(c);
+                }
+                col = col.child(tiles).child(cancel);
+            }
+            Step::Client { client_id, client_secret } => {
+                col = col
+                    .child(text(t, "Your Google OAuth client", "text.primary", "font.ui.emphasis"))
+                    .child(text(t, "Riffle signs in with your own Desktop OAuth client. You enter it once; every Google account you add later uses it.", "text.secondary", "font.ui"))
+                    .child(self.text_field(t, EditTarget::AddClientId, client_id, "Client ID", cx))
+                    .child(self.text_field(t, EditTarget::AddClientSecret, client_secret, "Client secret", cx))
+                    .child(div().flex().flex_row().gap(px(SPACING[1])).child(cancel).child(chip(t, "add-client-continue", "Continue", false).on_click(cx.listener(|this, _, _, cx| this.submit_client(cx)))));
+            }
+            Step::Waiting { .. } => {
+                col = col.child(text(t, "Continue in your browser", "text.primary", "font.ui.emphasis")).child(text(t, "Sign in to Google and allow Riffle. This sheet moves on when you are done.", "text.secondary", "font.ui")).child(cancel);
+            }
+            Step::Confirm(f) => {
+                col = col
+                    .debug_selector(|| "add-confirm-screen".into())
+                    .child(text(t, f.address.clone(), "text.primary", "font.ui.emphasis"))
+                    .child(self.text_field(t, EditTarget::AddName, &f.name, "Name", cx));
+                let mut sw = div().id("add-swatches").role(Role::RadioGroup).aria_label("Colour").flex().flex_row().gap(px(SPACING[1]));
+                for (n, ac) in ACCOUNT_COLORS.iter().enumerate() {
+                    let num = n as u8 + 1;
+                    let sel = format!("add-swatch-{}", ac.name);
+                    sw = sw.child(
+                        div()
+                            .id(SharedString::from(sel.clone()))
+                            .debug_selector(move || sel.clone())
+                            .role(Role::RadioButton)
+                            .aria_label(ac.name)
+                            .w(px(16.))
+                            .h(px(16.))
+                            .rounded(px(8.))
+                            .bg(crate::theme::to_hsla(t.account_color(n)))
+                            .when(f.colour == num, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(f) = this.adding.as_mut().and_then(|a| a.form_mut()) {
+                                    f.colour = num;
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+                let mut own = div().flex().flex_row().gap(px(SPACING[1]));
+                for (o, title) in [(Ownership::Mine, "Mine"), (Ownership::Client, "Client's Workspace")] {
+                    own = own.child(chip(t, format!("add-ownership-{}", o.as_str()), title, f.ownership == o).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.adding.as_mut().and_then(|a| a.form_mut()) {
+                            f.ownership = o;
+                        }
+                        cx.notify();
+                    })));
+                }
+                col = col.child(sw).child(own).child(div().flex().flex_row().gap(px(SPACING[1])).child(cancel).child(chip(t, "add-confirm", "Add Account", false).on_click(cx.listener(|this, _, _, cx| this.confirm_add(cx)))));
             }
         }
         col.into_any_element()

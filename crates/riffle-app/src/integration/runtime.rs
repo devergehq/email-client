@@ -61,8 +61,12 @@ pub fn hub() -> Option<Arc<Hub>> {
 /// Returns the generation mirrored.
 pub fn mirror_if_changed(hub: &Hub, shared: &SharedRef, seen: u64) -> u64 {
     let g = hub.generation();
-    if g != seen && !hub.triage.lock().unwrap().inbox.accounts.is_empty() {
+    // Before the first account the shell keeps its own list; once mirrored,
+    // keep mirroring, so removing the last account empties the list.
+    let any = !hub.triage.lock().unwrap().inbox.accounts.is_empty();
+    if g != seen && (any || hub.mirrored.load(std::sync::atomic::Ordering::SeqCst)) {
         mirror(hub, &mut shared.borrow_mut().mailbox);
+        hub.mirrored.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     g
 }

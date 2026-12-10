@@ -20,7 +20,10 @@ pub use auth::{AccountAuth, Clock, GmailAuth, ManualClock, SystemClock};
 pub use engine::{is_rejection, AccountSync, ReauthOutcome, RejectedOp, SharedTxtSource, SyncManager, FOCUSED_POLL_MS, UNFOCUSED_POLL_MS};
 /// The production DNS TXT source for local DKIM/DMARC verification (REQ-SEC-14).
 pub use riffle_mime::localauth::{SystemTxtSource, TxtSource};
-pub use google::{google_account, google_refresh_token_key, remove_google_account, BrowserOpener, GoogleAccountError, GoogleAccountSpec, GoogleOrigin};
+pub use google::{
+    google_account, google_account_parts, google_refresh_token_key, google_shared_client, remove_google_account, set_google_shared_client, AccessTokenError,
+    BrowserOpener, GoogleAccessTokens, GoogleAccount, GoogleAccountError, GoogleAccountSpec, GoogleOrigin,
+};
 pub use status::{AccountStatus, Banner, BannerAction, SyncState};
 pub use store::{MemorySyncStore, SyncStore};
 
