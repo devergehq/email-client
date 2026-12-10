@@ -1,6 +1,6 @@
-Reviewer-session: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253
-Reviewed: 0c1eef03bd393b9e7bbb8edf65d591b907311001
-Previous reviewer-session: 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2 (reviewed 2aff9548); before that 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
+Reviewer-session: e330ac53-fdb7-45d0-95d2-412c0d3e1f16
+Reviewed: 69dfa7e990b6f5651feb532e80669eb9416e1a5e
+Previous reviewer-session: 8cac3b4c-e07f-4d45-a2ce-56f41aa2c253 (reviewed 0c1eef03); before that 94302dcb-9b5f-4cdc-b27f-6f792b15a4c2 (reviewed 2aff9548); before that 01d9cdd4-26f9-45bd-b8b3-53797ff440f2 (reviewed 6deb7123); before that 08ef1e97-ce98-41cf-83c8-d1ec3fd2f597 (reviewed 5dca3e18)
 
 Re-review of the revised 08 against GOAL-BRIEF, VISION and decisions D29–D39 and D80–D86.
 
@@ -72,20 +72,30 @@ MCP claims checked against `modelcontextprotocol/modelcontextprotocol`, `docs/sp
   - **Scope names.** 12's "Per-client scopes" lists `read`, `set_labels`, `mark_done`, `star` and `create_draft`. 08's scopes are `read:meta`, `read:body`, `read:headers`, `write:labels`, `write:triage`, `write:drafts` and `write:summaries` (08 already asks 15 to use them in REQ-SEC-19).
 
   Fix in **08**: add a `12-settings.md` row to the cross-file table covering these three items: the batch stepper capped at 100, read-limit controls (calls a minute and bodies an hour) plus the hourly change budget, and 08's scope names. Alternatively, drop "adjustable in Settings" from REQ-AGT-17.
-- Status: open — NEW. REQ-AGT-19 contradicts D57 on when `draft_reviewed` is emitted and what `approved` and `edited` mean.
+- Status: open — Re-review at 69dfa7e: partly fixed. REQ-AGT-19 now emits `draft_reviewed` once, at send, Discard or Reject, never at Approve, and Acceptance (c) checks that no event appears between Approve and send. That half of the finding is resolved. What is still missing is the outcome rule, which does not cover every case:
+  - REQ-AGT-19 says `approved` if "the body sent is unchanged since the agent's last write", and `edited` if "it was changed in compose after Approve". These two conditions do not cover every draft. 05 line 131 lets the human edit the draft in the queue with `I` **before** Approve. A draft edited that way and then approved and sent unchanged fails the `approved` test, because the body differs from the agent's last write. It also fails the `edited` test, because nothing changed after Approve. 08 gives it no outcome, although "exactly one outcome" is required. 05 line 133 and REQ-CMP-53 both say a queue edit reports `edited`.
+  - The 05 row in 08's cross-file table repeats the same two clauses ("changed in compose after Approve"), so it has the same gap.
+  - Fix in **08**: decide the send outcome by one test. `approved` if the body sent equals the agent's last write. `edited` otherwise, whether the change was made in the queue or in compose. Add an Acceptance case: edit in the queue with `I`, Approve, send unchanged → one event, `outcome=edited`. Make the same change to the 05 row.
+  - Original finding: REQ-AGT-19 contradicts D57 on when `draft_reviewed` is emitted and what `approved` and `edited` mean.
   - D57 says the event is emitted once, at the terminal event. On send it is `approved` if the body is unchanged since the agent wrote it, or `edited` if it changed in compose after Approve. Approve only writes the provider draft and emits nothing.
   - REQ-AGT-19 defines `approved` as "Approved unchanged" and `edited` as "Approved after a human edit", and never says the event waits for send. Its Acceptance ("Approving a second draft after changing one word produces `outcome=edited`") requires an event at Approve, which D57 forbids.
   - An implementation built from 08 emits at Approve. It then reports `approved` for a draft that the human rewrote in compose before sending, and it never reports the send.
   - Fix in **08**: say the event is emitted at the terminal event (send, Discard or Reject) and never at Approve. Define `approved` and `edited` by whether the body at send differs from the agent's last write. Change the Acceptance to: approve, change one word in compose, send → `edited`; approve and send unchanged → `approved`; no `draft_reviewed` event between Approve and send.
   - Fix the 05 cross-file row ("Approve-after-edit reports `edited`") the same way. 05 REQ-CMP-53 has the same Approve-time wording and is reviewed separately.
-- Status: open — NEW. REQ-AGT-14 has only the fixed ceiling of 100 IDs. D56 makes 08 the owner of a configurable batch cap of 1–100 with a default of 50, and 08's own `12-settings.md` row cites "the batch cap of REQ-AGT-14 (1–100, default 50)". REQ-AGT-14 contains neither the setting nor the default.
+- Status: closed — REQ-AGT-14 now caps each write call at `mcp.max_batch` (1–100, default 50, D56) under a fixed ceiling of 100. Over the setting but at most 100 IDs returns `-32602` `batch_too_large` and changes nothing. Over 100 IDs returns `-32602` `invalid_params`. The Errors table has a `batch_too_large` row with `data.max_batch`. The Acceptance covers 60 IDs refused under the default setting and accepted once the setting is 100. All of this matches 12 REQ-SET-25 and the 12 stepper (1–100, default 50, `mcp.max_batch`). 15 REQ-SEC-22's "at most 100" still holds as the ceiling, and sharing `-32602` keeps SEC-22's "invalid-params or queued" rule.
+  - Original finding: REQ-AGT-14 has only the fixed ceiling of 100 IDs. D56 makes 08 the owner of a configurable batch cap of 1–100 with a default of 50, and 08's own `12-settings.md` row cites "the batch cap of REQ-AGT-14 (1–100, default 50)". REQ-AGT-14 contains neither the setting nor the default.
   - So 08 does not define what a 60-ID `set_labels` returns under the default settings. Read as written, REQ-AGT-14 accepts it, while the 12 pane that mirrors 08 says the cap is 50.
   - Fix in **08**: REQ-AGT-14 caps a call at the client's batch setting (`mcp.max_batch`, 1–100, default 50) and rejects more with `-32602`. Add an Acceptance case: with the default setting, 51 IDs return `-32602` and 50 succeed. Keep 101 IDs as the hard ceiling. 15 REQ-SEC-22's "at most 100 messages a call" still holds as the ceiling.
+- Status: open — NEW. The Errors table's precedence list omits `batch_too_large` and `draft_not_editable`. The list is "`agents_paused`, `rate_limited`, `read_rate_limited`, `scope_not_granted`, `invalid_params`, `class_lower_rejected`", and REQ-AGT-14 added `batch_too_large` without placing it. So 08 does not say which code a 60-ID `set_labels` returns, under default settings, from a client that lacks `write:labels`: `-32003` `scope_not_granted` or `-32602` `batch_too_large`. Both are valid readings, and a client branching on `data.reason` (as the table invites) behaves differently. The same gap applies to `draft_not_editable` (`-32013`).
+  - Fix in **08**: place `batch_too_large` in the list, after `scope_not_granted` and with `invalid_params`, and also place `draft_not_editable`. Then every reason in the table has a rank.
 
 Other checks found no contradiction:
 - REQ-AGT-17's read limits (120 calls/min, 2,000 bodies/hr, `-32012` audited as `read_rate_limited`) match 15 REQ-SEC-33 and D56.
 - The 600 changes/hr limit and 60 write calls/min match D56 and 15 REQ-SEC-22.
 - REQ-AGT-35 matches D80 and 15 REQ-SEC-24.
 - The never-send rules match D32.
+- Re-review at 69dfa7e:
+  - Error codes are consistent across 08, 12 and 15. `-32003` `scope_not_granted` appears in 08 REQ-AGT-06 and 15 REQ-SEC-19. `-32010` `agents_paused` appears in 08 REQ-AGT-35, 12 REQ-SET-11, 14 and 15 REQ-SEC-24. `-32011` `rate_limited` and `-32012` `read_rate_limited` appear in 08 REQ-AGT-17, 12 REQ-SET-25 and 15 REQ-SEC-24/33. `-32602` `batch_too_large` appears only in 08, and 12's stepper uses the same key and range.
+  - 12 REQ-SET-25's scope checkboxes and defaults match REQ-AGT-06.
 ## Verdict
 Verdict: CHANGES
