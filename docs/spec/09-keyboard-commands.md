@@ -30,6 +30,7 @@ Related: triage semantics in `03-inbox-triage.md` (TRI), compose behaviour in `0
 | `List` | `Mail` | no | the thread list has focus |
 | `Screener` | `List` | no | the Screener view (TRI) is shown in the list |
 | `AgentDrafts` | `List` | no | the Agent Drafts queue is shown in the list |
+| `AgentDraftEdit` | `Global` | yes | an agent draft is being edited in place in the queue (`I`); it is not a composer and has no Send binding |
 | `AttachmentLibrary` | `List` | no | the attachment library view (ATT) is shown in the list |
 | `Reader` | `Mail` | no | the reading pane has focus |
 | `AttachmentStrip` | `Reader` | no | an attachment chip in a message card has focus (ATT) |
@@ -168,6 +169,11 @@ One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mec
 | AgentDrafts | `riffle.agent_draft.discard` | Discard the agent draft | `delete` | `delete` | = | MNU, D79 |
 | AgentDrafts | `riffle.agent_draft.discard` | Discard the agent draft | `#` | `#` | = | D79 |
 | AgentDrafts | `riffle.agent_draft.reject` | Reject with a reason (AGT REQ-AGT-19) | `shift-delete` | `shift-delete` | = | D79 |
+| AgentDraftEdit | `riffle.agent_draft.finish_edit` | Keep the edit (local, still pending) and return to the queue row | `escape` | `escape` | = | CMP D8 |
+| AgentDraftEdit | `riffle.agent_draft.approve_first` | Send nothing; show "Approve first: Esc, then Enter" | `cmd-enter` | `ctrl-enter` | = | CMP REQ-CMP-35, D34 |
+| AgentDraftEdit | `text.undo` | Undo typing | `cmd-z` | `ctrl-z` | = | macOS, D77 |
+| AgentDraftEdit | `text.redo` | Redo typing | `cmd-shift-z` | `ctrl-shift-z` | = | macOS, D77 |
+| AgentDraftEdit | `text.redo` | Redo typing (Windows convention) | — | `ctrl-y` | × | Win |
 | AttachmentLibrary | `riffle.attachment.toggle_layout` | Switch list / grid layout | `v` | `v` | = | ATT |
 | AttachmentLibrary | `riffle.attachment.quick_look` | Quick Look the selection | `space` | `space` | = | ATT, macOS |
 | AttachmentLibrary | `riffle.attachment.open` | Open with the default app | `enter` | `enter` | = | ATT |
@@ -264,6 +270,7 @@ Notes on the table:
 - **Undo is one stack** (REQ-TRI-25). `U` and `Cmd-Z` outside text fields reverse the most recent action of any kind: a triage action, a send still in its undo-send hold (REQ-CMP-29), or a discarded draft. Inside a text field `Cmd-Z` always undoes typing, including during an undo-send hold; the send is then undone with `U` once focus leaves the field, with the toast's Undo button, or with *Undo Send* in the palette (D77).
 - **Screener** inherits everything from `List` and `Mail`: `J`/`K` move, `Enter` opens, `E` marks the thread Done without deciding the sender, `G` chords leave. It adds only `Y` and `N`.
 - **Agent Drafts** inherits navigation from `List`. Triage keys such as `E`, `S` or `R` fall back to `Mail` but do nothing there, because their enabled-when needs a thread and an agent draft row is not one. `Cmd-Enter` is bound nowhere in `AgentDrafts` or its parents, so it does nothing in the queue (REQ-CMP-35).
+- **Agent-draft editor.** `I` in the queue edits the draft in place in the `AgentDraftEdit` text context. Its parent is `Global`, not `AgentDrafts` and not `Compose`: queue keys cannot fire while typing, and `Compose`'s `riffle.send` is not reachable. `Cmd-Enter` (Windows `Ctrl+Enter`) is bound to `riffle.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns focus to the draft's row. **Approve (`Enter` in the queue) is the only way forward**: it writes the provider draft and opens it in compose, where the normal Send keys apply (REQ-KEY-33, decisions.md D34).
 - **Re-authentication.** `Shift-R` in the list or reader re-authenticates the account whose banner is showing (the focused thread's account if several need it, otherwise the first in sidebar order). With the banner itself focused (`Ctrl-Tab` reaches it, or a click), `R` or `Enter` does the same (REQ-PRV-10, D75).
 - **Quote block focus.** `↓` on the last line of the compose body moves focus to the quote block. This is editor behaviour, not a keymap entry, so it is not in the table.
 - **Not default bindings:** the optional system-wide *New Message* hotkey (Settings → Keyboard, default none) and any key a user assigns to a saved search (SRC). Both are user entries in `keymap.json` and are checked for conflicts when recorded.
@@ -288,6 +295,11 @@ An inner context may rebind a key its parent also binds only if the pair is list
 | ComposeText | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | As above |
 | ComposeText | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | As above |
 | ComposeText | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | As above |
+| AgentDraftEdit | `cmd-z` | macOS | `text.undo` | `riffle.undo` | Text undo in the agent-draft editor (D77) |
+| AgentDraftEdit | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | Text redo in the agent-draft editor (D77) |
+| AgentDraftEdit | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | As above |
+| AgentDraftEdit | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | As above |
+| AgentDraftEdit | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | As above |
 | SearchText | `cmd-z` | macOS | `text.undo` | `riffle.undo` | D77 |
 | SearchText | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | D77 |
 | SearchText | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | D77 |
@@ -522,24 +534,42 @@ A sheet over the main window lists every binding in the active keymap, user over
 6. every Kept shortcut resolves, in every context, only to its allowed commands or to nothing;
 7. every `=` row's Windows key is the mechanical translation of its macOS key, and every `×` row differs from it;
 8. the two presets differ in exactly the keys of the preset table;
-9. `Send`, `Send and Done` and `Send later` carry `cmd` (macOS) or `ctrl` (Windows).
+9. `Send`, `Send and Done` and `Send later` carry `cmd` (macOS) or `ctrl` (Windows);
+10. no Send command is reachable, even through fallback, from `AgentDrafts` or `AgentDraftEdit` (`agent_draft_send_reachable=0`). Parenting the editor on `Compose` makes it fail with 16 reachable Send keys.
 
 Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on this revision:
 
 <!-- check-summary:begin -->
 ```
-contexts=17 table_rows=202
-bindings mac/riffle=205
-bindings mac/superhuman=205
-bindings win/riffle=190
-bindings win/superhuman=190
-reserved_mac=49 reserved_win_rules=11 kept_mac=25 kept_win=13 declared_overrides=47
-win_exceptions=43 win_mechanical_mismatch=0
+contexts=18 table_rows=207
+bindings mac/riffle=209
+bindings mac/superhuman=209
+bindings win/riffle=195
+bindings win/superhuman=195
+reserved_mac=49 reserved_win_rules=11 kept_mac=25 kept_win=13 declared_overrides=52
+win_exceptions=44 win_mechanical_mismatch=0
 preset_diff=5 keys h i shift-u u z (expected h i shift-u u z)
 send_without_modifier=0
+agent_draft_send_reachable=0
 KEYMAP-CHECK collisions=0 undeclared_shadows=0 chord_conflicts=0 text_leaks=0 reserved_hits=0 kept_violations=0 RESULT=PASS
 ```
 <!-- check-summary:end -->
+
+**Cross-file check (REQ-KEY-32).** `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` checks the other spec files against this one:
+
+- **A.** Every backticked `riffle.*` command id in `docs/spec/*.md` is a command in this file's binding table. File names such as `riffle.db` are not command ids.
+- **B.** Every key in a menu table of 11 (tables headed *Item | ⌘ shortcut | Key*) is converted from glyphs to keystroke syntax and resolved on macOS. It passes when a binding in this table for that key has an action or command name that shares a title word with the menu item, after stop-words and a short synonym list (Top → first, Bottom → last, Delete → trash). It also passes when the key is a Kept or reserved system shortcut with that meaning. A key in a row marked "in Agent Drafts" is resolved in `AgentDrafts`.
+- A mismatch is **listed** when the item's title words all appear in the *11-menus.md* change list below, and **unlisted** otherwise. `RESULT=PASS` requires `unknown_ids=0` and `unlisted=0`. A listed mismatch means 11 still has to apply an edit that this file already names.
+
+The check was itself tested against three seeded faults: an unknown command id (riffle.bogus_cmd) added to 05, Reply moved to `⌘T` in 11, and a stray `Q` on Print in 11. Each made it report `RESULT=FAIL` with the offending row.
+
+Output on this revision:
+
+<!-- crossref-summary:begin -->
+```
+CROSSREF ids=137 unknown_ids=0 menu_keys=134 menu_mismatch=32 listed=32 unlisted=0 RESULT=PASS
+```
+<!-- crossref-summary:end -->
 
 The script was itself checked against ten seeded faults (a duplicate key, an undeclared Screener shadow, `Ctrl+Shift+0`, a `Ctrl+Alt` binding, `⌥⌘D`, `Cmd-H` rebound, a bare letter in compose text, a bare `G`, a `Ctrl+Alt` text binding, and Send on `Alt-Enter`); each one made it report `RESULT=FAIL` with the offending row.
 
@@ -637,7 +667,7 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
 - **REQ-KEY-02** The default keymap binds exactly the rows of this file's binding table, in the contexts listed, and nothing else.
   Acceptance: A test loads the `riffle` preset and compares every binding to a fixture generated by `scripts/keymap-check.py --fixture` from the binding table, with zero differences on macOS and on Windows.
 - **REQ-KEY-03** No two default bindings share the same keystroke in the same context, and no inner binding shadows a parent binding unless it is listed under *Deliberate overrides*.
-  Acceptance: `scripts/keymap-check.py` reports `collisions=0` and `undeclared_shadows=0` for both presets on both platforms, including the `Screener`, `AgentDrafts`, `AttachmentLibrary`, `AttachmentStrip`, `Banner`, `QuoteBlock` and `Autocomplete` contexts.
+  Acceptance: `scripts/keymap-check.py` reports `collisions=0` and `undeclared_shadows=0` for both presets on both platforms, including the `Screener`, `AgentDrafts`, `AgentDraftEdit`, `AttachmentLibrary`, `AttachmentStrip`, `Banner`, `QuoteBlock` and `Autocomplete` contexts.
 - **REQ-KEY-04** No default binding uses a reserved shortcut, and every Kept shortcut resolves in every context only to its standard command.
   Acceptance: The script reports `reserved_hits=0` against the macOS and Windows reserved lists, and `kept_violations=0` after resolving each Kept keystroke (`Cmd-H`, `Cmd-Opt-H`, `Cmd-M`, `Cmd-Q`, `Cmd-W`, `Cmd-,`, `Cmd-Shift-/`, `Cmd-C/V/X`, `Cmd-Z`, `Cmd-Shift-Z` and the rest of the Kept table) in every context, with only `Cmd-Shift-C` in Compose and `Cmd-0` as declared overrides.
 - **REQ-KEY-05** Single-key bindings (no modifier) never fire while a text context has focus, including through fallback to a parent context.
@@ -694,8 +724,10 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
   Acceptance: With the Acme account in `needs_reauth`, pressing `Shift-R` in the inbox opens the Acme OAuth flow, and pressing `R` on a focused thread opens a reply.
 - **REQ-KEY-31** `Cmd-Shift-.` (Windows `Ctrl+Shift+.`) toggles Pause all agents from any context (REQ-SEC-24).
   Acceptance: Pressing `Cmd-Shift-.` while typing in a reply pauses agents, the toolbar shows the paused indicator, and pressing it again resumes them.
-- **REQ-KEY-32** Every key named in another spec file resolves to the command that file intends, or is listed under *Changes other files must make*.
-  Acceptance: A test extracts every backticked key from `docs/spec/*.md` other than this file and finds each one either in the binding table with the same command or in the change list.
+- **REQ-KEY-32** Every `riffle.*` command id named in any spec file is a command in this file's binding table. Every key in a menu table of 11 maps to a binding in this table for the same action, or the item has a pending edit under *Changes other files must make* (*11-menus.md*). Keys in other files' prose are not checked mechanically, because prose does not tie a key to a command. Those files name commands instead (D29).
+  Acceptance: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` exits 0 and prints a `CROSSREF` line with `unknown_ids=0`, `unlisted=0` and `RESULT=PASS`, matching the *crossref-summary* block under *Verification script*.
+- **REQ-KEY-33** Editing an agent draft in place (`I` in Agent Drafts) uses the `AgentDraftEdit` text context, whose parent is `Global`. No Send command is reachable from it. `Cmd-Enter` (Windows `Ctrl+Enter`) runs `riffle.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns to the queue, where Approve (`Enter`) is the only way forward (decisions.md D34, CMP REQ-CMP-35).
+  Acceptance: In Agent Drafts, press `I`, type "thanks", then press `Cmd-Enter`. Nothing is sent and no provider draft is created, the "Approve first" hint shows, and the draft stays pending in the queue with "thanks" in its body. Typing `e`, `#` and `j` in the editor inserts those characters. `Esc` then `Enter` opens the edited draft in compose as a provider draft. `scripts/keymap-check.py` reports `agent_draft_send_reachable=0`.
 
 ## References
 
