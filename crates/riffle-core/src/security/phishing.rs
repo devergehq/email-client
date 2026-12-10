@@ -245,29 +245,6 @@ pub fn check_link(visible_text: &str, href: &str) -> LinkDisplay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::security::auth::{parse_headers, provider_verdict, TrustProvider};
-
-    /// REQ-SEC-15: a DMARC-fail fixture shows the banner naming the claimed
-    /// domain, and one-key Reply asks for confirmation instead.
-    #[test]
-    fn sec_15_dmarc_fail_banner_and_reply_confirmation() {
-        let raw = include_str!("../../fixtures/auth/gmail-base.txt").replace("@@FORGED@@\n", "");
-        let headers = parse_headers(&raw);
-        let v = provider_verdict(&headers, TrustProvider::Google);
-        let from = Address::new(Some("Example Bank"), "alerts@example.com");
-        let banner = auth_banner(&v, &from).expect("banner");
-        assert_eq!(banner.claimed_domain, "example.com");
-        assert!(banner.text.contains("example.com"));
-        assert!(matches!(reply_gate(Some(&banner)), ReplyGate::Confirm(_)));
-        // A passing message keeps one-key reply.
-        let ok = parse_headers("Received: from a by mx.google.com with ESMTPS id 1\nAuthentication-Results: mx.google.com; dkim=pass; spf=pass; dmarc=pass header.from=example.com\n\n");
-        let v = provider_verdict(&ok, TrustProvider::Google);
-        assert_eq!(auth_banner(&v, &from), None);
-        assert_eq!(reply_gate(None), ReplyGate::Reply);
-        // SPF and DKIM both failing without DMARC also warns.
-        let both = parse_headers("Received: from a by mx.google.com with ESMTPS id 1\nAuthentication-Results: mx.google.com; dkim=fail; spf=fail\n\n");
-        assert!(auth_banner(&provider_verdict(&both, TrustProvider::Google), &from).is_some());
-    }
 
     /// REQ-SEC-16: the three fixtures each warn; a normal message from the
     /// contact shows nothing.

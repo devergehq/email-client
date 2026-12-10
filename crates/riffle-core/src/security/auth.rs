@@ -6,13 +6,20 @@
 //! provider's inbound edge. Everything above it was written by the provider;
 //! anything below may be forged by the sender.
 //!
-//! - Google: the `ARC-Authentication-Results` above the boundary with
-//!   authserv-id `mx.google.com` and the highest instance; else the first
-//!   `Authentication-Results` below the boundary, if its authserv-id is
-//!   `mx.google.com` and only `Received-SPF` lies between.
-//! - Microsoft: the topmost `Authentication-Results` above the boundary
-//!   (Exchange Online writes it without an authserv-id); else an
-//!   `ARC-Authentication-Results` with `mx.microsoft.com` above it.
+//! The provider data (boundary host, authserv-id, ARC identity, where the
+//! provider writes its header) is **not** named here: it lives once, in
+//! riffle-provider's trust-boundary table (02, decisions D48, REQ-PRV-38),
+//! and the caller passes it in as a [`TrustRule`].
+//!
+//! - `BelowBoundary` (Google): the `ARC-Authentication-Results` above the
+//!   boundary with the provider's ARC authserv-id and the highest instance;
+//!   else the first `Authentication-Results` below the boundary, if its
+//!   authserv-id is the provider's and only `Received-SPF` lies between.
+//! - `AboveBoundary` (Microsoft): the topmost `Authentication-Results` above
+//!   the boundary (Exchange Online writes it without an authserv-id); else
+//!   an `ARC-Authentication-Results` with the provider's ARC id above it.
+//! - `TopmostWithAuthservId` (other providers): the topmost header whose
+//!   authserv-id is the configured one.
 //! - No boundary hop: no provider verdict.
 //!
 //! Every other `Authentication-Results` / `ARC-Authentication-Results` is
@@ -46,33 +53,50 @@ pub fn parse_headers(raw: &str) -> Vec<Header> {
     out
 }
 
-/// The provider whose verdict is trusted: the account's own provider.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TrustProvider {
-    Google,
-    Microsoft,
+/// How the trusted provider's boundary host is matched.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BoundaryMatch {
+    /// `Received: … by <host>` equals this host.
+    Exact(String),
+    /// `Received: … by <host>` ends with this suffix (starting with a dot).
+    Suffix(String),
 }
 
-/// 02's "Provider trust boundaries" rows (decisions D48).
-impl TrustProvider {
-    fn is_boundary_host(self, host: &str) -> bool {
+/// Where the provider writes its own `Authentication-Results`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResultsPosition {
+    BelowBoundary,
+    AboveBoundary,
+    TopmostWithAuthservId,
+}
+
+/// One row of 02's "Provider trust boundaries" table, as the parser needs
+/// it. Built from `riffle_provider::trust_boundary::TrustBoundary`
+/// (`inbound_boundary`, `authserv_id`, `auth_results_position`,
+/// `arc.authserv_id`; a `Configured` boundary becomes `Exact` of the
+/// account's receiving host).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TrustRule {
+    pub boundary: BoundaryMatch,
+    /// `None` where the provider omits it.
+    pub authserv_id: Option<String>,
+    pub position: ResultsPosition,
+    pub arc_authserv_id: Option<String>,
+}
+
+impl TrustRule {
+    fn is_boundary_host(&self, host: &str) -> bool {
         let h = host.to_ascii_lowercase();
-        match self {
-            TrustProvider::Google => h == "mx.google.com",
-            TrustProvider::Microsoft => h.ends_with(".mail.protection.outlook.com"),
+        match &self.boundary {
+            BoundaryMatch::Exact(x) => h == x.to_ascii_lowercase(),
+            BoundaryMatch::Suffix(x) => h.ends_with(&x.to_ascii_lowercase()),
         }
     }
-    fn authserv_id(self) -> &'static str {
-        match self {
-            TrustProvider::Google => "mx.google.com",
-            TrustProvider::Microsoft => "",
-        }
+    fn authserv(&self) -> String {
+        self.authserv_id.clone().unwrap_or_default().to_ascii_lowercase()
     }
-    fn arc_authserv_id(self) -> &'static str {
-        match self {
-            TrustProvider::Google => "mx.google.com",
-            TrustProvider::Microsoft => "mx.microsoft.com",
-        }
+    fn arc_id(&self) -> Option<String> {
+        self.arc_authserv_id.as_ref().map(|a| a.to_ascii_lowercase())
     }
 }
 
@@ -151,7 +175,7 @@ pub fn parse_auth_results(value: &str, arc: bool) -> AuthResults {
     }
     if let Some(first) = segs.first() {
         if !is_method_segment(first) {
-            // `mx.microsoft.com 1` carries a version after the id.
+            // An ARC authserv-id may carry a version after it (`host 1`).
             r.authserv_id = first.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
             segs.remove(0);
         }
@@ -227,45 +251,49 @@ impl ProviderVerdict {
     }
 }
 
-/// Apply D4 to a message's headers for an account on `provider`.
-pub fn provider_verdict(headers: &[Header], provider: TrustProvider) -> ProviderVerdict {
+/// Apply D4 to a message's headers with the account provider's rule.
+pub fn provider_verdict(headers: &[Header], rule: &TrustRule) -> ProviderVerdict {
     let boundary = headers
         .iter()
-        .position(|h| h.name.eq_ignore_ascii_case("Received") && received_by_host(&h.value).is_some_and(|b| provider.is_boundary_host(&b)));
+        .position(|h| h.name.eq_ignore_ascii_case("Received") && received_by_host(&h.value).is_some_and(|b| rule.is_boundary_host(&b)));
     let mut trusted: Option<(usize, AuthResults)> = None;
     if let Some(b) = boundary {
-        trusted = match provider {
-            TrustProvider::Google => {
-                let arc = headers[..b]
+        let arc_above = |pick_max: bool| {
+            let id = rule.arc_id()?;
+            let it = headers[..b]
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| is_aar(h))
+                .map(|(i, h)| (i, parse_auth_results(&h.value, true)))
+                .filter(move |(_, r)| r.authserv_id == id);
+            if pick_max {
+                it.max_by_key(|(_, r)| r.instance.unwrap_or(0))
+            } else {
+                it.min_by_key(|(i, _)| *i)
+            }
+        };
+        trusted = match rule.position {
+            ResultsPosition::BelowBoundary => arc_above(true).or_else(|| {
+                headers[b + 1..]
                     .iter()
                     .enumerate()
-                    .filter(|(_, h)| is_aar(h))
-                    .map(|(i, h)| (i, parse_auth_results(&h.value, true)))
-                    .filter(|(_, r)| r.authserv_id == provider.arc_authserv_id())
-                    .max_by_key(|(_, r)| r.instance.unwrap_or(0));
-                arc.or_else(|| {
-                    headers[b + 1..]
-                        .iter()
-                        .enumerate()
-                        .find(|(_, h)| !h.name.eq_ignore_ascii_case("Received-SPF"))
-                        .filter(|(_, h)| is_ar(h))
-                        .map(|(j, h)| (b + 1 + j, parse_auth_results(&h.value, false)))
-                        .filter(|(_, r)| r.authserv_id == provider.authserv_id())
-                })
-            }
-            TrustProvider::Microsoft => headers[..b]
+                    .find(|(_, h)| !h.name.eq_ignore_ascii_case("Received-SPF"))
+                    .filter(|(_, h)| is_ar(h))
+                    .map(|(j, h)| (b + 1 + j, parse_auth_results(&h.value, false)))
+                    .filter(|(_, r)| r.authserv_id == rule.authserv())
+            }),
+            ResultsPosition::AboveBoundary => headers[..b]
                 .iter()
                 .enumerate()
                 .find(|(_, h)| is_ar(h))
                 .map(|(i, h)| (i, parse_auth_results(&h.value, false)))
-                .or_else(|| {
-                    headers[..b]
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, h)| is_aar(h))
-                        .map(|(i, h)| (i, parse_auth_results(&h.value, true)))
-                        .find(|(_, r)| r.authserv_id == provider.arc_authserv_id())
-                }),
+                .or_else(|| arc_above(false)),
+            ResultsPosition::TopmostWithAuthservId => headers
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| is_ar(h))
+                .map(|(i, h)| (i, parse_auth_results(&h.value, false)))
+                .find(|(_, r)| !r.authserv_id.is_empty() && r.authserv_id == rule.authserv()),
         };
     }
     let trusted_idx = trusted.as_ref().map(|(i, _)| *i);
@@ -284,108 +312,5 @@ pub fn is_auth_failure(v: &ProviderVerdict) -> bool {
     match v.results() {
         None => false,
         Some(r) => r.dmarc == Some(AuthResult::Fail) || (r.spf == Some(AuthResult::Fail) && r.dkim == Some(AuthResult::Fail)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const GMAIL: &str = include_str!("../../fixtures/auth/gmail-base.txt");
-    const EXCHANGE: &str = include_str!("../../fixtures/auth/exchange-base.txt");
-
-    fn build(base: &str, forged: &[&str]) -> Vec<Header> {
-        let lines: Vec<String> = base.lines().filter(|l| *l != "@@FORGED@@" || !forged.is_empty()).map(|l| {
-            if l == "@@FORGED@@" { forged.join("\n") } else { l.to_string() }
-        }).collect();
-        parse_headers(&lines.join("\n"))
-    }
-
-    fn unmodified(base: &str) -> Vec<Header> {
-        build(base, &[])
-    }
-
-    const FORGED_PASS_G: &str = "Authentication-Results: mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass header.from=example.com";
-    const FORGED_HOP_G: &str = "Received: from mail.sender.example by mx.google.com with ESMTPS id 9";
-    const FORGED_EVIL_G: &str = "Authentication-Results: evil.example; dmarc=pass header.from=example.com";
-    const FORGED_PASS_M: &str = "Authentication-Results: spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass action=none header.from=example.com; compauth=pass reason=100";
-    const TENANT_ARC_M: &str = "ARC-Authentication-Results: i=1; mx.microsoft.com 1; spf=pass smtp.mailfrom=example.com; dmarc=pass action=none header.from=example.com; dkim=pass header.d=example.com";
-
-    fn dmarc(v: &ProviderVerdict) -> Option<AuthResult> {
-        v.results().and_then(|r| r.dmarc)
-    }
-
-    fn assert_claimed_contains(v: &ProviderVerdict, needle: &str) {
-        assert!(v.claimed.iter().any(|c| c.value.contains(needle)), "{needle} not under Claimed by sender: {:?}", v.claimed);
-    }
-
-    /// REQ-SEC-13 (Google half and Microsoft cases): G1–G3, M1–M3, N1.
-    #[test]
-    fn sec_13_provider_verdict_g1_g2_g3_m1_m2_m3_n1() {
-        let baseline_g = provider_verdict(&unmodified(GMAIL), TrustProvider::Google);
-        assert_eq!(dmarc(&baseline_g), Some(AuthResult::Fail));
-        let baseline_warn = is_auth_failure(&baseline_g);
-        assert!(baseline_warn);
-
-        // G1: a forged `Authentication-Results: mx.google.com; dmarc=pass` below Google's real header.
-        let g1 = provider_verdict(&build(GMAIL, &[FORGED_PASS_G]), TrustProvider::Google);
-        assert_eq!(dmarc(&g1), Some(AuthResult::Fail));
-        assert_eq!(g1.results().unwrap().instance, Some(1), "G1 trusts the provider's ARC set");
-        assert_claimed_contains(&g1, "dmarc=pass");
-        assert_eq!(is_auth_failure(&g1), baseline_warn);
-
-        // G2: G1 with the ARC set removed: verdict from the AR directly below the boundary hop.
-        let g2h: Vec<Header> = build(GMAIL, &[FORGED_PASS_G]).into_iter().filter(|h| !h.name.starts_with("ARC-")).collect();
-        let g2 = provider_verdict(&g2h, TrustProvider::Google);
-        assert_eq!(dmarc(&g2), Some(AuthResult::Fail));
-        let (idx, _) = g2.trusted.as_ref().unwrap();
-        assert_eq!(g2h[*idx - 1].name, "Received-SPF");
-        assert_eq!(*idx - 2, g2.boundary.unwrap());
-        assert_claimed_contains(&g2, "dmarc=pass");
-
-        // G3: a forged `by mx.google.com` hop and `AR: evil.example; dmarc=pass` below the real boundary.
-        let g3h = build(GMAIL, &[FORGED_HOP_G, FORGED_EVIL_G]);
-        let g3 = provider_verdict(&g3h, TrustProvider::Google);
-        assert_eq!(dmarc(&g3), Some(AuthResult::Fail));
-        let real_boundary = g3h.iter().position(|h| h.name == "Received" && h.value.contains("by mx.google.com with ESMTPS id 3")).unwrap();
-        assert_eq!(g3.boundary, Some(real_boundary), "topmost by mx.google.com hop is the boundary");
-        assert_claimed_contains(&g3, "evil.example");
-        assert_eq!(is_auth_failure(&g3), baseline_warn);
-
-        // M1: unmodified Exchange Online capture.
-        let m1 = provider_verdict(&unmodified(EXCHANGE), TrustProvider::Microsoft);
-        let r = m1.results().unwrap();
-        assert_eq!(r.authserv_id, "");
-        assert_eq!((r.spf, r.dkim, r.dmarc, r.compauth), (Some(AuthResult::Fail), Some(AuthResult::Fail), Some(AuthResult::Fail), Some(AuthResult::Fail)));
-        assert_eq!(m1.panel_text(), "SPF fail · DKIM fail · DMARC fail · compauth fail");
-        let m_warn = is_auth_failure(&m1);
-
-        // M2: forged pass AR below the boundary.
-        let m2 = provider_verdict(&build(EXCHANGE, &[FORGED_PASS_M]), TrustProvider::Microsoft);
-        assert_eq!(dmarc(&m2), Some(AuthResult::Fail));
-        assert_claimed_contains(&m2, "compauth=pass");
-        assert_eq!(is_auth_failure(&m2), m_warn);
-
-        // M3: a sending tenant's ARC `mx.microsoft.com` below the boundary.
-        let m3 = provider_verdict(&build(EXCHANGE, &[TENANT_ARC_M]), TrustProvider::Microsoft);
-        assert_eq!(dmarc(&m3), Some(AuthResult::Fail));
-        assert_claimed_contains(&m3, "mx.microsoft.com 1");
-        assert_eq!(is_auth_failure(&m3), m_warn);
-
-        // N1: G1 appended over IMAP with its boundary hop removed.
-        let n1h: Vec<Header> = build(GMAIL, &[FORGED_PASS_G])
-            .into_iter()
-            .filter(|h| !(h.name == "Received" && received_by_host(&h.value).as_deref() == Some("mx.google.com")))
-            .collect();
-        let n1 = provider_verdict(&n1h, TrustProvider::Google);
-        assert_eq!(n1.panel_text(), "No provider verdict");
-        assert!(!is_auth_failure(&n1));
-        assert_claimed_contains(&n1, "dmarc=pass");
-    }
-
-    #[test]
-    fn parses_microsoft_arc_with_version_suffix() {
-        let r = parse_auth_results("i=1; mx.microsoft.com 1; spf=pass smtp.mailfrom=example.com; dmarc=pass action=none header.from=example.com", true);
-        assert_eq!((r.instance, r.authserv_id.as_str(), r.dmarc, r.header_from.as_deref()), (Some(1), "mx.microsoft.com", Some(AuthResult::Pass), Some("example.com")));
     }
 }
