@@ -554,8 +554,11 @@ fn rdr_32_open_in_browser_warns_exports_and_quit_deletes(cx: &mut TestAppContext
 #[test]
 fn rdr_32_launch_deletes_previous_session_exports() {
     let stale = reader::export_root().join("999999");
-    std::fs::create_dir_all(&stale).unwrap();
-    std::fs::write(stale.join("message-1.html"), "old").unwrap();
+    {
+        let _seeding = reader::export_root_lock();
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("message-1.html"), "old").unwrap();
+    }
     // A fresh app (its first use of the reader) cleans up.
     std::thread::spawn(|| drop(reader::shared())).join().unwrap();
     assert!(!stale.exists());

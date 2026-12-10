@@ -36,6 +36,14 @@ pub fn export_root() -> PathBuf {
     std::env::temp_dir().join("riffle-open-in-browser")
 }
 
+/// Serialises changes to [`export_root`] within this process (the launch cleanup, and
+/// tests that seed a previous session's directory).
+#[doc(hidden)]
+pub fn export_root_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Change the app-wide reader collaborators (body source, policy, engine …).
 pub fn configure(f: impl FnOnce(&mut ReaderShared)) {
     f(&mut shared().borrow_mut());
