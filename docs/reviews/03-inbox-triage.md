@@ -1,6 +1,6 @@
-Reviewer-session: 7ddc0869-41b6-4da8-9af2-7ce5d2202a8f
-Reviewed: 07dfa073d644f6fbc9d1c9c967b1ae73b5e55102
-Prior review: 93f07f6c-fccb-4ec6-8cb7-02a0ef2f5e50 at 709a430d1ddd74f8c0fc3577a8c76e9c5695a0fc
+Reviewer-session: c40b4c40-7650-425d-949b-d338f0a2a983
+Reviewed: 97829555b2b966529ab7ed83b06dec5b2b000710
+Prior review: 7ddc0869-41b6-4da8-9af2-7ce5d2202a8f at 07dfa073d644f6fbc9d1c9c967b1ae73b5e55102
 ## Findings
 - Status: closed — Screener hides machine mail: stages 1–5 bypass the Screener (REQ-TRI-35, fixture GitHub `review_requested` from a never-seen sender lands in Important), seeding adds senders read, starred or replied to (REQ-TRI-36), and existing inbox mail is never screened (REQ-TRI-37); recorded as D15.
 - Status: closed — Contract from a new human sender: the possibly-critical scan covers the Screener and every non-critical class with subject, body and attachment-filename matching (REQ-TRI-38), the band header count line opens with one command (REQ-TRI-39, "Services Agreement.pdf" fixture), Screener items count in the Dock badge (REQ-TRI-40), and "unclassified" is defined as stage 7 or 8 (REQ-TRI-33).
@@ -14,8 +14,8 @@ Prior review: 93f07f6c-fccb-4ec6-8cb7-02a0ef2f5e50 at 709a430d1ddd74f8c0fc3577a8
 - Status: closed — REQ-TRI-19 Acceptance now covers screen-in: two waiting messages move to Notifications with `riffle/screener` removed, and the next message goes straight to Notifications.
 - Status: closed — Critical band scope: "Where the Critical band appears" section, the class table, the design decisions row and REQ-TRI-04 all say every inbox view (unified, Other and its sub-views, Screener) and no label or search view.
 - Status: closed — Client-owned mailboxes: "Riffle state on accounts Patrick does not administer" section, REQ-TRI-47 (Local only by default for client Workspaces, `labels.list` shows no `riffle/` label), Limitations row, D16.
-- Status: open — NEW. Screener account scope contradicts 12 and D53. 03 applies the Screener to every account (Screener section, REQ-TRI-16), but `12-settings.md` sets "Screener applies to: Personal accounts" as the default (`inbox.screener_scope`), and decisions.md D53 says "conflicts with D2: reconcile in review". Since 03 owns the classifier (D31), 03 must state which accounts the Screener covers by default, add it to REQ-TRI-16's Acceptance (for example: a first-time sender on a client Workspace does or does not go to Screener), and decisions.md must record D53 as reconciled.
-- Status: open — NEW. Notification defaults contradict 12 and D54. REQ-TRI-42 and D19 set Important notifications off by default; `12-settings.md` Notifications pane sets "Important mail: Banner" and D54 says "Important: banner". Pick one, make 03 and 12 agree, and mark the losing decision (D19 or D54) superseded in decisions.md.
-- Status: open — NEW. Possibly-critical count scope is ambiguous. The scan covers the Important class too (Possibly critical section, REQ-TRI-38), but the count line, the generated view and REQ-TRI-39 say "in Screener and Other". The spec does not say whether a possibly-critical Important thread counts towards N or is listed in the Possibly critical view, so N cannot be tested. State it in REQ-TRI-39 and add an Important-class fixture to its Acceptance.
+- Status: closed — Screener scope: "Which accounts are screened (D35)" and REQ-TRI-16 set the default to on for Ownership = Mine and off for administered and client accounts, user-enableable per account. The Acceptance adds a client-Workspace case (goes to Important, no `riffle/screener`) and an enable-then-screened case. D35 records D53 as reconciled and D2's "every account" as superseded.
+- Status: closed — Notification defaults: REQ-TRI-42 and the background-notification section now set Critical: Banner + sound, Important: Banner, Notifications and Marketing: None, matching 12's Notifications pane (`notify.important` = Banner). D37 marks D19's "Important off" as superseded. The Acceptance tests the Important banner without sound.
+- Status: closed — Possibly-critical count scope: REQ-TRI-39 defines N over the Screener, Important, Notifications and Marketing. Its Acceptance adds an Important-class "invoice overdue" fixture that moves the line from 1 to 2, and the Possibly critical view lists both. The view definition (line 51) and the scan section say the same.
 ## Verdict
-Verdict: CHANGES
+Verdict: PASS
