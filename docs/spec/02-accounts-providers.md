@@ -22,10 +22,12 @@ So Riffle **tiers** its providers, ships **Google first**, and treats every othe
 |---|---|---|---|---|
 | 1 | Gmail and Google Workspace | Gmail REST API | OAuth 2.0 + PKCE, bring-your-own Google client | MVP |
 | 2 | Microsoft 365 and Outlook.com | Microsoft Graph REST | OAuth 2.0 + PKCE, Entra public client | Milestone after MVP |
-| 3a | Generic IMAP/SMTP (iCloud, Yahoo, self-hosted, Exchange IMAP) | IMAP4rev1/rev2 + SMTP submission | XOAUTH2/OAUTHBEARER where a client is configured, otherwise app password | Later |
+| 3a | Generic IMAP/SMTP (iCloud, Yahoo, AOL, self-hosted Dovecot/Postfix and similar) | IMAP4rev1/rev2 + SMTP submission | **App password only at launch** (D8); user-configured OAUTHBEARER/XOAUTH2 in a later milestone | Later |
 | 3b | Fastmail and other JMAP hosts | JMAP (RFC 8620/8621) | Fastmail API token, or OAuth once Riffle has a registered client | Later, opportunistic ("where cheap") |
 
 Gmail is never reached over IMAP, even after Tier 3a ships: the REST API is strictly better for labels, threads and history.
+
+**Tier 3a is app-password-only at launch.** No host that Tier 3a can reach offers OAuth to Riffle today. Google and Microsoft 365 go through their native tiers (REQ-PRV-17). Yahoo and AOL issue OAuth clients only to approved partners. iCloud has no third-party OAuth. The hosts that do accept SASL `OAUTHBEARER` without a partner agreement are self-hosted servers (for example Dovecot with an `oauth2` passdb against the operator's own identity provider) and hosts that implement `draft-ietf-mailmaint-oauth-public`. Both are left to a later milestone, where the user enters the endpoints by hand (REQ-PRV-33). Riffle does not promise OAuth for generic IMAP at launch.
 
 ## Decisions
 
@@ -40,7 +42,9 @@ Gmail is never reached over IMAP, even after Tier 3a ships: the REST API is stri
 - **Chosen:** each user creates a Google Cloud project, creates a "Desktop app" OAuth client, and pastes the client ID and secret into Riffle. Riffle ships step-by-step onboarding with deep links into the Cloud Console.
 - **Why:** the scopes Riffle needs (`gmail.modify`) are **restricted**. Any app that distributes one shared client to the public needs restricted-scope verification. If the data is stored on, or sent through, a server, the app also needs a yearly security assessment (CASA) by a Google-approved assessor. A personal project used by its own owner stays outside both.
 - **Publishing status:** the user's project is set to **In production** and left unverified. In **Testing**, consent and refresh tokens expire seven days after consent, and the project is capped at 100 test users. In production and unverified, the user sees an "unverified app" warning screen once per grant. That project is also limited to 100 users, which is irrelevant for one person.
-- **Workspaces Patrick administers (Deverge):** the project's consent screen can be **Internal**. Internal apps skip the unverified warning and verification for users in that organisation.
+- **How many projects (decisions.md D41):** **one** Google Cloud project, user type **External**, set to **In production**, with **one** Desktop OAuth client. That client serves every Google account the user adds: personal Gmail, Deverge and each client Workspace. The client ID and secret are entered once and reused for every later Google account, with no further entry. In the Deverge Workspace, Patrick (as admin) marks this client ID **Trusted** in Admin console → Security → API controls, so Deverge users are never blocked. Each client Workspace admin does the same for the same client ID (Workspace and tenant admin blocking, below).
+- **Optional hardening for Deverge:** a second project whose consent screen is **Internal** serves only users in that organisation. It skips the unverified warning, and its client cannot be used against any other domain. Riffle supports a per-account client override for this, but onboarding does not ask for it. A single Internal project cannot serve personal Gmail or client Workspaces, which is why External is the default.
+- **Rejected: Internal for Deverge plus External for everything else as the default.** It doubles the Cloud Console setup, the step where onboarding friction is highest, for the sake of one warning screen.
 - **Rejected: a Riffle-owned verified client.** It means verification, a CASA assessment, a yearly re-assessment and a published privacy policy. That cost only makes sense if Riffle is distributed to the public, and that is not the v1 goal.
 - **Rejected: Testing mode.** A weekly forced re-auth breaks the "fail visibly, never stall" principle every seven days.
 
@@ -49,7 +53,9 @@ Gmail is never reached over IMAP, even after Tier 3a ships: the REST API is stri
 - **Chosen:** Riffle ships one multi-tenant **public client** (no secret) registered in Entra, with delegated Graph scopes `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.Read`, `User.Read`, `offline_access`, and it accepts personal Microsoft accounts. Settings let a user swap in their own client ID.
 - **Why:** Microsoft has no restricted-scope or CASA regime that matches Google's for delegated mail scopes. Whether a user can consent is decided by **their tenant's** user-consent policy. A public client holds no secret, so shipping it is safe.
 - **Rejected: BYO-only for Microsoft.** It is consistent with Google, but registering an Entra app is harder for a non-admin than creating a Google project. A client tenant's admin would have to consent to an app the user made, which is no easier than consenting to Riffle's.
-- **Who owns the registration** (Deverge's tenant, with publisher verification through a Microsoft partner ID, or no verification) is a decision for Patrick. Until he decides, Riffle assumes a registration in the Deverge tenant without publisher verification.
+- **Who owns the registration:** Deverge's tenant (decisions.md D3, posted 9747ffc4bef7).
+- **What "unverified" means in practice:** Entra treats a user-consent request as risky when it is for a multi-tenant app with no verified publisher that asks for non-basic permissions. `Mail.ReadWrite` and `Mail.Send` are non-basic. Risk-based step-up consent (on by default) turns that request into an admin-consent requirement. Microsoft also recommends a tenant setting that allows user consent only for verified publishers and low-impact permissions. So an **unverified** Riffle registration means that, in practice, **every client M365 account needs its tenant admin to consent**. Only Deverge (where Patrick is admin) and personal Microsoft accounts get through without that.
+- **What removes this:** **publisher verification**. Deverge links its Microsoft AI Cloud Partner Program (formerly MPN) ID to the app registration, and its domain must match. The consent prompt then shows a verified publisher, and tenants whose policy allows user consent for verified publishers no longer step up. Verification is free. Assumed: Riffle completes publisher verification before Tier 2 ships (decisions.md D40, posted 300c9320d2b1). Until it does, Tier 2 onboarding tells the user that client tenants will ask for admin approval (Limitations).
 
 ### D4. Poll, don't push, in v1
 
@@ -66,10 +72,30 @@ Gmail is never reached over IMAP, even after Tier 3a ships: the REST API is stri
 |---|---|---|---|---|
 | Done | remove `INBOX` | move to Archive well-known folder | `MOVE` to `\Archive` special-use (RFC 6154), else configured folder | remove role `inbox`, add role `archive` |
 | Star | toggle `STARRED` | `flag.flagStatus = flagged` | `\Flagged` | keyword `$flagged` |
-| Important (signal) | `IMPORTANT` label | `inferenceClassification = focused` or `importance = high` | rules only | rules only |
-| Label | add/remove label | Graph categories (do not move the message) | IMAP keyword if `PERMANENTFLAGS` allows `\*`, else rules-only local label | add/remove mailbox |
+| Important (provider signal, TRI stage 8 input only) | `IMPORTANT` label | `inferenceClassification = focused` or `importance = high` | none | none |
+| Label | add/remove label | Graph categories (do not move the message) | IMAP keyword if `PERMANENTFLAGS` allows `\*`, else device-only local label (D7) | add/remove mailbox |
+| Triage state record (snooze due times, Screener decisions) | hidden `riffle/state` message (TRI) | one message in a hidden mail folder `Riffle State` (`isHidden: true`) | one message in a `Riffle/State` folder | one Email in a role-less `Riffle State` mailbox |
 
 On folder providers, Riffle labels map to **Graph categories** or **IMAP keywords**, never to folder copies. So the message stays in one place on the server, and the provider's own apps see the label.
+
+**Provider importance signals are not classification.** Gmail `IMPORTANT`, Graph `inferenceClassification` and Graph `importance` are passed to the triage pipeline in `03-inbox-triage.md` only as **stage 8** input (the last-resort default for otherwise unclassified mail). They never override stages 1–7, and PRV never maps them straight to the Important view.
+
+### D6. Where the triage state record lives on each provider
+
+- **Chosen (decisions.md D43):** each provider keeps TRI's state record on the server, so a second machine or a reinstall recovers it, as with Gmail. On Graph the record is one message in a mail folder that Riffle creates with `isHidden: true`. On IMAP it is one message in a folder named `Riffle/State` (or `Riffle.State`, using the server's hierarchy delimiter). Riffle replaces it with `APPEND` followed by expunging the old copy. On JMAP it is one Email in a mailbox with no role, named `Riffle State`. The record's body is the same JSON as TRI's Gmail record.
+- **Rejected: keeping it local on non-Gmail tiers.** That breaks the VISION rule against local-only triage state, and snoozes would be lost on reinstall.
+- **Effect:** the IMAP and JMAP folders are visible in other clients, because neither protocol has hidden folders. Their names say what they are.
+
+### D7. Device-only labels on IMAP servers without keywords (an exception to VISION)
+
+- **Chosen (decisions.md D44, posted 9f8640e8e954):** when an IMAP server's `PERMANENTFLAGS` does not include `\*`, Riffle labels and the class label cannot be stored on the server. Riffle keeps them in the local store as **device-only** labels. This is a deliberate, marked exception to VISION's "No local-only triage state". Its effect: on such accounts, class and labels do not reach other devices or other clients, and are lost if the local store is wiped. Done and Star still go to the server (`MOVE`, `\Flagged`).
+- The account's settings and every device-only label chip carry a "this device only" marker, so the exception is never silent.
+- **Rejected: refusing labels on those accounts.** Classification would then not work at all for them, which is worse than not syncing it.
+
+### D8. Tier 3a is app-password-only at launch
+
+- **Chosen (decisions.md D42):** generic IMAP/SMTP authenticates with an app password (or a server password over TLS for self-hosted servers) at launch. User-configured OAuth (`OAUTHBEARER`/`XOAUTH2`) is a later milestone (REQ-PRV-33). See "The honest call on generic" for why no launch host needs it.
+- **Rejected: shipping a generic OAuth path at launch.** No mainstream host it would work against takes OAuth from an unregistered client, so the path would be untested in practice.
 
 ## Unified data model
 
@@ -96,13 +122,32 @@ Tokens die for ordinary reasons: the user changed their password, an admin revok
 
 - `ok`: syncing normally.
 - `needs_reauth`: the refresh failed with `invalid_grant` or an equivalent error. The account's rows stay readable from the cache, queued writes are held (not dropped), and a banner offers one-key re-auth.
-- `blocked_by_admin`: Google `admin_policy_enforced` or `access_denied` for an unconfigured app, or Microsoft `AADSTS65001`/`AADSTS90094` (admin consent required). The banner explains who has to act and what to ask for, with the client ID ready to copy.
+- `blocked_by_admin`: Google `admin_policy_enforced` or `access_denied` for an unconfigured app, or Microsoft `AADSTS65001`/`AADSTS90094` (admin consent required) or `AADSTS53003` (blocked by Conditional Access). The banner explains who has to act and what to ask for, with the client ID ready to copy.
+- `client_invalid`: the OAuth **client itself** is gone or disabled, so re-auth cannot help. The banner leads the user to restore or recreate the client, not to sign in again.
 - `offline`: there is no network. This is not an auth problem, and Riffle does not prompt.
+
+### Error-to-state mapping
+
+| Provider response | Cause | State | What the banner offers |
+|---|---|---|---|
+| Google `invalid_grant` | password change with Gmail scopes, user or admin revoked the grant, Testing-mode 7-day expiry, refresh token **unused for 6 months**, or the token was evicted by Google's limit of 100 live refresh tokens per account per client (the oldest goes silently) | `needs_reauth` | one-key re-auth (REQ-PRV-10) |
+| Google `invalid_client`, `deleted_client` (Error 401), `unauthorized_client`, `disabled_client` | the BYO client was deleted (Google deletes OAuth clients inactive for 6 months, restorable in the Cloud Console for 30 days), disabled, or its secret was rotated | `client_invalid` | a link to the project's Credentials page with "Restore deleted client (within 30 days)", then "Enter a new client ID" for a recreated client. Re-auth is not offered |
+| Google `admin_policy_enforced`, `access_denied` (Workspace app control) | Workspace admin blocks the client | `blocked_by_admin` | copy client ID, admin request text |
+| Microsoft `invalid_grant` with `interaction_required` (for example `AADSTS50076` MFA required, `AADSTS50079` MFA enrolment required, `AADSTS50173` grant revoked by password change) | the user must interact | `needs_reauth` | one-key re-auth |
+| Microsoft `AADSTS65001`, `AADSTS90094` | admin consent required | `blocked_by_admin` | admin consent workflow link, copy client ID |
+| Microsoft `AADSTS53003` | blocked by Conditional Access | `blocked_by_admin` | names Conditional Access and the tenant admin; no retry |
+| Microsoft `AADSTS700016` (application not found in the directory), `AADSTS7000112` (application disabled) | the Riffle or BYO Entra app was deleted or disabled | `client_invalid` | for a BYO ID, "Enter a new client ID"; for Riffle's own ID, "Update Riffle" |
+
+Riffle keeps only one refresh token per account per client. A successful re-auth replaces the stored token and does not add a second, so Riffle never uses up the 100-token limit itself. Because Riffle exchanges tokens every few minutes while it runs, a client used daily never counts as inactive. The 6-month deletion threat applies to a machine left unused, and the `client_invalid` state covers it.
 
 ### Workspace and tenant admin blocking
 
 - **Google Workspace:** an admin can block unconfigured third-party apps, or restrict the Gmail service so only apps marked **Trusted** can reach it. A BYO client in a client's Workspace then needs that admin to add the client ID as Trusted. The GOAL-BRIEF also requires the client's written consent (see SEC).
-- **Microsoft Entra:** a tenant can turn off user consent, or allow it only for low-impact permissions and verified publishers. The user then sees "Need admin approval", and if the tenant has the admin consent workflow switched on, they can send a request from the prompt.
+- **Microsoft Entra:** a tenant can turn off user consent, or allow it only for low-impact permissions and verified publishers. Risk-based step-up consent turns user consent for an unverified multi-tenant app into an admin-consent requirement (D3). The user then sees "Need admin approval", and if the tenant has the admin consent workflow switched on, they can send a request from the prompt.
+
+### Sent copies on Tier 3a
+
+SMTP submission does not file a Sent copy. After a successful submission, Riffle `APPEND`s the sent message to the mailbox marked `\Sent` (RFC 6154 special-use), or to the configured Sent folder if none is marked. Some servers (iCloud, Fastmail's SMTP, and others) file a Sent copy themselves, and appending as well would duplicate it. An account therefore has a "Server saves sent mail" setting with three values: Detect (the default), Yes and No. In Detect mode, after the **first** send Riffle searches `\Sent` for the message's `Message-ID` for up to 30 seconds. If it finds it, it sets Yes and does not append. If not, it appends and sets No. Every later send follows the stored value. Graph (`sendMail` saves to Sent Items) and the Gmail API file their own Sent copies, so this applies only to Tier 3a.
 
 ## Aliases and send-as
 
@@ -120,7 +165,15 @@ Each account has a colour and a position. The colour marks its rows in the unifi
 | Limitation | Effect | How Riffle overcomes it |
 |---|---|---|
 | `gmail.modify` is a restricted scope | A shared, published client needs verification and CASA | Bring-your-own client (D2); Riffle never sends Gmail data to a server it runs |
-| Testing-mode tokens die after 7 days | A weekly forced re-auth | Onboarding walks the user through setting In production, and warns when the token response shows a short refresh-token lifetime (REQ-PRV-05) |
+| Testing-mode tokens die after 7 days, and Google gives no documented signal of Testing mode in the token response | A weekly forced re-auth that Riffle cannot detect at sign-in | An onboarding checklist step the user confirms ("Publishing status: In production"), plus an issue-time heuristic: a token lost within 8 days is reported as a likely Testing expiry (REQ-PRV-05) |
+| Unverified Entra publisher; risk-based step-up consent | Every client M365 tenant needs admin consent | Publisher verification before Tier 2 (D3, decisions.md D40); until then, Tier 2 onboarding says so up front and `blocked_by_admin` carries the admin consent workflow link |
+| Google deletes OAuth clients inactive for 6 months | Refresh fails with `deleted_client`, and re-auth cannot fix it | A `client_invalid` state that leads the user to restore the client within 30 days, or to enter a new one (REQ-PRV-30) |
+| Google refresh tokens expire after 6 months unused; 100 live refresh tokens per account per client | A long-idle machine, or repeated re-consent, loses the grant | `needs_reauth`; Riffle stores one refresh token per account per client and replaces it on re-auth |
+| Personal Microsoft account access tokens are opaque (not JWTs) | Claims (`scp`, `appid`) cannot be read for outlook.com accounts | Scopes are checked from the token endpoint's `scope` field, and the client ID by a successful refresh against it (REQ-PRV-06, REQ-PRV-07) |
+| Microsoft access tokens outlive a revoked grant (typically 60–90 minutes, unless CAE applies) | Revocation is noticed only at the next refresh or `401` | Revocation is measured from the provider's first rejection, not from the revoke click (REQ-PRV-09) |
+| IMAP servers without keyword support | Labels and class cannot live on the server | Device-only labels, marked as such: a deliberate exception to VISION's "No local-only triage state". Class and labels do not reach other devices on those accounts (D7) |
+| Tier 3a has no OAuth host at launch | Generic IMAP uses app passwords only | Said plainly (D8); user-configured OAuth comes later (REQ-PRV-33) |
+| SMTP submission files no Sent copy, and some servers file one themselves | A missing or duplicated Sent copy | Append to `\Sent` unless the server is detected or set to save Sent (REQ-PRV-35) |
 | Unverified warning screen | Looks alarming at sign-in | Onboarding shows a screenshot of the screen in advance and explains it is the user's own project |
 | Client Workspace admins block unconfigured apps | Sign-in fails for client accounts | A `blocked_by_admin` state with a copyable client ID and an admin-request text |
 | Entra tenants restrict user consent | "Need admin approval" | The same state, plus the admin consent workflow link |
@@ -138,21 +191,21 @@ Each account has a colour and a position. The colour marks its rows in the unifi
   Acceptance: with two Gmail accounts connected, a packet capture over a full sync and triage session shows TLS connections to `gmail.googleapis.com` and `oauth2.googleapis.com` and none to `imap.gmail.com:993`.
 - **REQ-PRV-03** Adding a Google account requires a user-supplied OAuth client ID (and its desktop client secret); Riffle ships no embedded Google client ID.
   Acceptance: a string search of the signed release binary finds no `*.apps.googleusercontent.com` value, and the Add Google Account flow cannot be completed with the client ID field empty.
-- **REQ-PRV-04** Google sign-in uses the authorization code flow with PKCE (S256) and a loopback redirect on `127.0.0.1` with an OS-assigned port, and requests the scopes `gmail.modify`, `openid` and `email` only.
-  Acceptance: the logged authorization URL (with secrets redacted) contains `code_challenge_method=S256`, a `redirect_uri` of `http://127.0.0.1:<port>`, and a `scope` value with exactly those three scopes.
-- **REQ-PRV-05** Google onboarding warns the user to publish their project to In production when the token response carries a `refresh_token_expires_in` of seven days or less, and records the refresh token's issue time so that a token lost within eight days is reported as a likely Testing-mode expiry.
-  Acceptance: with a project in Testing, adding an account shows a warning naming "In production" with a link to the Cloud Console consent screen page; with a project in production, no warning is shown; a revoked token six days after issue shows the Testing-mode hint in the re-auth banner.
+- **REQ-PRV-04** Google sign-in uses the authorization code flow with PKCE (S256) and a loopback redirect on `127.0.0.1` with an OS-assigned port (listener rules in REQ-SEC-35). The **base** grant requests the scopes `gmail.modify`, `openid` and `email` only. Optional features add scopes later through incremental authorization (REQ-PRV-31), never at first sign-in.
+  Acceptance: the logged authorization URL for adding a Google account (with secrets redacted) contains `code_challenge_method=S256`, a `redirect_uri` of `http://127.0.0.1:<port>`, and a `scope` value with exactly those three scopes, with no optional scope such as `gmail.settings.basic`.
+- **REQ-PRV-05** Google onboarding has a checklist step that the user must confirm, "Publishing status: In production", with a deep link to the Cloud Console Audience page, before the client ID is accepted. Riffle records each refresh token's issue time, and reports an `invalid_grant` within 8 days of issue as a likely Testing-mode expiry. A `refresh_token_expires_in` field in the token response is used only as an extra signal, when it is present.
+  Acceptance: the Add Google Account flow cannot pass the client step until the "In production" item is ticked, and the item links to the Audience page. With a token response that has no `refresh_token_expires_in` field, a simulated `invalid_grant` six days after issue shows the Testing-mode hint ("your project may be in Testing; set it to In production") in the re-auth banner. The same error 30 days after issue shows the plain re-auth banner without the hint.
 - **REQ-PRV-06** Microsoft 365 and Outlook.com accounts connect through Microsoft Graph with delegated scopes `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.Read`, `User.Read` and `offline_access`, using a public client with PKCE and no client secret.
-  Acceptance: a work account and a personal outlook.com account both complete sign-in, and the token response's `scp` claim lists exactly those delegated scopes.
+  Acceptance: a work account and a personal outlook.com account both complete sign-in. For each, the token endpoint response's `scope` field lists exactly the Graph scopes `Mail.ReadWrite`, `Mail.Send`, `MailboxSettings.Read` and `User.Read` (with or without the `https://graph.microsoft.com/` prefix, and without `offline_access`), and the response includes a `refresh_token`. Riffle never decodes the access token for this check, because personal-account tokens are opaque; a claim-based check of `scp` runs only in the work-account test, as an extra.
 - **REQ-PRV-07** Settings allow the Microsoft client ID to be replaced with a user-supplied Entra application ID per account.
-  Acceptance: entering a different client ID and re-authenticating produces tokens whose `appid` claim equals the entered value.
-- **REQ-PRV-08** A provider error meaning admin consent or an admin allow-list is required moves the account to a `blocked_by_admin` state with an explanation, the client ID ready to copy, and the text of a request to send to the admin.
-  Acceptance: simulated Google `admin_policy_enforced` and Microsoft `AADSTS65001` responses each show the `blocked_by_admin` banner with a Copy Client ID button, and the account does not retry sign-in automatically.
+  Acceptance: entering a different client ID and re-authenticating stores that ID with the account, and a refresh made by presenting only the entered `client_id` and the stored refresh token succeeds, while a refresh with the old ID is rejected (`AADSTS70000` or `invalid_grant`). This works the same for a work account and a personal account. For a work account the test also checks that the access token's `appid` claim equals the entered value.
+- **REQ-PRV-08** A provider error meaning admin consent, an admin allow-list or a Conditional Access block is required moves the account to a `blocked_by_admin` state with an explanation, the client ID ready to copy, and the text of a request to send to the admin.
+  Acceptance: simulated Google `admin_policy_enforced`, Microsoft `AADSTS65001` and Microsoft `AADSTS53003` responses each show the `blocked_by_admin` banner with a Copy Client ID button (the 53003 banner names Conditional Access), and the account does not retry sign-in automatically.
 - **REQ-PRV-09** A refresh failure of type `invalid_grant` (or the provider's equivalent) moves the account to `needs_reauth` within one sync cycle, and does not stall silently.
-  Acceptance: revoking Riffle's grant at the provider makes the account show `needs_reauth` in the sidebar within 90 seconds, with no unhandled error in the log.
-- **REQ-PRV-10** Re-authentication from `needs_reauth` takes one keystroke (`R`) on the account banner, and keeps the local cache and every queued write.
-  Acceptance: with three triage actions queued while in `needs_reauth`, pressing `R` and completing consent applies all three to the provider, and no cached message is re-downloaded.
-- **REQ-PRV-11** Each account shows exactly one of the states `ok`, `syncing`, `full_resync`, `needs_reauth`, `blocked_by_admin` or `offline` in the sidebar, and each state has its own visual treatment.
+  Acceptance: the time is measured from the provider's **first rejection** of the token (a `401` from the API, or a failed refresh), not from the revoke click. Google: revoking the grant at myaccount.google.com makes the account show `needs_reauth` within 90 seconds, because Google rejects the access token at once. Microsoft: after the grant is removed, the harness forces expiry (it discards the cached access token, so the next call must refresh), and the account shows `needs_reauth` within one sync cycle (60 s) of the failed refresh. In both cases the log has no unhandled error.
+- **REQ-PRV-10** Re-authentication from `needs_reauth` takes one keystroke and keeps the local cache and every queued write. The keystroke is `R`, and it triggers re-auth **only while the account banner has keyboard focus** (reached with `Tab` from the list or by clicking the banner). Everywhere else `R` stays Reply. The command palette also offers "Re-authenticate <account>". `09-keyboard-commands.md` owns the final binding.
+  Acceptance: with three triage actions queued while in `needs_reauth`, focusing the banner and pressing `R`, then completing consent, applies all three to the provider, and no cached message is re-downloaded. With a message selected in the list and the banner visible but not focused, `R` opens a reply to that message and starts no auth flow.
+- **REQ-PRV-11** Each account shows exactly one of the states `ok`, `syncing`, `full_resync`, `needs_reauth`, `blocked_by_admin`, `client_invalid` or `offline` in the sidebar, each state has its own visual treatment, and provider errors map to states as in the Error-to-state mapping table.
   Acceptance: forcing each state in a debug build shows a distinct icon and tooltip, and the screen reader label names the state.
 - **REQ-PRV-12** Gmail incremental sync uses `users.history.list` from the stored `historyId`, polled every 30 seconds while the window is focused and every 60 seconds otherwise.
   Acceptance: a label added in Gmail web appears in Riffle within 35 seconds with the window focused, and request logs show `history.list` calls at the configured intervals.
@@ -164,8 +217,8 @@ Each account has a colour and a position. The colour marks its rows in the unifi
   Acceptance: a message moved from Inbox to Archive in Outlook keeps the same `provider_message_id` in Riffle's store, and the request log shows the header on every `/messages` call.
 - **REQ-PRV-16** Tier 3a IMAP sync uses `QRESYNC` when the server advertises it, else `CONDSTORE`, else UID-range fetch with a flag rescan; it uses `IDLE` on INBOX when advertised, and treats a `UIDVALIDITY` change as a resync of that folder only.
   Acceptance: against Dovecot with QRESYNC enabled, the protocol log shows `SELECT ... (QRESYNC (...))`; against a server without either extension, flag changes still appear within one poll interval; changing `UIDVALIDITY` in a test server resyncs only that folder.
-- **REQ-PRV-17** Tier 3a authenticates with SASL `XOAUTH2` or `OAUTHBEARER` (RFC 7628) when an OAuth client is configured for the host, and otherwise with an app password, and never sends a plain account password to a host on the known OAuth-only list (Google, Microsoft 365).
-  Acceptance: adding `imap.gmail.com` or `outlook.office365.com` as a generic IMAP account is refused with a message pointing to the native Gmail or Microsoft provider.
+- **REQ-PRV-17** At launch, Tier 3a authenticates only with an app password (or a server password over TLS for a self-hosted server), stored in the `SecretStore`. It refuses hosts on the known OAuth-only list (Google, Microsoft 365), whose mail goes through the native providers.
+  Acceptance: adding `imap.gmail.com` or `outlook.office365.com` as a generic IMAP account is refused with a message pointing to the native Gmail or Microsoft provider. Adding an iCloud account with an app-specific password syncs INBOX. The Add IMAP Account form has no OAuth option in a launch build.
 - **REQ-PRV-18** Tier 3b JMAP accounts authenticate with a Fastmail API token supplied by the user, and sync with `Email/changes` and `Mailbox/changes` from the stored state strings.
   Acceptance: a Fastmail account added with an API token lists its mailboxes, and a keyword change made in Fastmail web appears in Riffle within one poll interval.
 - **REQ-PRV-19** The store models mailbox membership as a set per message, and records per account whether mailboxes are label-shaped or folder-shaped.
@@ -190,6 +243,22 @@ Each account has a colour and a position. The colour marks its rows in the unifi
   Acceptance: marking 2,000 Gmail messages Done issues at most two `batchModify` calls, and a simulated 429 results in a retry after backoff with the operation completing and no error toast.
 - **REQ-PRV-29** The Add Account picker lists Google, Microsoft, Fastmail (JMAP) and Other (IMAP), and marks the providers that are not in the current build as unavailable rather than hiding them.
   Acceptance: in an MVP build, the picker shows four tiles with only Google enabled, and the others carry a "coming later" label.
+- **REQ-PRV-30** A Google `invalid_client`, `deleted_client`, `unauthorized_client` or `disabled_client`, or a Microsoft `AADSTS700016` or `AADSTS7000112`, on refresh or sign-in moves the account to `client_invalid`. The banner leads to restoring or replacing the client, and Riffle does not start a re-auth flow.
+  Acceptance: a simulated refresh response `{"error":"invalid_client"}` (and, separately, `deleted_client`) shows the client-recovery banner with "Restore deleted client" and "Enter a new client ID", pressing `R` with the banner focused opens no browser, and the log shows no repeated sign-in attempts over 10 minutes.
+- **REQ-PRV-31** Optional features request extra Google scopes through incremental authorization (`include_granted_scopes=true`) only when the user turns the feature on, and each optional scope is off by default. The only optional scope defined is `gmail.settings.basic`, for mirroring rules as Gmail filters (decisions.md D7, a post-MVP opt-in owned by `03-inbox-triage.md`).
+  Acceptance: on a fresh account the granted scopes are exactly the three base scopes. Turning on filter mirroring opens a consent screen asking only for `gmail.settings.basic`, and the resulting token response's `scope` lists the three base scopes plus `gmail.settings.basic`. Turning it off and choosing "Remove permission" re-grants the base set only.
+- **REQ-PRV-32** One Google OAuth client ID and secret, entered once, serve every Google account the user adds. Later Google accounts reuse the stored client without asking for it again, and a per-account override exists for an optional Internal project.
+  Acceptance: after adding a personal Gmail account with a client ID, adding a Workspace account and a second Gmail account shows no client ID field, and all three accounts' stored client references point to the same `SecretStore` item.
+- **REQ-PRV-33** (Later milestone, not in the launch build.) Tier 3a can authenticate with SASL `OAUTHBEARER` (RFC 7628) or `XOAUTH2` against a host for which the user enters the authorization endpoint, token endpoint, client ID and scope, or which publishes them under `draft-ietf-mailmaint-oauth-public`. Authorization uses PKCE and the loopback redirect.
+  Acceptance: against a Dovecot test server with an `oauth2` passdb backed by a test identity provider (for example Keycloak), entering that provider's endpoints, client ID and scope completes sign-in, the IMAP protocol log shows `AUTHENTICATE OAUTHBEARER` succeeding, and a wrong client ID fails with a visible error.
+- **REQ-PRV-34** On Graph, IMAP and JMAP accounts, the triage state record is stored on the server as in D6: a message in a Graph mail folder created with `isHidden: true`, a message in an IMAP `Riffle/State` folder, or an Email in a role-less JMAP `Riffle State` mailbox.
+  Acceptance: after snoozing a message on each provider and wiping the local store, a re-sync restores the snooze due time from the server record. The Graph folder does not appear in Outlook on the web's folder list.
+- **REQ-PRV-35** After a successful Tier 3a SMTP submission, Riffle appends the message to the `\Sent` special-use mailbox (RFC 6154), unless the account's "Server saves sent mail" setting is Yes, or the server was detected as saving Sent on the first send.
+  Acceptance: on a Dovecot test server, one send yields exactly one copy in `\Sent`. On a test server configured to file submitted mail in Sent itself, the first send is detected (setting becomes Yes) and both the first and a second send leave exactly one copy each.
+- **REQ-PRV-36** IMAP accounts whose server cannot store keywords keep Riffle labels and class as device-only labels, and the UI marks each one "this device only".
+  Acceptance: against a test server whose `PERMANENTFLAGS` lacks `\*`, applying a label stores it locally, shows the label chip with the "this device only" marker, and leaves the server's flags for that message unchanged.
+- **REQ-PRV-37** Tier 2 onboarding states before sign-in that a client organisation's Microsoft 365 tenant may require its admin to approve Riffle while the registration's publisher is unverified, and shows the verified-publisher status of the client ID in use.
+  Acceptance: in a build whose Riffle client ID has no verified publisher, the Add Microsoft Account screen shows the admin-approval notice and "Publisher: unverified". With a BYO client ID it shows the notice naming the user's own app.
 
 ## References
 

@@ -24,3 +24,9 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D26 | Distribution: Developer ID, not sandboxed, outside Mac App Store (paid Apple Developer membership) | Yes | not posted | PLT |
 | D27 | Cloud key for built-in agent applies only to accounts ticked one by one; client Workspaces excluded by default | Yes | not posted | AGT, SEC |
 | D28 | Minimum macOS 13 | 13 | not posted | PLT |
+| D40 | Microsoft Entra registration: Deverge-tenant multi-tenant public client gets Microsoft publisher verification (AI Cloud Partner Program ID) before Tier 2 ships; until then client M365 tenants need admin consent | Verify before Tier 2 | 300c9320d2b1 | PRV |
+| D41 | Google Cloud layout: one External project, In production, one Desktop client reused for every Google account; an Internal Deverge project is optional hardening | One External project | f5bcfbfc8795 | PRV |
+| D42 | Tier 3a generic IMAP/SMTP authenticates with app passwords only at launch; user-configured OAUTHBEARER/XOAUTH2 endpoints come in a later milestone | App password only at launch | not posted | PRV |
+| D43 | Triage state record (snooze due times, Screener decisions) on non-Gmail providers: Graph hidden folder (`isHidden`), IMAP `Riffle/State` folder, JMAP role-less `Riffle State` mailbox | Yes | not posted | PRV, TRI |
+| D44 | IMAP servers without keyword support: device-only local labels as a marked exception to VISION's "no local-only triage state" | Allow, marked device-only | 9f8640e8e954 | PRV, TRI |
+| D45 | Data-owner class defaults to `client` unless the address's domain is on the own-domains list, seeded with deverge.com.au and consumer webmail domains | Seed with deverge.com.au and consumer domains | 0661947ae934 | SEC, AGT |
