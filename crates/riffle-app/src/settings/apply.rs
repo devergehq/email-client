@@ -5,7 +5,7 @@
 
 use super::model::RemoteException;
 use super::Settings;
-use riffle_core::{Label, LabelDelta, MailClass, Message, TriageAction};
+use riffle_core::{LabelDelta, MailClass, Message, TriageAction};
 use riffle_render::remote::{RemoteChoice, RemotePolicy};
 use riffle_triage::notify::{Alert, NotifyPolicy};
 use riffle_triage::TriageSettings;

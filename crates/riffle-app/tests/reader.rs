@@ -620,3 +620,44 @@ fn cmp_21_drag_selection_in_reader_limits_the_reply_quote(cx: &mut TestAppContex
     assert!(!q.text.contains("Hi there") && !q.text.contains("Regards"), "only the selection: {}", q.text);
     assert_eq!(state().borrow().selection, None, "taken by the reply");
 }
+
+/// A search's matched words are drawn highlighted in the result row's
+/// subject and snippet and in the opened message's text body (REQ-SRC-12).
+#[gpui::test]
+fn src_12_search_terms_drawn_highlighted_in_rows_and_reader(cx: &mut TestAppContext) {
+    let raw = b"From: Kate <kate@client.example>\r\nTo: me@example.com\r\nSubject: Subject 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe quarterly figures.\r\n\r\nNothing else here.\r\n".to_vec();
+    let mut o = open(cx, std::slice::from_ref(&raw), "src12");
+    o.shared.borrow_mut().mailbox.messages.values_mut().for_each(|m| m.snippet = "The quarterly figures.".into());
+    o.view.update_in(o.vcx, |v, w, cx| {
+        let k = |s: &str| riffle_app::keymap::Stroke::parse(s).unwrap();
+        v.model.key(k("/"), std::time::Instant::now());
+        v.model.edit(Some("quarterly"));
+        v.model.key(k("enter"), std::time::Instant::now());
+        // The provider's results for the query.
+        use riffle_app::search::{merge::Merge, source::{Hit, Page}};
+        let a = riffle_core::ids::AccountId::new("a1");
+        let mut m = Merge::new([a.clone()]);
+        let hit = Hit { account: a.clone(), thread: ThreadId::new("t1"), message: MessageId::new("t1-m1"), date_ms: 1, subject: "Subject 1".into(), from: "kate@client.example".into(), snippet: "The quarterly figures.".into() };
+        m.page(&a, Page { hits: vec![hit], next: None });
+        riffle_app::search::deliver(&mut v.model, "quarterly", &m);
+        v.after_change(w, cx);
+    });
+    // The search result's row: the snippet's match is a highlight range.
+    redraw(&mut o);
+    let (subject, snippet) = o.view.read_with(o.vcx, |v, _| {
+        assert_eq!(v.model.highlight, vec!["quarterly".to_string()], "terms for the view");
+        v.model.row_highlights(0)
+    });
+    assert!(subject.is_empty());
+    assert_eq!(snippet, vec![4..13], "\"quarterly\" in the snippet");
+    // Open it: the reader's text paragraph carries the same highlight.
+    o.view.update_in(o.vcx, |v, w, cx| v.run("riffle.open", None, w, cx));
+    redraw(&mut o);
+    let s = state();
+    let s = s.borrow();
+    assert_eq!(s.highlight, vec!["quarterly".to_string()]);
+    assert_eq!(s.highlights("The quarterly figures."), vec![4..13]);
+    assert!(s.highlights("Nothing else here.").is_empty());
+    drop(s);
+    assert!(o.vcx.debug_bounds("reader-body-0").is_some(), "the highlighted body is drawn");
+}

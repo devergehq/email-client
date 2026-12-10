@@ -118,6 +118,9 @@ pub struct Hub {
     pub status: Mutex<BTreeMap<AccountId, AccountStatus>>,
     /// Local DKIM/DMARC results stored at sync (shown by the metadata panel).
     pub local_auth: Mutex<HashMap<MessageId, LocalAuthResult>>,
+    /// Called for every message after it first syncs (raw cache, attachment
+    /// metadata); installed by the app once the store is open.
+    pub sync_hook: Mutex<Option<SyncHook>>,
     pub cmds: Mutex<Vec<Cmd>>,
     /// The outcome of each re-authentication, for the UI and tests.
     pub reauth_log: Mutex<Vec<(AccountId, ReauthOutcome)>>,
@@ -142,6 +145,7 @@ impl Hub {
             badge: Mutex::new(None),
             status: Mutex::default(),
             local_auth: Mutex::default(),
+            sync_hook: Mutex::default(),
             cmds: Mutex::default(),
             reauth_log: Mutex::default(),
             open_requests: Mutex::default(),
@@ -280,6 +284,20 @@ pub fn health_of(s: &SyncState) -> AccountHealth {
         _ => AccountHealth::Healthy,
     }
 }
+
+/// One message sync has just fetched for the first time.
+pub struct SyncedMessage {
+    pub account: AccountId,
+    pub provider: Arc<dyn Provider>,
+    /// The provider's message id.
+    pub message: String,
+    /// The raw RFC 5322 bytes, when the fetch succeeded.
+    pub raw: Option<Vec<u8>>,
+    pub now_ms: i64,
+}
+
+/// See [`Hub::sync_hook`].
+pub type SyncHook = Arc<dyn Fn(SyncedMessage) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
 
 pub struct Integration {
     pub hub: Arc<Hub>,
@@ -462,8 +480,13 @@ impl Integration {
             }
         }
         let mut items = vec![];
+        let hook = self.hub.sync_hook.lock().unwrap().clone();
+        let mut synced = vec![];
         for m in &fresh {
             let raw = l.provider.get_raw(&m.provider_message_id).await.ok();
+            if hook.is_some() {
+                synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: raw.clone(), now_ms });
+            }
             // Sync verified DKIM/DMARC when it fetched the message and
             // stored the verdict; ingest reads it rather than looking up again.
             let local = l.store.local_auth(id, &m.provider_message_id);
@@ -501,6 +524,11 @@ impl Integration {
         }
         for n in &posted {
             self.notifier.post(n);
+        }
+        if let Some(h) = hook {
+            for s in synced {
+                h(s).await;
+            }
         }
     }
 

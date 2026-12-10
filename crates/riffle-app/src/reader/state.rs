@@ -148,6 +148,8 @@ pub struct ReaderState {
     /// Text selected in the reader; R/A/F quote only it (REQ-CMP-21).
     pub selection: Option<String>,
     selected: Option<(usize, std::ops::RangeInclusive<usize>)>,
+    /// Search terms to highlight in text bodies (REQ-SRC-12).
+    pub highlight: Vec<String>,
 }
 
 fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
@@ -258,6 +260,14 @@ impl ReaderState {
         }
     }
 
+    /// Byte ranges of a text paragraph to highlight for the current search.
+    pub fn highlights(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if self.highlight.is_empty() {
+            return vec![];
+        }
+        crate::search::local::highlight(text, &self.highlight)
+    }
+
     /// Mouse down on a paragraph: start a selection there.
     pub fn press_paragraph(&mut self, card: usize, para: usize) {
         self.drag = Some((card, para));
@@ -296,7 +306,7 @@ impl ReaderState {
         if let Some(t) = self.tracker.as_mut() {
             t.thread_closed();
         }
-        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), ..ReaderState::default() };
+        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), highlight: std::mem::take(&mut self.highlight), ..ReaderState::default() };
         self.thread = thread.clone();
         let Some(thread) = thread else { return vec![] };
         let sh = shared();

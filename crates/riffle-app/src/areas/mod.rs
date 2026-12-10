@@ -78,7 +78,7 @@ pub fn all() -> Vec<Box<dyn Area>> {
     vec![
         Box::new(crate::compose::ComposeArea::default()),
         Box::new(crate::search::SearchArea::default()),
-        Box::new(crate::attachments::AttachmentsArea::default()),
+        Box::new(crate::attachments::AttachmentsArea::new()),
         Box::new(crate::settings::SettingsArea::default()),
         Box::new(crate::reader::ReaderArea::default()),
         Box::new(crate::inbox::InboxArea::default()),

@@ -243,6 +243,12 @@ pub struct WindowModel {
     pub requests: Vec<Request>,
     /// Every command run, in order (the audit trail tests read).
     pub ran: Vec<String>,
+    /// Search terms the list and the reader highlight for the current view
+    /// (REQ-SRC-12); refreshed before each frame.
+    pub highlight: Vec<String>,
+    /// Saved searches' last fetched unread counts ("12", "99+"), by name
+    /// (REQ-SRC-20); refreshed before each frame.
+    pub saved_counts: std::collections::BTreeMap<String, String>,
     /// The thread a thread window shows.
     pub thread: Option<ThreadId>,
     /// "Approve first" style transient hint shown in the footer.
@@ -288,6 +294,8 @@ impl WindowModel {
             toast: None,
             requests: vec![],
             ran: vec![],
+            highlight: vec![],
+            saved_counts: Default::default(),
             thread: None,
             hint: None,
             expanded_accounts: BTreeSet::new(),
@@ -756,6 +764,44 @@ impl WindowModel {
             }),
             _ => None,
         }
+    }
+
+    /// Refresh what the frame draws from the areas: search highlight terms
+    /// (also handed to the reader, REQ-SRC-12) and saved-search counts (REQ-SRC-20).
+    pub fn refresh_derived(&mut self) {
+        let terms = crate::search::area(self, |a, w| a.highlight_terms(&w.view)).unwrap_or_default();
+        crate::areas::with_area(self, |r: &mut crate::reader::ReaderArea, _| r.state.borrow_mut().highlight = terms.clone());
+        self.highlight = terms;
+        self.saved_counts = crate::search::area(self, |a, _| {
+            a.saved.list.iter().filter_map(|s| a.saved.count(&s.name).map(|c| (s.name.clone(), c.label()))).collect()
+        })
+        .unwrap_or_default();
+    }
+
+    /// What each sidebar row shows as its count: unread for views and
+    /// accounts, the saved search's count for a saved search (REQ-SRC-20).
+    pub fn sidebar_count_labels(&self) -> Vec<Option<String>> {
+        let counts = self.sidebar_counts();
+        self.sidebar()
+            .iter()
+            .enumerate()
+            .map(|(i, (_, v))| match v {
+                Some(View::Search(q)) => self.saved_counts.get(q).filter(|c| c.as_str() != "0").cloned(),
+                _ => counts.get(i).copied().flatten().filter(|n| *n > 0).map(|n| n.to_string()),
+            })
+            .collect()
+    }
+
+    /// Byte ranges of row `i`'s subject and snippet to highlight.
+    pub fn row_highlights(&self, i: usize) -> (Vec<std::ops::Range<usize>>, Vec<std::ops::Range<usize>>) {
+        if self.highlight.is_empty() {
+            return (vec![], vec![]);
+        }
+        let Some(r) = self.row_at(i) else { return (vec![], vec![]) };
+        let s = self.shared.borrow();
+        let subject = s.mailbox.thread(&r).map(|t| t.subject.clone()).unwrap_or_default();
+        let snippet = s.mailbox.latest(&r).map(|m| m.snippet.clone()).unwrap_or_default();
+        (crate::search::local::highlight(&subject, &self.highlight), crate::search::local::highlight(&snippet, &self.highlight))
     }
 
     // ---- keys ----------------------------------------------------------

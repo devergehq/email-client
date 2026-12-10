@@ -28,6 +28,12 @@ fn main() {
         // Accounts: Google, the Keychain, the browser and the encrypted store
         // under writer.lock; configured accounts reconnect (REQ-PRV-29).
         if let Some(c) = riffle_app::accounts::production(boot.writer_lock.as_ref()) {
+            // The store behind the reader (raw cache), the attachment strip and
+            // sync's per-message hook (cache::on_sync), before any window opens.
+            if let Some(store) = c.wipe.clone() {
+                let desktop = std::sync::Arc::new(riffle_app::attachments::desktop::MacDesktop);
+                riffle_app::storage::Storage::new(store, desktop, riffle_app::storage::downloads_dir()).install(Some(&boot.hub));
+            }
             let compose = riffle_app::compose::engine(&shared);
             let settings = shared.borrow().settings.clone();
             riffle_app::accounts::reconnect_all(&c, &settings, &boot.hub, &compose);

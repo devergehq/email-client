@@ -761,3 +761,27 @@ fn src_28_pointer_row_keeps_position_without_a_selection() {
 
 #[allow(dead_code)]
 fn unused(_: SearchArea) {}
+
+/// The sidebar's saved-search row shows the search's fetched unread count,
+/// "99+" past 99, and nothing before a count is fetched (REQ-SRC-20).
+#[tokio::test]
+async fn src_20_sidebar_shows_saved_search_counts() {
+    let a = on_account("a").await;
+    let sources: Vec<(AccountId, Arc<dyn SearchSource>)> = vec![(AccountId::new("a"), a.source.clone())];
+    let mut w = window(Builder::default().account("a", "A", "pat@a.example").build());
+    search::area(&mut w, |s, w| {
+        s.save_search(w, "GitHub", "from:github.com").unwrap();
+        s.save_search(w, "Jira", "from:jira.example").unwrap();
+    });
+    let row = |w: &WindowModel, name: &str| w.sidebar().iter().position(|(t, _)| t == name).expect(name);
+    w.refresh_derived();
+    assert_eq!(w.sidebar_count_labels()[row(&w, "GitHub")], None, "no count fetched yet");
+    serve(&a.mock, &[rows("gh", 12, 1_000, 1)]);
+    let mut saved = search::area(&mut w, |s, _| std::mem::take(&mut s.saved)).unwrap();
+    assert_eq!(saved.refresh("GitHub", &sources, Trigger::Opened, 0).await, Some(Count::Exact(12)));
+    search::area(&mut w, |s, _| s.saved = saved);
+    w.refresh_derived();
+    let labels = w.sidebar_count_labels();
+    assert_eq!(labels[row(&w, "GitHub")].as_deref(), Some("12"));
+    assert_eq!(labels[row(&w, "Jira")], None);
+}

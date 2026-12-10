@@ -372,11 +372,15 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
                 )
                 .into_any_element()
         }
-        Some(Body::Simplified(_)) => base.child(text(t, body_text, "text.primary", "font.reader.body")).into_any_element(),
+        Some(Body::Simplified(_)) => {
+            let hl = s.highlights(&body_text);
+            base.child(crate::views::main::label_hl(t, body_text, hl, "text.primary", "font.reader.body")).into_any_element()
+        }
         Some(Body::Plain(blocks)) => {
             let mut d = base.flex().flex_col().gap(px(SPACING[2]));
             for (j, (depth, p)) in plain_paragraphs(blocks).into_iter().enumerate() {
-                let para = text(t, p, if depth > 0 { "text.secondary" } else { "text.primary" }, "font.reader.body");
+                let hl = s.highlights(&p);
+                let para = crate::views::main::label_hl(t, p, hl, if depth > 0 { "text.secondary" } else { "text.primary" }, "font.reader.body");
                 let para = if depth > 0 { para.pl(px(SPACING[3] * depth as f32)).border_l_2().border_color(t.hsla("border.subtle")) } else { para };
                 d = d.child(selectable(&*s, area, i, j, para.into_any_element(), t, cx));
             }

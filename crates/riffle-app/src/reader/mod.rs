@@ -80,6 +80,10 @@ impl Area for ReaderArea {
         "reader"
     }
 
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn run(&mut self, w: &mut WindowModel, cmd: &str, _arg: Option<&str>) -> bool {
         if w.focused_thread().is_none() {
             return false;

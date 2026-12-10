@@ -186,3 +186,65 @@ async fn prv_29_settings_minus_removes_the_account_revokes_and_wipes() {
     assert!(e.secrets.get(&riffle_sync::google_refresh_token_key(&account)).unwrap().is_none());
     assert!(e.store.messages(&AccountId::new(account.as_str())).is_empty(), "store rows wiped");
 }
+
+/// With the store open, each message sync fetches is sealed into the raw
+/// cache, `cache::on_sync` reads its structure for attachment metadata, the
+/// reader's body source serves it from the store, and new windows' attachment
+/// areas get their services.
+#[tokio::test]
+async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services() {
+    let e = env().await;
+    let (shared, _w) = window();
+    let mut settings = Settings::default();
+    let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+    let compose = riffle_app::compose::engine(&shared);
+    let desktop = Arc::new(riffle_app::attachments::desktop::RecordingDesktop::default());
+    let downloads = e._dir.path().join("Downloads");
+    let storage = riffle_app::storage::Storage::new(e.store.clone(), desktop, downloads);
+    storage.install(Some(&integ.hub));
+    riffle_sync::set_google_shared_client(e.secrets.as_ref(), MOCK_CLIENT_ID, MOCK_CLIENT_SECRET).unwrap();
+    let mut flow = AddAccount::new();
+    let account = flow.choose(ProviderKind::Gmail, e.secrets.as_ref(), &settings).unwrap();
+    flow.signed_in(accounts::sign_in(&e.connector, account.clone()).await, &settings);
+    let form = flow.form_mut().unwrap().clone();
+    accounts::commit(&form, &e.connector, &mut settings, &integ.hub, &compose).unwrap();
+    tick_until(&mut integ, &shared, |s| accounts::has_row(&s.borrow().mailbox, &account)).await;
+
+    let ids: Vec<String> = e.mock.with(|s| s.messages.keys().cloned().collect());
+    assert!(!ids.is_empty(), "the mock has mail");
+    for id in &ids {
+        let want = riffle_gmail_raw(&e.mock, id);
+        assert_eq!(storage.raw.get(id).unwrap().as_deref(), Some(want.as_slice()), "{id} sealed in the raw cache");
+        // The reader's installed body source reads the same bytes.
+        let got = riffle_app::reader::shared().borrow().source.raw(&riffle_core::ids::MessageId::new(id.clone()));
+        assert_eq!(got.as_deref(), Some(want.as_slice()));
+        // cache::on_sync asked for the message's structure.
+        assert!(e.mock.requests().iter().any(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=full")), "{id}: on_sync ran");
+    }
+    // The raw cache is sealed on disk: no plaintext body in the cache dir.
+    let first = String::from_utf8_lossy(&riffle_gmail_raw(&e.mock, &ids[0])).lines().find(|l| l.starts_with("Subject:")).unwrap().to_string();
+    for f in walk(&e.store.paths().cache_dir.join("raw")) {
+        assert!(!String::from_utf8_lossy(&std::fs::read(&f).unwrap()).contains(&first), "{f:?} is plaintext");
+    }
+    // New windows' attachment areas get the cache and hand-off.
+    assert!(riffle_app::attachments::AttachmentsArea::new().services.is_some());
+    riffle_app::storage::uninstall();
+    assert!(riffle_app::attachments::AttachmentsArea::new().services.is_none());
+}
+
+fn riffle_gmail_raw(mock: &MockGmail, id: &str) -> Vec<u8> {
+    mock.with(|s| s.messages[id].raw.clone())
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}

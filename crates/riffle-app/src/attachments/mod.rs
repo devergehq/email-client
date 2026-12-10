@@ -97,6 +97,11 @@ pub struct AttachmentsArea {
 }
 
 impl AttachmentsArea {
+    /// A window's area, with the cache and hand-off when the store is open.
+    pub fn new() -> Self {
+        AttachmentsArea { services: crate::storage::installed().and_then(|s| s.services()), ..Default::default() }
+    }
+
     /// Show a message's attachments (the reader calls this when it opens a message).
     pub fn show(&mut self, records: Vec<AttachmentRecord>, html: String) {
         if records.first().map(|r| &r.message) != self.strip.records.first().map(|r| &r.message) {

@@ -102,6 +102,22 @@ fn h(t: &Theme, name: &str) -> Hsla {
     t.hsla(name)
 }
 
+/// A label with byte ranges drawn on the highlight tint (search matches).
+pub fn label_hl(t: &Theme, text: String, ranges: Vec<std::ops::Range<usize>>, token: &str, size: &str) -> gpui::Div {
+    if ranges.is_empty() {
+        return label(t, text, token, size);
+    }
+    let style = gpui::HighlightStyle { background_color: Some(h(t, "bg.warning.tint")), font_weight: Some(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+    let f = t.font(size);
+    div()
+        .font_family(f.family)
+        .font_weight(gpui::FontWeight(f.weight as f32))
+        .text_size(px(f.size))
+        .line_height(px(f.line))
+        .text_color(h(t, token))
+        .child(gpui::StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style))))
+}
+
 fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
     let f = t.font(size);
     div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
@@ -111,6 +127,7 @@ impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme();
         window.set_window_title(&self.model.title());
+        self.model.refresh_derived();
         let kind = self.model.kind;
         let mut root = div()
             .id("riffle-root")
@@ -416,16 +433,16 @@ impl MainView {
             .flex()
             .flex_col()
             .when(self.model.focus == Pane::Sidebar, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
-        let counts = self.model.sidebar_counts();
+        let counts = self.model.sidebar_count_labels();
         let critical = self.model.sidebar_critical();
         for (i, (text, view)) in self.model.sidebar().into_iter().enumerate() {
             let selected = view.as_ref() == Some(&self.model.view);
             let account = view.is_none() && self.model.sidebar_account(i).is_some();
             let shown = if rail { text.chars().next().map(|c| c.to_string()).unwrap_or_default() } else { text.clone() };
-            let count = counts.get(i).copied().flatten().filter(|n| *n > 0);
+            let count = counts.get(i).cloned().flatten();
             // The Critical count rides on the Inbox row in `critical.text` (REQ-TRI-28).
             let crit = (view == Some(View::Inbox) && critical > 0).then_some(critical);
-            let aria = match (count, crit) {
+            let aria = match (count.clone(), crit) {
                 (Some(n), Some(c)) => format!("{text}, {n} unread, {c} critical"),
                 (Some(n), None) => format!("{text}, {n} unread"),
                 _ => text.clone(),
@@ -435,7 +452,7 @@ impl MainView {
                 counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(label(t, c.to_string(), "critical.text", "font.ui")));
             }
             if let Some(n) = count {
-                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(label(t, n.to_string(), "text.secondary", "font.ui")));
+                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(label(t, n, "text.secondary", "font.ui")));
             }
             let mut name = div().flex().items_center().gap(px(SPACING[1]));
             if account && !rail {
@@ -541,6 +558,7 @@ impl MainView {
         let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&riffle_core::label::Label::Draft));
         let aria = a11y::row_label(mb, &r.thread);
         drop(s);
+        let (hl_subject, hl_snippet) = m.row_highlights(i);
         let cursor = i == m.cursor;
         let selected = cursor || m.selection.contains(&r.thread);
         let bg = if selected { Some(t.row_selected(focused_list)) } else { None };
@@ -580,8 +598,8 @@ impl MainView {
                             )
                             .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer"))),
                     )
-                    .child(label(t, subject, "text.primary", "font.list.subject"))
-                    .child(label(t, snippet, "text.secondary", "font.list.snippet")),
+                    .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject"))
+                    .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet")),
             )
             .on_mouse_down(
                 MouseButton::Left,
