@@ -237,6 +237,15 @@ pub fn save_session(cx: &mut App) {
     let _ = session.save(&crate::settings::support_dir());
 }
 
+/// `keyboard.preset` as a [`crate::keymap::Preset`].
+pub fn preset_of(name: &str) -> crate::keymap::Preset {
+    if name.eq_ignore_ascii_case("superhuman") {
+        crate::keymap::Preset::Superhuman
+    } else {
+        crate::keymap::Preset::Riffle
+    }
+}
+
 /// Apply the user keymap within 1 s of a save (REQ-KEY-16): poll its mtime
 /// every 250 ms; a malformed file keeps the previous keymap and shows a banner.
 pub fn watch_keymap(cx: &mut App, mut file: KeymapFile) {
@@ -247,7 +256,16 @@ pub fn watch_keymap(cx: &mut App, mut file: KeymapFile) {
     .detach();
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
-        if file.poll() {
+        // Settings › Keyboard › Preset rebuilds the keymap under the user file.
+        let want = Some(cx.update(|cx| preset_of(&shared(cx).borrow().settings.keyboard_preset)));
+        let preset_changed = match want {
+            Some(p) if p != file.preset => {
+                file.set_preset(p);
+                true
+            }
+            _ => false,
+        };
+        if file.poll() || preset_changed {
             let (keymap, issues) = (file.keymap.clone(), file.issues.clone());
             let _ = cx.update(|cx| {
                 let shared = shared(cx);

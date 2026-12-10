@@ -9,8 +9,7 @@
 //!   triage action is applied in the same frame (REQ-USR-08). The hub's lock
 //!   is only ever held for in-memory work, never across an await.
 
-use super::item::{labels_of, mail_item, NoDns};
-use super::tap::{RejectedOp, RejectionTap, Rejections};
+use super::item::{labels_of, mail_item_verified, NoDns};
 use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use riffle_core::label::Label;
 use riffle_core::triage::LabelDelta;
@@ -19,17 +18,59 @@ use riffle_platform::badge::{BadgeController, MailClass as BadgeClass, UnreadCou
 use riffle_provider::model::LabelOp;
 use riffle_provider::Provider;
 use riffle_sync::auth::{AccountAuth, Clock};
-use riffle_sync::{AccountStatus, AccountSync, ReauthOutcome, SyncState, SyncStore};
+use riffle_sync::{AccountStatus, AccountSync, ReauthOutcome, RejectedOp, SharedTxtSource, SyncState, SyncStore};
 use riffle_triage::queue::{LabelSink, ProviderError as QueueError, Rejection};
 use riffle_triage::{AccountFilter, AccountHealth, AccountInfo, BadgeSource, NotificationRequest, ThreadKey, Triage, View};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// Posts a system notification (REQ-TRI-42). riffle-platform has no
-/// notification-posting call yet; the app installs one when it does.
+/// Posts a system notification (REQ-TRI-42).
 pub trait Notifier: Send {
     fn post(&mut self, n: &NotificationRequest);
+}
+
+/// The notification's id: the thread it opens when clicked.
+pub fn notification_id(k: &ThreadKey) -> String {
+    format!("{}\u{1f}{}", k.account.as_str(), k.thread.as_str())
+}
+
+/// The thread a notification id names.
+pub fn thread_of_notification(id: &str) -> Option<ThreadKey> {
+    let (a, t) = id.split_once('\u{1f}')?;
+    Some(ThreadKey { account: AccountId::new(a), thread: ThreadId::new(t) })
+}
+
+/// Posts through `riffle_platform::PlatformServices::post_notification`:
+/// sender as title, account as subtitle, subject as body; the id names the
+/// thread so a click opens it (REQ-TRI-42).
+pub struct PlatformNotifier(pub Arc<dyn riffle_platform::PlatformServices>);
+
+impl Notifier for PlatformNotifier {
+    fn post(&mut self, n: &NotificationRequest) {
+        let u = riffle_platform::UserNotification {
+            id: notification_id(&n.thread),
+            title: n.sender.clone(),
+            subtitle: Some(n.account.clone()),
+            body: n.subject.clone(),
+            sound: n.sound,
+        };
+        // Refused (permission off, Focus) is not an error to surface here:
+        // Settings › Notifications shows `notification_status`.
+        let _ = self.0.post_notification(&u);
+    }
+}
+
+/// Route notification clicks to `hub`: the clicked thread is queued in
+/// `Hub::open_requests` for the UI to open (REQ-TRI-42).
+pub fn route_notification_clicks(platform: &dyn riffle_platform::PlatformServices, hub: &Arc<Hub>) {
+    let weak = Arc::downgrade(hub);
+    let _ = platform.set_notification_click_handler(Arc::new(move |id: &str| {
+        if let (Some(hub), Some(k)) = (weak.upgrade(), thread_of_notification(id)) {
+            hub.open_requests.lock().unwrap().push(k);
+            hub.bump();
+        }
+    }));
 }
 
 /// Records notifications (tests, and the app until the platform call exists).
@@ -49,6 +90,9 @@ pub enum Cmd {
     Reauth(AccountId),
     /// Refresh: poll every account now.
     PollNow,
+    /// Settings › General › Check for new mail: the poll interval, the same
+    /// focused or not (REQ-SET-21); `None` is Manually.
+    PollInterval(Option<u64>),
 }
 
 /// State both halves read. Lock order: `triage` before `badge`.
@@ -62,6 +106,8 @@ pub struct Hub {
     pub cmds: Mutex<Vec<Cmd>>,
     /// The outcome of each re-authentication, for the UI and tests.
     pub reauth_log: Mutex<Vec<(AccountId, ReauthOutcome)>>,
+    /// Threads to open, from notification clicks (REQ-TRI-42).
+    pub open_requests: Mutex<Vec<ThreadKey>>,
     /// Bumped whenever the model changes; the UI mirrors on change.
     pub generation: AtomicU64,
 }
@@ -75,6 +121,7 @@ impl Hub {
             local_auth: Mutex::default(),
             cmds: Mutex::default(),
             reauth_log: Mutex::default(),
+            open_requests: Mutex::default(),
             generation: AtomicU64::new(1),
         })
     }
@@ -135,7 +182,6 @@ pub struct Linked {
     pub sync: AccountSync,
     provider: Arc<dyn Provider>,
     store: Arc<dyn SyncStore>,
-    rejections: Rejections,
     /// Provider labels last mirrored into triage, per provider message id.
     seen: HashMap<String, BTreeSet<Label>>,
     pending: Vec<Pending>,
@@ -161,7 +207,7 @@ impl Linked {
 /// riffle-triage's queue drains into this: every batch becomes one label
 /// operation in riffle-sync's durable outbox (REQ-PLT-16), applied to the
 /// local cache at once. The provider's answer comes back later through
-/// [`RejectionTap`]; a refusal reverts the change (REQ-TRI-24).
+/// `AccountSync::take_rejections`; a refusal reverts the change (REQ-TRI-24).
 pub struct OutboxSink<'a> {
     pub accounts: &'a mut BTreeMap<AccountId, Linked>,
 }
@@ -201,18 +247,37 @@ pub fn health_of(s: &SyncState) -> AccountHealth {
 pub struct Integration {
     pub hub: Arc<Hub>,
     pub accounts: BTreeMap<AccountId, Linked>,
-    dns: Box<dyn TxtSource + Send>,
+    dns: SharedTxtSource,
     notifier: Box<dyn Notifier>,
+    /// The poll interval every account syncs at (REQ-SET-21); `None` keeps
+    /// riffle-sync's default.
+    poll_ms: Option<u64>,
 }
 
 impl Integration {
     pub fn new(triage: Triage) -> Self {
-        Integration { hub: Hub::new(triage), accounts: BTreeMap::new(), dns: Box::new(NoDns), notifier: Box::new(RecordingNotifier::default()) }
+        Integration { hub: Hub::new(triage), accounts: BTreeMap::new(), dns: Arc::new(NoDns), notifier: Box::new(RecordingNotifier::default()), poll_ms: None }
     }
 
-    pub fn with_dns(mut self, dns: Box<dyn TxtSource + Send>) -> Self {
-        self.dns = dns;
+    /// The TXT source sync verifies DKIM/DMARC with, at sync time
+    /// (REQ-SEC-14); production passes `riffle_sync::SystemTxtSource`.
+    pub fn with_dns(mut self, dns: Box<dyn TxtSource + Send + Sync>) -> Self {
+        self.dns = Arc::from(dns);
         self
+    }
+
+    /// The poll interval now in force (REQ-SET-21).
+    pub fn poll_interval_ms(&self) -> Option<u64> {
+        self.poll_ms
+    }
+
+    /// Set every account's poll interval, and the one new accounts get.
+    /// `None` (Manually) stops scheduled polls: only Refresh syncs.
+    pub fn set_poll_interval_ms(&mut self, ms: Option<u64>) {
+        self.poll_ms = ms;
+        for l in self.accounts.values_mut() {
+            l.sync.set_poll_interval_ms(ms.unwrap_or(MANUAL_POLL_MS));
+        }
     }
 
     pub fn with_notifier(mut self, n: Box<dyn Notifier>) -> Self {
@@ -220,17 +285,19 @@ impl Integration {
         self
     }
 
-    /// Add an account. The provider is wrapped in a [`RejectionTap`] so the
-    /// sync engine reports refused label changes back.
+    /// Add an account. Its sync verifies DKIM/DMARC at sync time with the
+    /// integration's TXT source (REQ-SEC-14) and reports refused label
+    /// changes through `take_rejections` (REQ-TRI-24).
     pub fn add_account(&mut self, info: AccountInfo, provider: Arc<dyn Provider>, store: Arc<dyn SyncStore>, auth: Arc<dyn AccountAuth>, clock: Arc<dyn Clock>) {
         let id = info.account.id.clone();
         let own = vec![info.account.email.clone()];
-        let (tap, rejections) = RejectionTap::new(provider);
-        let tap: Arc<dyn Provider> = tap;
-        let sync = AccountSync::new(id.clone(), info.account.display_name.clone(), tap.clone(), store.clone(), auth, clock);
+        let mut sync = AccountSync::new(id.clone(), info.account.display_name.clone(), provider.clone(), store.clone(), auth, clock).with_local_auth(self.dns.clone());
+        if let Some(ms) = self.poll_ms {
+            sync.set_poll_interval_ms(ms);
+        }
         self.hub.status.lock().unwrap().insert(id.clone(), sync.status().clone());
         self.hub.triage.lock().unwrap().add_account(info);
-        self.accounts.insert(id, Linked { sync, provider: tap, store, rejections, seen: HashMap::new(), pending: vec![], connected: false, own });
+        self.accounts.insert(id, Linked { sync, provider, store, seen: HashMap::new(), pending: vec![], connected: false, own });
         self.hub.bump();
     }
 
@@ -243,6 +310,7 @@ impl Integration {
             match c {
                 Cmd::Reauth(a) => self.reauthenticate(&a).await,
                 Cmd::PollNow => self.accounts.values_mut().for_each(|l| l.sync.poll_now()),
+                Cmd::PollInterval(ms) => self.set_poll_interval_ms(ms),
             }
         }
         self.flush(now_ms);
@@ -279,7 +347,7 @@ impl Integration {
     async fn after_sync(&mut self, id: &AccountId, now_ms: i64) {
         let l = self.accounts.get_mut(id).unwrap();
         // 1. Refused changes: revert locally and in the cache, raise a banner.
-        let refused: Vec<RejectedOp> = std::mem::take(&mut *l.rejections.lock().unwrap());
+        let refused: Vec<RejectedOp> = l.sync.take_rejections();
         if !refused.is_empty() {
             Self::revert(&self.hub, l, refused);
         }
@@ -319,7 +387,10 @@ impl Integration {
         let mut items = vec![];
         for m in &fresh {
             let raw = l.provider.get_raw(&m.provider_message_id).await.ok();
-            items.push(mail_item(id, m, &names, raw.as_deref(), self.dns.as_ref()));
+            // Sync verified DKIM/DMARC when it fetched the message and
+            // stored the verdict; ingest reads it rather than looking up again.
+            let local = l.store.local_auth(id, &m.provider_message_id);
+            items.push(mail_item_verified(id, m, &names, raw.as_deref(), local));
             l.seen.insert(m.provider_message_id.clone(), labels_of(m, &names));
         }
         let mut posted: Vec<NotificationRequest> = vec![];
@@ -408,6 +479,10 @@ impl Integration {
         self.accounts.get(account).map(|l| l.store.outbox(account).len()).unwrap_or(0)
     }
 }
+
+/// "Manually": no scheduled poll; a day stands in for never, and Refresh
+/// (`Cmd::PollNow`) still syncs at once.
+pub const MANUAL_POLL_MS: u64 = 24 * 60 * 60 * 1000;
 
 fn id_for(names: &HashMap<String, String>, l: &Label) -> Option<String> {
     let n = l.name();

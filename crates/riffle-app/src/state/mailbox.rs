@@ -535,13 +535,20 @@ impl Mailbox {
     /// Apply a triage action to threads: locally at once, then to the
     /// provider, or to the offline queue (REQ-WIN-16). Pushes one undo entry.
     pub fn triage(&mut self, action: TriageAction, threads: &[ThreadId]) -> bool {
+        let a = action.clone();
+        self.triage_with(action, threads, move |m| a.plan(m))
+    }
+
+    /// [`Mailbox::triage`] with the label changes planned by `plan` (Done
+    /// under `inbox.done_action`, REQ-SET-09); undo still names `action`.
+    pub fn triage_with(&mut self, action: TriageAction, threads: &[ThreadId], plan: impl Fn(&[Message]) -> Vec<LabelDelta>) -> bool {
         self.touch();
         let mut deltas: Vec<(AccountId, LabelDelta)> = Vec::new();
         for id in threads {
             let Some(t) = self.thread(id) else { continue };
             let account = t.account_id.clone();
             let msgs: Vec<Message> = self.thread_messages(id).into_iter().cloned().collect();
-            for d in action.plan(&msgs) {
+            for d in plan(&msgs) {
                 deltas.push((account.clone(), d));
             }
         }

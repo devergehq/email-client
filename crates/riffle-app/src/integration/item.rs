@@ -90,6 +90,14 @@ pub struct Ingested {
 /// fetch it; without it the item carries no headers and no auth (stage 7/8
 /// still classify it, REQ-USR-09).
 pub fn mail_item(account: &AccountId, meta: &MessageMeta, names: &HashMap<String, String>, raw: Option<&[u8]>, dns: &dyn TxtSource) -> Ingested {
+    let local = raw.map(|r| verify_at_sync(r, dns));
+    mail_item_verified(account, meta, names, raw, local)
+}
+
+/// Build the classifier's input with the local DKIM/DMARC verdict sync
+/// already stored for the message (`SyncStore::local_auth`, REQ-SEC-14), so
+/// ingest makes no DNS lookup of its own.
+pub fn mail_item_verified(account: &AccountId, meta: &MessageMeta, names: &HashMap<String, String>, raw: Option<&[u8]>, local: Option<LocalAuthResult>) -> Ingested {
     let message = message_of(account, meta, names);
     let mut item = MailItem::new(message);
     let Some(raw) = raw else {
@@ -104,7 +112,8 @@ pub fn mail_item(account: &AccountId, meta: &MessageMeta, names: &HashMap<String
         .next()
         .or_else(|| parsed.html_as_text())
         .unwrap_or_default();
-    let local = verify_at_sync(raw, dns);
-    item.auth = auth_results(&local);
-    Ingested { item, local_auth: Some(local) }
+    if let Some(local) = &local {
+        item.auth = auth_results(local);
+    }
+    Ingested { item, local_auth: local }
 }

@@ -1123,3 +1123,93 @@ fn integration_new_mail_posts_notifications_per_class_policy() {
     assert!(!i.sound);
     integration::runtime::uninstall();
 }
+
+// ───────────────────── REQ-SET-21, REQ-TRI-42 (app wiring) ─────────────────────
+
+/// Settings › General › Check for new mail reaches every account's sync and
+/// rules while the window is hidden (focused, the 30 s focus poll is sooner),
+/// is re-applied when it changes, carries over to an
+/// account added later, and Manually stops scheduled polls (REQ-SET-21).
+#[test]
+fn set_21_app_applies_settings_poll_interval_to_every_account_focused_or_not() {
+    use riffle_app::integration::engine::MANUAL_POLL_MS;
+    use riffle_app::integration::runtime::apply_settings;
+    use riffle_app::settings::Settings;
+    let mut w = World::new(&[("dev", "DEV"), ("me", "ME")]);
+    let mut s = Settings::default();
+    s.set("general.sync_interval_secs", serde_json::json!(120)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert_eq!(w.integ.poll_interval_ms(), Some(120_000));
+    for (id, l) in w.integ.accounts.iter_mut() {
+        // Focused, the 30 s focus poll is sooner (REQ-PRV-12); hidden or
+        // closed, the chosen interval rules.
+        assert_eq!(l.sync.poll_interval_ms(), 30_000, "{id:?} focused");
+        l.sync.set_focused(false);
+        assert_eq!(l.sync.poll_interval_ms(), 120_000, "{id:?} hidden: the chosen interval");
+    }
+    // A change is re-applied.
+    s.set("general.sync_interval_secs", serde_json::json!(300)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert!(w.integ.accounts.values().all(|l| l.sync.poll_interval_ms() == 300_000), "hidden accounts");
+    // An account added afterwards syncs at the same interval.
+    let gmail = Arc::new(FakeGmail::default());
+    let auth = Arc::new(FakeAuth { gmail: gmail.clone(), flows: AtomicUsize::new(0) });
+    w.integ.add_account(account("new", "NEW"), gmail, Arc::new(MemorySyncStore::new()), auth, w.clock.clone());
+    let n = w.integ.accounts.get_mut(&AccountId::new("new")).unwrap();
+    n.sync.set_focused(false);
+    assert_eq!(n.sync.poll_interval_ms(), 300_000);
+    // Manually: no scheduled poll.
+    s.set("general.sync_interval_secs", serde_json::json!(0)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert_eq!(w.integ.poll_interval_ms(), None);
+    assert!(w.integ.accounts.values().all(|l| l.sync.poll_interval_ms() == MANUAL_POLL_MS));
+}
+
+/// A Critical fixture arriving at sync posts one platform notification with
+/// sound naming the account, sender and subject; clicking it opens that
+/// thread in the reader (REQ-TRI-42). An Important one posts without sound.
+#[gpui::test]
+fn tri_42_platform_notification_names_mail_and_click_opens_thread(cx: &mut TestAppContext) {
+    use riffle_app::integration::engine::{route_notification_clicks, thread_of_notification, PlatformNotifier};
+    use riffle_app::integration::runtime::{open_threads, take_open_requests};
+    use riffle_platform::fake::FakePlatform;
+    let fake = Arc::new(FakePlatform::default());
+    let mut w = World::new(&[("dev", "DEV")]);
+    let integ = std::mem::replace(&mut w.integ, Integration::new(Triage::with_defaults()));
+    w.integ = integ.with_notifier(Box::new(PlatformNotifier(fake.clone())));
+    route_notification_clicks(fake.as_ref(), &w.hub());
+    w.deliver("dev", "seed", MailClass::Marketing);
+    w.tick(); // first connection: history is not notified
+    w.deliver("dev", "c1", MailClass::Critical);
+    w.deliver("dev", "i1", MailClass::Important);
+    w.tick();
+    let posted = fake.state.lock().unwrap().posted.clone();
+    assert_eq!(posted.len(), 2, "{posted:?}");
+    let crit = posted.iter().find(|n| n.body.contains("Security alert c1")).expect("critical posted");
+    assert!(crit.sound, "critical: banner + sound");
+    assert_eq!(crit.title, "Google");
+    assert_eq!(crit.subtitle.as_deref(), Some("DEV"));
+    let imp = posted.iter().find(|n| n.body.contains("Important i1")).expect("important posted");
+    assert!(!imp.sound, "important: banner only");
+    // Click the critical one with a window open on another view.
+    let hub = w.hub();
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, _| v.model.go(View::Starred));
+    assert!(fake.click_notification(&crit.id), "click reaches the handler");
+    let opens = take_open_requests(&hub);
+    let want = thread_of_notification(&crit.id).unwrap();
+    assert_eq!(opens, vec![want.clone()]);
+    // At app level, as the boot loop runs it (not inside the window's update).
+    gpui::TestAppContext::update(vcx, |cx| open_threads(cx, &opens));
+    vcx.run_until_parked();
+    view.update(vcx, |v, _| {
+        assert_eq!(v.model.focused_thread(), Some(want.thread.clone()), "that thread is open");
+        assert_eq!(v.model.focus, Pane::Reader);
+    });
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    integration::runtime::uninstall();
+}

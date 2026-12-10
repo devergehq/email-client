@@ -106,17 +106,29 @@ pub fn boot(cx: &mut gpui::App, shared: SharedRef, integration: Integration) -> 
         platform,
     ));
     hub.update_badge();
+    super::engine::route_notification_clicks(riffle_platform::host().as_ref(), &hub);
+    apply_settings(&hub, &shared.borrow().settings);
     install(hub.clone());
     start(integration);
     let ui_hub = hub.clone();
     cx.spawn(async move |cx| {
         let mut seen = 0;
+        let mut applied = shared.borrow().settings.clone();
         loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
+            // Settings changed (the window or the file): re-apply them.
+            if shared.borrow().settings != applied {
+                applied = shared.borrow().settings.clone();
+                apply_settings(&ui_hub, &applied);
+            }
             let g = mirror_if_changed(&ui_hub, &shared, seen);
-            if g != seen {
+            let opens = take_open_requests(&ui_hub);
+            if g != seen || !opens.is_empty() {
                 seen = g;
-                cx.update(|cx| cx.refresh_windows());
+                let _ = cx.update(|cx| {
+                    open_threads(cx, &opens);
+                    cx.refresh_windows();
+                });
             }
         }
     })
@@ -136,7 +148,65 @@ pub fn start(mut integration: Integration) -> tokio::task::JoinHandle<()> {
     })
 }
 
-/// Default triage engine for a fresh profile.
+/// Default triage engine for a fresh profile: sync verifies DKIM/DMARC
+/// against the system resolver at sync time (REQ-SEC-14), and notifications
+/// go to the platform (REQ-TRI-42).
 pub fn default_integration() -> Integration {
     Integration::new(Triage::with_defaults())
+        .with_dns(Box::new(riffle_sync::SystemTxtSource::new()))
+        .with_notifier(Box::new(super::engine::PlatformNotifier(riffle_platform::host())))
+}
+
+/// Push Settings into the running integration, at boot and on every change:
+/// the triage engine's settings (undo depth and toast, notification policy;
+/// REQ-SET-24, REQ-SET-15), the possibly-critical keywords (REQ-TRI-38), each
+/// account's Screener switch and identity (D35), and the poll interval
+/// (REQ-SET-21).
+pub fn apply_settings(hub: &Hub, s: &crate::settings::Settings) {
+    {
+        let mut t = hub.triage.lock().unwrap();
+        let badge = t.settings.badge;
+        let tz = t.settings.tz_offset_min;
+        t.settings = s.triage_settings();
+        t.settings.badge = badge;
+        t.settings.tz_offset_min = tz;
+        t.keywords = s.keyword_list();
+        let ids: Vec<_> = t.inbox.accounts.keys().cloned().collect();
+        for id in ids {
+            if let (Some(core), Some(a)) = (s.core_account(id.as_str()), t.inbox.account_mut(&id)) {
+                a.account = core;
+            }
+        }
+    }
+    hub.request(super::engine::Cmd::PollInterval(s.general.poll_interval_ms()));
+    hub.bump();
+}
+
+/// Threads a notification click asked to open.
+pub fn take_open_requests(hub: &Hub) -> Vec<riffle_triage::ThreadKey> {
+    std::mem::take(&mut *hub.open_requests.lock().unwrap())
+}
+
+/// Open each thread in the frontmost main window and bring the app forward.
+pub fn open_threads(cx: &mut gpui::App, keys: &[riffle_triage::ThreadKey]) {
+    if keys.is_empty() {
+        return;
+    }
+    cx.activate(true);
+    for w in cx.windows() {
+        let Some(h) = w.downcast::<crate::views::main::MainView>() else { continue };
+        let ok = h
+            .update(cx, |v, window, cx| {
+                let opened = keys.iter().any(|k| v.model.open_thread(&k.thread));
+                if opened {
+                    window.activate_window();
+                    cx.notify();
+                }
+                opened
+            })
+            .unwrap_or(false);
+        if ok {
+            return;
+        }
+    }
 }

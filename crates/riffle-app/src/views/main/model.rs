@@ -1273,7 +1273,16 @@ impl WindowModel {
             return;
         }
         let removes = matches!(action, TriageAction::Done | TriageAction::Mute | TriageAction::ScreenOut);
-        let applied = self.shared.borrow_mut().mailbox.triage(action, &targets);
+        let applied = {
+            let mut s = self.shared.borrow_mut();
+            if action == TriageAction::Done {
+                // E follows Settings › Inbox › Done action (REQ-SET-09).
+                let settings = s.settings.clone();
+                s.mailbox.triage_with(action, &targets, move |m| settings.done_plan(m))
+            } else {
+                s.mailbox.triage(action, &targets)
+            }
+        };
         if !applied {
             return;
         }
@@ -1320,6 +1329,29 @@ impl WindowModel {
     }
 
     /// Show a view (history kept for ⌘[ and ⌘]).
+    /// Show thread `id` in the reader (a notification click, REQ-TRI-42): in
+    /// the current list if it is there, else in Inbox, else in All Mail.
+    pub fn open_thread(&mut self, id: &ThreadId) -> bool {
+        let find = |m: &Self| m.shared.borrow().mailbox.rows_shared(&m.view, &m.filter).iter().position(|r| &r.thread == id);
+        self.thread = None;
+        let mut at = find(self);
+        for v in [View::Inbox, View::AllMail] {
+            if at.is_none() {
+                self.filter.clear();
+                self.go(v);
+                at = find(self);
+            }
+        }
+        let Some(i) = at else { return false };
+        self.cursor = i;
+        self.selection.clear();
+        self.focus = Pane::Reader;
+        if self.mode() == Mode::Stacked {
+            self.stacked_open = true;
+        }
+        true
+    }
+
     pub fn go(&mut self, v: View) {
         if v != self.view {
             self.back.push(std::mem::replace(&mut self.view, v));
