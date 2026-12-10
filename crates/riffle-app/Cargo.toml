@@ -12,7 +12,6 @@ path = "src/main.rs"
 riffle-core = { path = "../riffle-core" }
 riffle-store = { path = "../riffle-store" }
 riffle-provider = { path = "../riffle-provider" }
-riffle-gmail = { path = "../riffle-gmail" }
 riffle-sync = { path = "../riffle-sync" }
 riffle-send = { path = "../riffle-send" }
 riffle-mime = { path = "../riffle-mime" }
