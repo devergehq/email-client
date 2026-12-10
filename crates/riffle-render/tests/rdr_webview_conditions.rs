@@ -9,9 +9,10 @@ fn rdr_30_rdr_31_webview_conditions_do_not_hold_blitz_selected_and_no_webview_li
     assert_ne!(SELECTED_RENDERER, Renderer::WebView, "WebView chosen: RDR-30/31 now need real tests");
     let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock"))
         .expect("workspace Cargo.lock");
-    for webview_crate in ["\"wry\"", "\"objc2-web-kit\"", "\"webkit2gtk\"", "\"webview2-com\""] {
+    // WebKit bindings end in "-web-kit"; wry, webkit2gtk and webview2-com are the other WebView crates.
+    for webview_crate in ["\"wry\"", "-web-kit\"", "\"webkit2gtk\"", "\"webview2-com\""] {
         assert!(
-            !lock.contains(&format!("name = {webview_crate}")),
+            !lock.lines().any(|l| l.starts_with("name = ") && l.ends_with(webview_crate)),
             "{webview_crate} is linked although RDR-30/31's WebView path is not selected"
         );
     }

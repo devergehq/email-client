@@ -7,6 +7,7 @@ use riffle_render::readstate::{LabelChange, MarkRead, ReadTracker, UNREAD};
 use riffle_render::sanitize::sanitize;
 use riffle_render::thread::{layout, CardState};
 use std::collections::{BTreeSet, HashMap};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -114,6 +115,7 @@ fn rdr_29_mark_read_settings_undo_and_shift_u() {
 // ---- REQ-RDR-32 ------------------------------------------------------------------------------
 
 #[test]
+#[cfg(unix)]
 fn rdr_32_open_in_browser_csp_0700_blocked_refs_warning_cleanup() {
     let html = r#"<p>Hi</p><img src="https://images.example/a.png"><div style="background:url(https://images.example/b.png)">x</div><img src="cid:logo@x">"#;
     let s = sanitize(html);
@@ -148,6 +150,7 @@ fn rdr_32_open_in_browser_csp_0700_blocked_refs_warning_cleanup() {
 // ---- REQ-RDR-33 / REQ-RDR-25 -------------------------------------------------------------------
 
 #[test]
+#[cfg(unix)]
 fn rdr_33_raw_source_cached_encrypted_eml_quarantined() {
     let subject = format!("Unique subject {}", std::process::id() as u64 * 7919);
     let raw = format!("From: a@example.com\r\nSubject: {subject}\r\n\r\nBody {subject}\r\n");
