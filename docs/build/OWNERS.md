@@ -56,3 +56,4 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - shell-usr, search-attachments done and discarded. D124-D126 recorded. PRV-38 second clause tested by orchestrator. USR-17 manual pending decision 0a505c81c8c5. RDR-29 undo question 04a4c600bfc9.
 - final-integration done (9217740a, discarded): USR-20, USR-25/PRV-29 flow, account buttons, DoneLabel, CMP-19/21/22 UI, store/reader/attachments wiring, highlights, saved-search counts.
 | build-live-search (988ea63e) | riffle-app search, integration, reader | live provider search fan-out (run_query had no provider call), saved-search count refresh, reader ProviderFacts per account |
+- live-search known gaps (M1-acceptable): agent: search empty until M2 audit log; synced_since uses internal date; first from:me on a new account may precede alias fetch.
