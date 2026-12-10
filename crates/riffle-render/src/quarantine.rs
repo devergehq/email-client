@@ -15,6 +15,13 @@ pub fn value() -> String {
     format!("0083;{t:08x};Riffle;{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+#[cfg(unix)]
 pub fn mark(path: &Path) -> io::Result<()> {
     xattr::set(path, QUARANTINE_ATTR, value().as_bytes())
+}
+
+/// Windows marks downloads with the Mark of the Web, owned by riffle-platform (06); no xattr here.
+#[cfg(not(unix))]
+pub fn mark(_path: &Path) -> io::Result<()> {
+    Ok(())
 }

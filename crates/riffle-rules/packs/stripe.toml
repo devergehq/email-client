@@ -1,0 +1,13 @@
+service = "Stripe"
+version = 1
+
+[[detector]]
+name = "Stripe payment or account problem"
+sender_domains = ["stripe.com"]
+claims = ["Stripe"]
+subject = "(?i)(payment (has )?failed|failed payment|payout (has )?(failed|paused)|dispute|chargeback|account (is |has been )?(restricted|under review|suspended|disabled)|action required|overdue|past due|verify your (identity|account|business)|new (sign|log)[- ]?in|password (changed|reset))"
+
+[[notification]]
+name = "Stripe receipt, payout or report"
+from_domains = ["stripe.com"]
+class = "notification"

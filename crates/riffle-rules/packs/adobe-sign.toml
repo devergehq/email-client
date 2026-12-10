@@ -1,0 +1,8 @@
+service = "Adobe Acrobat Sign"
+version = 1
+
+[[detector]]
+name = "Adobe Sign agreement to sign"
+sender_domains = ["adobesign.com", "echosign.com", "adobe.com"]
+claims = ["Adobe Sign", "Acrobat Sign", "Adobe Acrobat Sign", "EchoSign"]
+subject = "(?i)(signature requested|please sign|review and sign|sent you .* to sign|waiting for (your )?signature|agreement .* (to sign|for signature))"

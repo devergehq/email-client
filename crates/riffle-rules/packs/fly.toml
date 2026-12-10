@@ -1,0 +1,19 @@
+service = "Fly.io"
+version = 1
+
+[[detector]]
+name = "Fly.io billing problem"
+sender_domains = ["fly.io"]
+claims = ["Fly.io"]
+subject = "(?i)(payment (has )?(failed|declined)|overdue|past due|(app|organization|account) (will be |has been )?suspended)"
+
+[[notification]]
+name = "Fly.io deploy failed or incident"
+from_domains = ["fly.io"]
+subject = "(?i)(deploy(ment)? failed|failed|incident|outage|unhealthy)"
+class = "important"
+
+[[notification]]
+name = "Fly.io notice"
+from_domains = ["fly.io"]
+class = "notification"

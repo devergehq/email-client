@@ -1,0 +1,13 @@
+service = "Atlassian"
+version = 1
+
+[[notification]]
+name = "Jira or Confluence assignment or mention"
+from_domains = ["atlassian.net", "atlassian.com"]
+subject = "(?i)(assigned (this )?(to )?you|mentioned you|requested your)"
+class = "important"
+
+[[notification]]
+name = "Jira or Confluence activity"
+from_domains = ["atlassian.net", "atlassian.com"]
+class = "notification"

@@ -8,6 +8,7 @@ use base64::Engine;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +28,30 @@ pub struct BrowserExport {
 /// Create (or tighten) the per-session directory to mode 0700.
 pub fn ensure_session_dir(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
+    owner_only_dir(dir)
+}
+
+#[cfg(unix)]
+fn owner_only_dir(dir: &Path) -> io::Result<()> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+/// On Windows the per-user profile directory already restricts access to the user (14).
+#[cfg(not(unix))]
+fn owner_only_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_only_file(path: &Path) -> io::Result<()> {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o400))
+}
+
+#[cfg(not(unix))]
+fn read_only_file(path: &Path) -> io::Result<()> {
+    let mut p = fs::metadata(path)?.permissions();
+    p.set_readonly(true);
+    fs::set_permissions(path, p)
 }
 
 /// Delete every export: on quit, and again at the next launch (catches a crash).
@@ -89,7 +113,7 @@ impl BrowserExport {
         fs::write(&path, export_html(sanitized_html, cids))?;
         // The attribute needs write access, so it goes on before the file becomes read-only.
         crate::quarantine::mark(&path)?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
+        read_only_file(&path)?;
         Ok(path)
     }
 }
