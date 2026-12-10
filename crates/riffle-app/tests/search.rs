@@ -11,7 +11,10 @@ use riffle_app::search::operators::{self, Vocabulary};
 use riffle_app::search::plan::SearchAccount;
 use riffle_app::search::query;
 use riffle_app::search::saved::{Count, SavedSearches, Trigger};
-use riffle_app::search::source::{GmailSource, Hit, Page, SearchError, SearchSource};
+use riffle_app::search::source::{Hit, Page, SearchError, SearchSource};
+#[path = "support/gmail.rs"]
+mod gmail;
+use gmail::GmailSource;
 use riffle_app::areas::Area;
 use riffle_app::search::{self as search, SearchArea};
 use riffle_app::keymap::{Keymap, Platform, Preset, Stroke};

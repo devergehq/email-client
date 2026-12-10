@@ -38,3 +38,16 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - riffle-store gives typed APIs; impl SyncStore for Store goes in riffle-sync, impl ScheduledQueue over Store in riffle-sendd (backend-glue). Wiring: ScrubbingWriter for tracing, renderer fetches only RemotePlan.fetch, TrustRule built from TrustBoundary.
 | build-backend-glue (c35d6750) | sync, gmail, sendd, provider, store, mime, platform | SEC-14, SEC-28, PLT-16 + SyncStore/ScheduledQueue impls, TrustRule, keychain check, spell-check trait |
 | build-search-attachments (afe79210) | src/search, src/attachments (+views) | SRC, ATT, google-half ATT-21 |
+- Manual approved: ATT-04, ATT-06, ATT-09 (Quick Look, drag to Finder, Open With; window-server half only), bringing the total to 17/30.
+- Shell (unowned since app-shell was discarded): search-attachments adds Area::rows hook (default None).
+- backend-glue: attachment-metadata table in riffle-store (for search-attachments).
+- reader done (593935fe): integration installs reader::configure BodySource (raw bytes, ProviderFacts, stored LocalAuthResult); reader marks read on open (inbox must not); mailto: passes URL to riffle.compose (compose fills recipient). Spec gap: no 09 command id for Open in browser.
+- inbox-integration done (ce1f1fff): boot wired in main.rs. Shell items still unowned: TRI-03 filter persistence via SavedWindow, TRI-28 sidebar unread counts from Hub.triage.inbox.sidebar_counts(), Ctrl-Tab order (Banner after List). backend-glue: sync account builder, notification post API (TRI-42), production TxtSource.
+- compose done (f5912177), kept alive for: PRV-01 (tests through riffle-sync test-support, drop riffle-gmail dev-dep), main.rs install_human/use_file_store/set_driver, Draft.id keying.
+| build-shell-usr (8a641c25) | shell (app, views/main, state, menus, keymap, window) | TRI-03, TRI-14, TRI-28, SEC-12, SEC-27, remaining USR |
+- settings done (a28c6a33, discarded): ⌘, and settings::init wired by orchestrator. Triage reads settings (done_plan, triage_settings, keyword_list, core_account), set_preset, account buttons -> shell-usr. SET-21 poll interval param -> backend-glue.
+- Manual approved: USR-19, USR-26, USR-27, USR-28 (18/30 once written). Ctrl-Tab stays per spec 10.
+- TRI-14 labelHide defect in riffle-gmail ensure_label -> backend-glue.
+- KEY-13 palette p95 25 ms under load avg 39 -> shell-usr to speed up rank (bound unchanged).
+- compose follow-up merged (f5912177, discarded): PRV-01 fixed via riffle_sync::test_support; main.rs calls compose::boot. Account register + 4 UI hooks (TextBuffer selection, reader selection, image paste, file dialog) -> shell-usr.
+- backend-glue done (c35d6750, discarded): SEC-14, SEC-28, PLT-16, TRI-14 pass. App wiring (google_account, with_local_auth, SET-21, TRI-42 Notifier, take_rejections, MNU-20 trait) -> shell-usr.

@@ -26,29 +26,32 @@ riffle-platform = { path = "../riffle-platform" }
 gpui.workspace = true
 gpui_platform.workspace = true
 accesskit = "0.24"
+image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # search and attachments areas
-riffle-gmail = { path = "../riffle-gmail" }
-async-trait = "0.1"
 futures = "0.3"
-tokio = { version = "1", features = ["sync", "time", "rt", "macros"] }
 toml = "0.8"
 url = "2"
 sha2 = "0.10"
-base64 = "0.22"
-mail-parser = "1"
+base64 = "0.23.1"
 zip = { version = "6", default-features = false, features = ["deflate"] }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
 zeroize = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time", "macros", "sync"] }
+# compose (CMP): Markdown to HTML, MIME building, parsing originals.
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+mail-builder = "0.4"
+mail-parser = "1"
+async-trait = "0.1"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSArray"] }
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSPasteboard"] }
 
 [dev-dependencies]
+riffle-core = { path = "../riffle-core", features = ["test-support"] }
+riffle-send = { path = "../riffle-send", features = ["test-support"] }
+riffle-sync = { path = "../riffle-sync", features = ["test-support"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 gpui = { workspace = true, features = ["test-support"] }
 riffle-gmail = { path = "../riffle-gmail", features = ["test-support"] }
-tokio = { version = "1", features = ["full", "test-util"] }
 tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+mail-auth = { version = "0.17", default-features = false, features = ["dns-hickory", "rust-crypto"] }

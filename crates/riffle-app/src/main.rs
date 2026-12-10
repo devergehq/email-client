@@ -21,7 +21,14 @@ fn main() {
         shared.keymap_issues = file.issues.clone();
         shared.settings = settings;
         let shared = Rc::new(RefCell::new(shared));
+        // Boot first: claims HumanCaller, takes writer.lock, starts sync (integration worker).
+        let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
+        // Compose: the HumanCaller for sends, the on-disk Outbox, the provider driver.
+        riffle_app::compose::boot(cx, &shared, boot.human.take());
+        Box::leak(Box::new(boot)); // holds writer.lock for the app's life
         app::init(cx, shared.clone());
+        // Live settings: outside edits apply within 250 ms; shell-side changes are written back.
+        riffle_app::views::settings::init(cx);
         app::watch_keymap(cx, file);
         let saved = Session::load(&dir);
         if saved.windows.is_empty() {

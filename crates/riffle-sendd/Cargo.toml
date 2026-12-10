@@ -16,10 +16,20 @@ path = "src/main.rs"
 riffle-core = { path = "../riffle-core" }
 riffle-send = { path = "../riffle-send" }
 riffle-platform = { path = "../riffle-platform" }
-tokio = { version = "1", features = ["rt"] }
+riffle-store = { path = "../riffle-store" }
+# Access-token refresh only (riffle-gmail has no send code, D32); never reachable from riffle-mcp.
+riffle-gmail = { path = "../riffle-gmail" }
+tokio = { version = "1", features = ["rt", "sync", "time", "net"] }
 tracing = "0.1"
 
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
 [dev-dependencies]
+riffle-gmail = { path = "../riffle-gmail", features = ["test-support"] }
 riffle-core = { path = "../riffle-core", features = ["test-support"] }
 riffle-send = { path = "../riffle-send", features = ["test-support"] }
 tempfile = "3"

@@ -5,9 +5,8 @@
 //! download resume from the last offset. Bytes only ever reach the encrypted
 //! cache once complete, so a cancel leaves no partial file anywhere.
 
-use crate::search::source::{ErrorKind, GmailSource, SearchError};
+use crate::search::source::SearchError;
 use async_trait::async_trait;
-use base64::Engine as _;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -34,57 +33,6 @@ pub trait AttachmentSource: Send + Sync {
     /// Bytes from `offset` (always 0 when not ranged). `progress` receives the
     /// bytes received so far of this attempt.
     async fn fetch(&self, message: &str, part: &str, offset: u64, progress: &(dyn Fn(u64) + Send + Sync), cancel: &AtomicBool) -> Result<Vec<u8>, FetchError>;
-}
-
-#[async_trait]
-impl AttachmentSource for GmailSource {
-    fn ranged(&self) -> bool {
-        false
-    }
-
-    async fn message_full(&self, id: &str) -> Result<Value, SearchError> {
-        let body = self.get(&format!("messages/{id}"), &[("format", "full".to_string())]).await?;
-        serde_json::from_str(&body).map_err(|e| SearchError { kind: ErrorKind::Other, reason: e.to_string() })
-    }
-
-    async fn fetch(&self, message: &str, part: &str, _offset: u64, progress: &(dyn Fn(u64) + Send + Sync), cancel: &AtomicBool) -> Result<Vec<u8>, FetchError> {
-        let token = self.token().await.map_err(|e| FetchError::Failed(e.reason))?;
-        let url = self
-            .provider
-            .endpoints()
-            .api
-            .join(&format!("/gmail/v1/users/me/messages/{message}/attachments/{part}"))
-            .map_err(|e| FetchError::Failed(e.to_string()))?;
-        let mut resp = self.http.get(url).bearer_auth(token).send().await.map_err(|e| FetchError::Interrupted(e.to_string()))?;
-        let status = resp.status();
-        if status.is_server_error() {
-            return Err(FetchError::Interrupted(format!("HTTP {}", status.as_u16())));
-        }
-        if !status.is_success() {
-            return Err(FetchError::Failed(format!("HTTP {}", status.as_u16())));
-        }
-        let mut json = Vec::new();
-        loop {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(FetchError::Cancelled);
-            }
-            match resp.chunk().await {
-                Ok(Some(c)) => {
-                    json.extend_from_slice(&c);
-                    // base64 carries 3 bytes per 4 characters.
-                    progress(json.len() as u64 * 3 / 4);
-                }
-                Ok(None) => break,
-                Err(e) => return Err(FetchError::Interrupted(e.to_string())),
-            }
-        }
-        let v: Value = serde_json::from_slice(&json).map_err(|e| FetchError::Interrupted(format!("truncated body: {e}")))?;
-        let data = v.get("data").and_then(Value::as_str).ok_or_else(|| FetchError::Interrupted("no data".into()))?;
-        base64::engine::general_purpose::URL_SAFE
-            .decode(data)
-            .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(data))
-            .map_err(|e| FetchError::Failed(e.to_string()))
-    }
 }
 
 /// What the chip shows while a download runs.

@@ -277,6 +277,23 @@ impl PlatformServices for WindowsPlatform {
         Err(PlatformError::Unsupported("spell check (ISpellChecker; Windows not shipped in v1)"))
     }
 
+    fn spelling_guesses(&self, _: &str) -> Result<Vec<String>> {
+        Err(PlatformError::Unsupported("spelling suggestions (ISpellChecker; Windows not shipped in v1)"))
+    }
+
+    fn show_spelling_panel(&self) -> Result<()> {
+        Err(PlatformError::Unsupported("spelling panel (Windows not shipped in v1)"))
+    }
+
+    fn post_notification(&self, _: &crate::UserNotification) -> Result<()> {
+        // Toast notifications arrive with Windows support (M4); until then posting is a no-op.
+        Ok(())
+    }
+
+    fn set_notification_click_handler(&self, _: crate::NotificationClickHandler) -> Result<()> {
+        Ok(())
+    }
+
     fn notification_status(&self) -> Result<NotificationStatus> {
         Err(PlatformError::Unsupported("toast notifier setting (Windows not shipped in v1)"))
     }

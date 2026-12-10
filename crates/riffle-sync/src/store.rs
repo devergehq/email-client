@@ -1,17 +1,20 @@
 //! What sync persists per account: the message cache, the cursor, the full-resync
 //! progress, the outbox of label operations and the send-as list.
 //!
-//! `riffle-store` (SQLCipher) is to implement `SyncStore`; until it does, `MemorySyncStore`
-//! stands in. A test "relaunch" builds a new engine over the same store, so everything
-//! here must survive the engine being dropped mid-cycle.
+//! `riffle_store::Store` (SQLCipher) implements `SyncStore` in [`crate::durable`]; the
+//! in-memory `MemorySyncStore` serves tests. A test "relaunch" builds a new engine over the
+//! same store (or reopens the SQLCipher store), so everything here must survive the engine
+//! being dropped mid-cycle.
 
+use riffle_mime::localauth::LocalAuthResult;
 use riffle_provider::model::{LabelOp, MessageMeta, SendAsAlias, SyncCursor};
+use serde::{Deserialize, Serialize};
 use riffle_provider::AccountId;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Mutex;
 
 /// Why a full sync is running.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FullSyncReason {
     /// The account was just added.
     Initial,
@@ -20,7 +23,7 @@ pub enum FullSyncReason {
 }
 
 /// Resumable full-sync progress, saved after every completed page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FullSyncProgress {
     pub reason: FullSyncReason,
     /// The cursor taken before the first page; it becomes the stored cursor at the end.
@@ -64,6 +67,14 @@ pub trait SyncStore: Send + Sync {
     /// Label id → name, from the last mailbox listing.
     fn label_names(&self, account: &AccountId) -> HashMap<String, String>;
     fn set_label_names(&self, account: &AccountId, names: HashMap<String, String>);
+
+    /// The sync-time local DKIM/DMARC result stored with the message (REQ-SEC-14). Stores
+    /// that keep no verdicts answer `None`, and sync then verifies again next time.
+    fn local_auth(&self, _account: &AccountId, _id: &str) -> Option<LocalAuthResult> {
+        None
+    }
+    /// Stores the sync-time result with the message (REQ-SEC-14).
+    fn set_local_auth(&self, _account: &AccountId, _id: &str, _result: &LocalAuthResult) {}
 }
 
 #[derive(Default)]
@@ -76,6 +87,7 @@ struct AccountData {
     send_as: Vec<SendAsAlias>,
     send_as_at: Option<u64>,
     labels: HashMap<String, String>,
+    local_auth: HashMap<String, LocalAuthResult>,
 }
 
 /// In-memory `SyncStore`. Shared through an `Arc`, it outlives any one engine.
@@ -112,6 +124,7 @@ impl SyncStore for MemorySyncStore {
     fn remove_message(&self, a: &AccountId, id: &str) {
         self.with(a, |d| {
             d.messages.remove(id);
+            d.local_auth.remove(id);
         })
     }
     fn messages(&self, a: &AccountId) -> Vec<MessageMeta> {
@@ -157,5 +170,13 @@ impl SyncStore for MemorySyncStore {
     }
     fn set_label_names(&self, a: &AccountId, names: HashMap<String, String>) {
         self.with(a, |d| d.labels = names)
+    }
+    fn local_auth(&self, a: &AccountId, id: &str) -> Option<LocalAuthResult> {
+        self.with(a, |d| d.local_auth.get(id).cloned())
+    }
+    fn set_local_auth(&self, a: &AccountId, id: &str, r: &LocalAuthResult) {
+        self.with(a, |d| {
+            d.local_auth.insert(id.to_string(), r.clone());
+        })
     }
 }

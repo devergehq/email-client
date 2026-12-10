@@ -94,72 +94,44 @@ impl Desktop for RecordingDesktop {
     }
 }
 
-/// macOS: NSWorkspace for the app list, reveal and the pasteboard; `open(1)`
-/// for opening; `qlmanage -p` for the Quick Look panel until the GPUI
-/// responder-chain bridge (REQ-ATT-32) lands.
+/// macOS through the system's own tools: `open` to open and open with,
+/// `open -R` to reveal in Finder, AppleScript to put a file URL on the
+/// pasteboard, and `qlmanage -p` for the Quick Look panel. Native bridges
+/// (NSWorkspace's app list for Open With, QLPreviewPanel and drag promises)
+/// belong in riffle-platform (REQ-PLT-03); until it offers them, the Open
+/// With list is empty.
 #[derive(Default)]
 pub struct MacDesktop;
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use objc2_app_kit::{NSPasteboard, NSWorkspace};
-    use objc2_foundation::{NSArray, NSString, NSURL};
-    use std::path::Path;
-
-    fn url(path: &Path) -> objc2::rc::Retained<NSURL> {
-        NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
-    }
-
-    pub fn apps_for(path: &Path) -> Vec<String> {
-        let ws = NSWorkspace::sharedWorkspace();
-        let apps = ws.URLsForApplicationsToOpenURL(&url(path));
-        apps.iter().filter_map(|u| u.path()).map(|p| p.to_string()).collect()
-    }
-
-    pub fn reveal(path: &Path) {
-        let ws = NSWorkspace::sharedWorkspace();
-        ws.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url(path)]));
-    }
-
-    pub fn copy(path: &Path) {
-        let pb = NSPasteboard::generalPasteboard();
-        pb.clearContents();
-        let u = url(path);
-        let objs = NSArray::from_retained_slice(&[objc2::runtime::ProtocolObject::from_retained(u)]);
-        pb.writeObjects(&objs);
+fn run(cmd: &mut std::process::Command) -> Result<(), String> {
+    let s = cmd.status().map_err(|e| e.to_string())?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{cmd:?}: {s}"))
     }
 }
 
 impl Desktop for MacDesktop {
     fn open(&self, path: &Path) -> Result<(), String> {
-        std::process::Command::new("open").arg(path).status().map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err(format!("open: {s}")) })
+        run(std::process::Command::new("open").arg(path))
     }
     fn open_url(&self, url: &str) {
-        let _ = std::process::Command::new("open").arg(url).status();
+        let _ = run(std::process::Command::new("open").arg(url));
     }
     fn open_with(&self, path: &Path, app: &str) -> Result<(), String> {
-        std::process::Command::new("open").arg("-a").arg(app).arg(path).status().map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err(format!("open -a: {s}")) })
+        run(std::process::Command::new("open").arg("-a").arg(app).arg(path))
     }
-    #[cfg(target_os = "macos")]
-    fn apps_for(&self, path: &Path) -> Vec<String> {
-        mac::apps_for(path)
-    }
-    #[cfg(not(target_os = "macos"))]
     fn apps_for(&self, _path: &Path) -> Vec<String> {
         vec![]
     }
-    #[cfg(target_os = "macos")]
     fn reveal(&self, path: &Path) {
-        mac::reveal(path)
+        let _ = run(std::process::Command::new("open").arg("-R").arg(path));
     }
-    #[cfg(not(target_os = "macos"))]
-    fn reveal(&self, _path: &Path) {}
-    #[cfg(target_os = "macos")]
     fn copy_file_url(&self, path: &Path) {
-        mac::copy(path)
+        let p = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = run(std::process::Command::new("osascript").arg("-e").arg(format!("set the clipboard to (POSIX file \"{p}\")")));
     }
-    #[cfg(not(target_os = "macos"))]
-    fn copy_file_url(&self, _path: &Path) {}
     fn quick_look(&self, items: &[PathBuf], start: usize) {
         let mut ordered: Vec<&PathBuf> = items[start..].iter().collect();
         ordered.extend(&items[..start]);

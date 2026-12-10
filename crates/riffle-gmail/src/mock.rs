@@ -307,6 +307,12 @@ impl MockGmail {
         })
     }
 
+    /// Whether `client_id` still has a live grant: Riffle's entry on the Google account's
+    /// third-party access page.
+    pub fn has_grant(&self, client_id: &str) -> bool {
+        self.with(|s| s.refresh_tokens.values().any(|c| c == client_id))
+    }
+
     /// The user revokes Riffle at myaccount.google.com: every token dies at once.
     pub fn revoke_grant(&self) {
         self.with(|s| {
@@ -480,6 +486,21 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
             format!("{redirect}/?code={code}&state={st}")
         };
         return Response::builder().status(302).header("location", target).body(Full::new(Bytes::new())).expect("302");
+    }
+
+    // Google's revoke endpoint (REQ-SEC-28): revoking a refresh token (or an access token)
+    // ends the whole grant, so every token of that client dies.
+    if path == "/revoke" && method == "POST" {
+        let token = form.get("token").cloned().unwrap_or_default();
+        let client = s.refresh_tokens.get(&token).cloned();
+        if client.is_none() && !s.access_tokens.contains(&token) {
+            return json(400, "{\"error\":\"invalid_token\",\"error_description\":\"Token expired or revoked\"}");
+        }
+        if let Some(c) = client {
+            s.refresh_tokens.retain(|_, v| *v != c);
+        }
+        s.access_tokens.clear();
+        return json(200, "{}");
     }
 
     if path == "/token" && method == "POST" {

@@ -14,7 +14,9 @@ use riffle_app::keymap::{Keymap, Platform, Preset, Stroke};
 use riffle_app::state::fixture::Builder;
 use riffle_app::state::layout::WindowKind;
 use riffle_app::views::main::model::{Overlay, Pane, Request, Shared, SharedRef, WindowModel};
-use riffle_app::search::source::GmailSource;
+#[path = "support/gmail.rs"]
+mod gmail;
+use gmail::GmailSource;
 use riffle_core::class::MailClass;
 use riffle_core::ids::{AccountId, MessageId, ThreadId};
 use riffle_core::secret::MemorySecretStore;

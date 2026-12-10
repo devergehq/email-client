@@ -1,1 +1,1160 @@
-//! Drawing for the settings window (see `crate::settings`). Owned by the settings worker.
+//! The Settings window (12): one 680 pt window with ten toolbar panes, a
+//! search field, controls that apply at once, and Restore Defaults per pane.
+//! Logic lives in `crate::settings`; this module only draws and routes clicks.
+//!
+//! The shell calls [`init`] once after `app::init` (it starts the live reload
+//! of `settings.json`) and [`open`] for `Request::Settings` (⌘,).
+
+use crate::app;
+use crate::keymap::{Keymap, Stroke};
+use crate::settings::model::VIEWS;
+use crate::settings::rules::{self, Field, Preview, RuleDraft};
+use crate::settings::schema::{self, Control, Kind, Pane};
+use crate::settings::store::{SettingsStore, POLL_MS};
+use crate::settings::{keys, Settings};
+use crate::theme::{tokens::ACCOUNT_COLORS, AccentRole, Theme, RADIUS_CHIP, RADIUS_INPUT, SPACING};
+use crate::views::main::model::SharedRef;
+use accesskit::Role;
+use gpui::prelude::*;
+use gpui::{
+    div, px, size, AnyElement, App, Bounds, Context, FocusHandle, Global, KeyDownEvent, Point, Pixels, SharedString, Window, WindowBounds,
+    WindowHandle, WindowOptions,
+};
+use riffle_core::account::Ownership;
+use riffle_core::MailClass;
+use riffle_rules::{MailItem, Pipeline};
+use serde_json::Value;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// REQ-SET-01: the window is 680 pt wide, fixed.
+pub const WIDTH: f32 = 680.0;
+const TOOLBAR_H: f32 = 85.0;
+const ROW_H: f32 = 36.0;
+const FOOTER_H: f32 = 56.0;
+
+/// Where the Rules Preview gets the pipeline and the cached mail (the store's
+/// last 30 days) and the time; the app wires this to the triage engine.
+pub type PreviewSource = Rc<dyn Fn(&App) -> (Pipeline, Vec<MailItem>, i64)>;
+
+pub struct SettingsGlobal {
+    pub store: Rc<RefCell<SettingsStore>>,
+    pub window: Option<WindowHandle<SettingsView>>,
+    /// A window is being opened (opening is asynchronous): a second ⌘, waits for it.
+    pub opening: bool,
+    pub keymap_path: PathBuf,
+    pub preview: PreviewSource,
+}
+
+impl Global for SettingsGlobal {}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Start the settings store for the settings the shell loaded, and poll the
+/// file every [`POLL_MS`]: outside edits apply live, and shell-side changes
+/// (View › Density) are written (REQ-SET-02, REQ-SET-04).
+pub fn init(cx: &mut App) {
+    init_in(cx, crate::settings::support_dir(), crate::keymap::user::default_path());
+}
+
+/// [`init`] with explicit paths (tests, profiles).
+pub fn init_in(cx: &mut App, dir: PathBuf, keymap_path: PathBuf) {
+    let shared = app::shared(cx);
+    let store = {
+        let mut s = shared.borrow_mut();
+        let (st, loaded) = SettingsStore::open(&dir);
+        if Settings::path_in(&dir).exists() {
+            s.settings = loaded;
+        }
+        st
+    };
+    let preview: PreviewSource = Rc::new(|_| (Pipeline::shipped(), vec![], now_ms()));
+    cx.set_global(SettingsGlobal { store: Rc::new(RefCell::new(store)), window: None, opening: false, keymap_path, preview });
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(Duration::from_millis(POLL_MS)).await;
+        let _ = cx.update(poll);
+    })
+    .detach();
+}
+
+/// One poll: sync the model and the file, then redraw every window if anything changed.
+pub fn poll(cx: &mut App) {
+    if !cx.has_global::<SettingsGlobal>() {
+        return;
+    }
+    let shared = app::shared(cx);
+    let store = cx.global::<SettingsGlobal>().store.clone();
+    let banner_before = store.borrow().banner.clone();
+    let out = store.borrow_mut().sync(&mut shared.borrow_mut().settings, now_ms());
+    if out.reloaded || out.wrote || store.borrow().banner != banner_before {
+        cx.refresh_windows();
+    }
+}
+
+/// Use a different preview source (the app's store and pipeline; tests' fixtures).
+pub fn set_preview_source(cx: &mut App, source: PreviewSource) {
+    cx.global_mut::<SettingsGlobal>().preview = source;
+}
+
+/// Open Settings, or focus it when it is already open: it is a single window (REQ-SET-01).
+pub fn open(cx: &mut App) {
+    if !cx.has_global::<SettingsGlobal>() {
+        init(cx);
+    }
+    if cx.global::<SettingsGlobal>().opening {
+        return;
+    }
+    if let Some(h) = cx.global::<SettingsGlobal>().window {
+        if h.update(cx, |v, window, cx| {
+            window.activate_window();
+            window.focus(&v.focus, cx);
+            cx.notify();
+        })
+        .is_ok()
+        {
+            return;
+        }
+    }
+    let pane = current_pane(&app::shared(cx).borrow().settings);
+    let bounds = Bounds::centered(None, size(px(WIDTH), px(window_height(pane))), cx);
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(gpui::TitlebarOptions { title: Some(pane.title().into()), appears_transparent: true, traffic_light_position: Some(Point::new(px(20.), px(19.))) }),
+        is_resizable: false,
+        window_min_size: Some(size(px(WIDTH), px(200.))),
+        ..Default::default()
+    };
+    cx.global_mut::<SettingsGlobal>().opening = true;
+    let task = cx.open_window(opts, |window, cx| cx.new(|cx| SettingsView::new(window, cx)));
+    cx.spawn(async move |cx| {
+        let h = task.await.ok();
+        cx.update(|cx| {
+            let g = cx.global_mut::<SettingsGlobal>();
+            g.opening = false;
+            g.window = h;
+        })
+    })
+    .detach();
+}
+
+/// The open Settings window, if any.
+pub fn window(cx: &App) -> Option<WindowHandle<SettingsView>> {
+    cx.try_global::<SettingsGlobal>().and_then(|g| g.window)
+}
+
+/// The remembered pane (`ui.settings_pane`).
+pub fn current_pane(s: &Settings) -> Pane {
+    s.extra.get("ui").and_then(|u| u.get("settings_pane")).and_then(Value::as_str).and_then(Pane::from_id).unwrap_or(Pane::General)
+}
+
+/// Height fitted to the pane's rows (12 "The window").
+pub fn window_height(pane: Pane) -> f32 {
+    let rows = schema::controls(pane).count() as f32;
+    (TOOLBAR_H + rows * ROW_H + FOOTER_H + SPACING[5] * 2.0).min(900.0)
+}
+
+/// A dragged account row.
+#[derive(Clone)]
+pub struct DraggedAccount {
+    pub id: String,
+    pub label: SharedString,
+}
+
+impl Render for DraggedAccount {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().px(px(SPACING[2])).child(self.label.clone())
+    }
+}
+
+/// The text field being typed into.
+#[derive(Clone, PartialEq, Debug)]
+pub enum EditTarget {
+    Key(&'static str),
+    AccountName(String),
+    AccountLabel(String),
+    NewAlias(String),
+    NewKeyword,
+    RuleHeader,
+    RuleValue,
+    ShortcutFilter,
+}
+
+pub struct SettingsView {
+    pub shared: SharedRef,
+    pub focus: FocusHandle,
+    pub pane: Pane,
+    /// The search field (focused when Settings opens).
+    pub query: String,
+    pub editing: Option<(EditTarget, String)>,
+    pub open_popup: Option<String>,
+    pub selected_account: Option<String>,
+    /// Keyboard pane: the command waiting for its new keys.
+    pub recording: Option<String>,
+    pub conflicts: Vec<(String, keys::Conflict)>,
+    pub shortcut_filter: String,
+    /// The Rules editor sheet, when open.
+    pub rule: Option<RuleDraft>,
+    pub preview: Option<Result<Preview, String>>,
+    pub error: Option<String>,
+}
+
+impl SettingsView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let shared = app::shared(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let pane = current_pane(&shared.borrow().settings);
+        let selected_account = shared.borrow().settings.accounts.first().map(|a| a.id.clone());
+        SettingsView {
+            shared,
+            focus,
+            pane,
+            query: String::new(),
+            editing: None,
+            open_popup: None,
+            selected_account,
+            recording: None,
+            conflicts: vec![],
+            shortcut_filter: String::new(),
+            rule: None,
+            preview: None,
+            error: None,
+        }
+    }
+
+    fn store(cx: &App) -> Rc<RefCell<SettingsStore>> {
+        cx.global::<SettingsGlobal>().store.clone()
+    }
+
+    /// Change one key: applied to the model, written to disk, every window redrawn.
+    pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        let store = Self::store(cx);
+        let r = store.borrow_mut().set(&mut self.shared.borrow_mut().settings, key, value, now_ms());
+        self.error = r.err();
+        self.open_popup = None;
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    /// Change the model with a function (accounts, tables), then save.
+    pub fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Settings) -> Result<(), String>) {
+        let store = Self::store(cx);
+        let r = {
+            let mut sh = self.shared.borrow_mut();
+            let r = f(&mut sh.settings);
+            let n = sh.settings.clone().normalised();
+            sh.settings = n;
+            r.and_then(|_| store.borrow_mut().save(&sh.settings).map_err(|e| e.to_string()))
+        };
+        self.error = r.err();
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    pub fn select_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane = pane;
+        self.open_popup = None;
+        self.editing = None;
+        self.recording = None;
+        window.set_window_title(pane.title());
+        window.resize(size(px(WIDTH), px(window_height(pane))));
+        self.edit(cx, |s| {
+            let ui = s.extra.entry("ui").or_insert_with(|| Value::Object(Default::default()));
+            if let Some(o) = ui.as_object_mut() {
+                o.insert("settings_pane".into(), Value::from(pane.id()));
+            }
+            Ok(())
+        });
+    }
+
+    /// Restore Defaults for the current pane (REQ-SET-06).
+    pub fn restore_defaults(&mut self, cx: &mut Context<Self>) {
+        let pane = self.pane;
+        self.edit(cx, |s| {
+            schema::restore_pane(s, pane);
+            Ok(())
+        });
+    }
+
+    /// Drop a dragged account at a 1-based position (REQ-PRV-27).
+    pub fn drop_account(&mut self, id: &str, position: usize, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        self.edit(cx, move |s| s.move_account(&id, position));
+    }
+
+    /// The Rules editor's Preview button (REQ-AGT-25).
+    pub fn press_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.rule.clone() else { return };
+        let src = cx.global::<SettingsGlobal>().preview.clone();
+        let (pipeline, cached, now) = src(cx);
+        let s = self.shared.borrow().settings.clone();
+        self.preview = Some(rules::preview(&s, &pipeline, &draft, &cached, now).map_err(|e| e.to_string()));
+        cx.notify();
+    }
+
+    /// Keyboard pane: record keys for the waiting command (REQ-SET-12).
+    pub fn record_keys(&mut self, keys_text: &str, cx: &mut Context<Self>) {
+        let Some(cmd) = self.recording.take() else { return };
+        let path = cx.global::<SettingsGlobal>().keymap_path.clone();
+        let km = self.shared.borrow().keymap.clone();
+        match keys::record(&path, &km, &cmd, keys_text) {
+            Ok(r) => {
+                self.conflicts.retain(|(c, _)| *c != cmd);
+                self.conflicts.extend(r.conflicts.into_iter().map(|c| (cmd.clone(), c)));
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+        cx.notify();
+    }
+
+    fn commit_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((target, buf)) = self.editing.take() else { return };
+        match target {
+            EditTarget::Key(k) => self.set(k, Value::from(buf), cx),
+            EditTarget::AccountName(id) => self.edit(cx, move |s| {
+                s.account_mut(&id).ok_or("no account")?.name = buf;
+                Ok(())
+            }),
+            EditTarget::AccountLabel(id) => self.edit(cx, move |s| {
+                if !crate::settings::accounts::valid_label(&buf) {
+                    return Err("A short label has 2 to 4 characters".into());
+                }
+                s.account_mut(&id).ok_or("no account")?.label = buf;
+                Ok(())
+            }),
+            EditTarget::NewAlias(id) => self.edit(cx, move |s| s.add_alias(&id, buf.trim(), "")),
+            EditTarget::NewKeyword => self.edit(cx, move |s| {
+                let w = buf.trim().to_lowercase();
+                if !w.is_empty() && !s.inbox.possibly_critical_keywords.contains(&w) {
+                    s.inbox.possibly_critical_keywords.push(w);
+                }
+                Ok(())
+            }),
+            EditTarget::RuleHeader => {
+                if let Some(r) = &mut self.rule {
+                    r.header = buf;
+                }
+            }
+            EditTarget::RuleValue => {
+                if let Some(r) = &mut self.rule {
+                    r.value = buf;
+                }
+            }
+            EditTarget::ShortcutFilter => self.shortcut_filter = buf,
+        }
+        cx.notify();
+    }
+
+    /// Typing: into the field being edited, else the search field.
+    pub fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        if self.recording.is_some() {
+            if k.key == "escape" {
+                self.recording = None;
+                cx.notify();
+            } else if !matches!(k.key.as_str(), "shift" | "control" | "alt" | "platform" | "function") {
+                let s = Stroke::from_gpui(k).norm();
+                self.record_keys(&s, cx);
+            }
+            return;
+        }
+        let typed = (!k.modifiers.platform && !k.modifiers.control).then(|| k.key_char.clone()).flatten();
+        if k.key == "enter" && self.editing.is_some() {
+            return self.commit_edit(cx);
+        }
+        let buf = match &mut self.editing {
+            Some((_, b)) => b,
+            None => &mut self.query,
+        };
+        match k.key.as_str() {
+            "backspace" => {
+                buf.pop();
+            }
+            "escape" => {
+                if self.editing.take().is_none() {
+                    self.query.clear();
+                }
+            }
+            _ => match typed {
+                Some(c) if !c.chars().any(char::is_control) => buf.push_str(&c),
+                _ => return,
+            },
+        }
+        cx.notify();
+    }
+}
+
+// ------------------------------------------------------------------ drawing helpers
+
+fn text(t: &Theme, s: impl Into<SharedString>, token: &str, font: &str) -> gpui::Div {
+    let f = t.font(font);
+    div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(t.hsla(token)).child(s.into())
+}
+
+/// A label with the search matches highlighted (REQ-SET-05).
+fn highlighted(t: &Theme, label: &'static str, ranges: &[std::ops::Range<usize>]) -> gpui::Div {
+    let mut row = div().flex().flex_row();
+    let mut at = 0;
+    for r in ranges {
+        if r.start > at {
+            row = row.child(text(t, &label[at..r.start], "text.primary", "font.ui"));
+        }
+        row = row.child(
+            text(t, &label[r.clone()], "text.primary", "font.ui.emphasis").bg(t.accent_hsla(AccentRole::Selection)).rounded(px(RADIUS_CHIP)).debug_selector(|| "search-highlight".into()),
+        );
+        at = r.end;
+    }
+    if at < label.len() {
+        row = row.child(text(t, &label[at..], "text.primary", "font.ui"));
+    }
+    row
+}
+
+fn chip(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool) -> gpui::Stateful<gpui::Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    let sel = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(move || sel.clone())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .px(px(SPACING[2]))
+        .py(px(SPACING[0]))
+        .rounded(px(RADIUS_INPUT))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .when(on, |d| d.bg(t.accent_hsla(AccentRole::Selection)))
+        .cursor_pointer()
+        .child(text(t, label, "text.primary", "font.ui"))
+}
+
+impl SettingsView {
+    fn settings(&self) -> Settings {
+        self.shared.borrow().settings.clone()
+    }
+
+    fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut tabs = div().id("settings-panes").debug_selector(|| "settings-panes".into()).role(Role::TabList).aria_label("Settings panes").flex().flex_row().gap(px(SPACING[1]));
+        for p in Pane::ALL {
+            let on = p == self.pane;
+            let id = format!("pane-{}", p.id());
+            let sel = id.clone();
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(id))
+                    .debug_selector(move || sel.clone())
+                    .role(Role::Tab)
+                    .aria_label(p.title())
+                    .w(px(62.))
+                    .py(px(SPACING[1]))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .rounded(px(RADIUS_INPUT))
+                    .when(on, |d| d.bg(t.hsla("bg.row.selected.inactive")))
+                    .cursor_pointer()
+                    .child(text(t, p.short(), if on { "text.primary" } else { "text.secondary" }, "font.footer"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.select_pane(p, window, cx))),
+            );
+        }
+        let q = if self.query.is_empty() { "Search".to_string() } else { self.query.clone() };
+        div()
+            .id("settings-toolbar")
+            .debug_selector(|| "settings-toolbar".into())
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(SPACING[2]))
+            .pt(px(SPACING[5]))
+            .pb(px(SPACING[2]))
+            .bg(t.hsla("bg.toolbar"))
+            .border_b_1()
+            .border_color(t.hsla("border.subtle"))
+            .child(tabs)
+            .child(
+                div()
+                    .id("settings-search")
+                    .debug_selector(|| "settings-search".into())
+                    .role(Role::SearchInput)
+                    .aria_label("Search settings")
+                    .w(px(260.))
+                    .px(px(SPACING[2]))
+                    .rounded(px(RADIUS_INPUT))
+                    .bg(t.hsla("bg.raised"))
+                    .border_1()
+                    .border_color(if self.editing.is_none() { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
+                    .child(text(t, q, if self.query.is_empty() { "text.tertiary" } else { "text.primary" }, "font.ui"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.editing = None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn row(&self, t: &Theme, c: &Control, label: AnyElement, control: AnyElement) -> gpui::Div {
+        let id = c.row_id();
+        let mut col = div().flex().flex_col().py(px(SPACING[1]));
+        col = col.child(div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).min_h(px(ROW_H - 8.)).child(div().flex_1().child(label)).child(control));
+        if let Some(hp) = c.help {
+            col = col.child(text(t, hp, "text.secondary", "font.footer"));
+        }
+        col.debug_selector(move || id.clone())
+    }
+
+    /// The control for a keyed setting, drawn from its kind.
+    fn control(&self, t: &Theme, c: &'static Control, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let Some(key) = c.key else { return self.special(t, c, s, cx) };
+        let v = s.get(key).unwrap_or(Value::Null);
+        let disabled = key == "general.menu_bar_extra" && !s.general.menu_bar_extra_enabled() || key == "privacy.block_trackers" && s.privacy.remote_content == "block";
+        match c.kind {
+            Kind::Toggle => {
+                let on = v.as_bool().unwrap_or(false);
+                let id = format!("ctl-{key}");
+                let sel = id.clone();
+                div()
+                    .id(SharedString::from(id))
+                    .debug_selector(move || sel.clone())
+                    .role(Role::Switch)
+                    .aria_label(c.label)
+                    .w(px(34.))
+                    .h(px(20.))
+                    .rounded(px(10.))
+                    .bg(if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("border.strong") })
+                    .when(disabled, |d| d.opacity(0.4))
+                    .flex()
+                    .when(on, |d| d.justify_end())
+                    .p(px(2.))
+                    .child(div().w(px(16.)).h(px(16.)).rounded(px(8.)).bg(t.hsla("bg.raised")))
+                    .when(!disabled, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!on), cx))))
+                    .into_any_element()
+            }
+            Kind::Popup(_) => {
+                let title = c.value_title(s).map(str::to_string).unwrap_or_else(|| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
+                let open = self.open_popup.as_deref() == Some(key);
+                let mut col = div().flex().flex_col().items_end();
+                col = col.child(chip(t, format!("ctl-{key}"), title, false).role(Role::ComboBox).on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_popup = if this.open_popup.as_deref() == Some(key) { None } else { Some(key.to_string()) };
+                    cx.notify();
+                })));
+                if open {
+                    let mut list = div().id(SharedString::from(format!("popup-{key}"))).role(Role::ListBox).aria_label(c.label).flex().flex_col().bg(t.hsla("bg.raised")).border_1().border_color(t.hsla("border.subtle")).rounded(px(RADIUS_INPUT));
+                    for (i, (ov, title)) in c.options().into_iter().enumerate() {
+                        let on = ov == v;
+                        list = list.child(chip(t, format!("opt-{key}-{i}"), title, on).role(Role::ListBoxOption).on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))));
+                    }
+                    col = col.child(list);
+                }
+                col.into_any_element()
+            }
+            Kind::Segmented(_) | Kind::Radio(_) => {
+                let radio = matches!(c.kind, Kind::Radio(_));
+                let mut g = div().id(SharedString::from(format!("ctl-{key}"))).role(Role::RadioGroup).aria_label(c.label).flex().gap(px(SPACING[1]));
+                g = if radio { g.flex_col().items_end() } else { g.flex_row() };
+                for (i, (ov, title)) in c.options().into_iter().enumerate() {
+                    let on = ov == v;
+                    g = g.child(chip(t, format!("opt-{key}-{i}"), title, on).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))));
+                }
+                g.into_any_element()
+            }
+            Kind::Stepper { min, max, step } => {
+                let n = v.as_i64().unwrap_or(min);
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACING[2]))
+                    .child(chip(t, format!("dec-{key}"), "−", false).when(n > min, |d| d.on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::from(n - step), cx)))))
+                    .child(text(t, n.to_string(), "text.primary", "font.ui").debug_selector(move || format!("val-{key}")))
+                    .child(chip(t, format!("inc-{key}"), "+", false).when(n < max, |d| d.on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::from(n + step), cx)))))
+                    .into_any_element()
+            }
+            Kind::Slider { min, max, step } => {
+                let n = v.as_f64().unwrap_or(min);
+                let frac = ((n - min) / (max - min)).clamp(0.0, 1.0) as f32;
+                let shown = if step < 1.0 { format!("{n:.2}") } else { format!("{n:.0}") };
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACING[2]))
+                    .child(chip(t, format!("dec-{key}"), "−", false).on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::from(n - step), cx))))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("ctl-{key}")))
+                            .role(Role::Slider)
+                            .aria_label(c.label)
+                            .w(px(120.))
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(t.hsla("border.strong"))
+                            .child(div().w(px(120. * frac)).h(px(4.)).rounded(px(2.)).bg(t.accent_hsla(AccentRole::DefaultButton))),
+                    )
+                    .child(text(t, shown, "text.primary", "font.ui").debug_selector(move || format!("val-{key}")))
+                    .child(chip(t, format!("inc-{key}"), "+", false).on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::from(n + step), cx))))
+                    .into_any_element()
+            }
+            Kind::Text | Kind::Path => self.text_field(t, EditTarget::Key(key), v.as_str().unwrap_or(""), c.label, cx),
+            _ => text(t, v.to_string(), "text.secondary", "font.ui").into_any_element(),
+        }
+    }
+
+    fn text_field(&self, t: &Theme, target: EditTarget, value: &str, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let editing = self.editing.as_ref().filter(|(e, _)| *e == target).map(|(_, b)| b.clone());
+        let shown = editing.clone().unwrap_or_else(|| value.to_string());
+        let id = format!("field-{target:?}").replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let sel = id.clone();
+        let init = value.to_string();
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || sel.clone())
+            .role(Role::TextInput)
+            .aria_label(label)
+            .min_w(px(160.))
+            .px(px(SPACING[2]))
+            .rounded(px(RADIUS_INPUT))
+            .bg(t.hsla("bg.raised"))
+            .border_1()
+            .border_color(if editing.is_some() { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
+            .cursor_text()
+            .child(text(t, shown, "text.primary", "font.ui"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.editing = Some((target.clone(), init.clone()));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    /// Controls without a generic key.
+    fn special(&self, t: &Theme, c: &'static Control, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let info = |v: String| text(t, v, "text.secondary", "font.ui").into_any_element();
+        match (c.pane, c.label) {
+            (Pane::General, "Default mail app") => info(if self.shared.borrow().default_mailto { "Riffle".into() } else { "Another app".into() }),
+            (Pane::AgentsMcp, "Local socket and stdio") => info("Unix socket mcp.sock, mode 0600 · stdio".into()),
+            (Pane::AgentsMcp, "Agent label prefix") => info("ai/".into()),
+            (Pane::PrivacySecurity, "Encrypt local mail cache") => info("On: key stored in Keychain".into()),
+            (Pane::PrivacySecurity, "Usage analytics") => info("Riffle collects no usage analytics.".into()),
+            (Pane::Advanced, "Data folder") => info(Self::store(cx).borrow().dir().display().to_string()),
+            (Pane::Advanced, "Settings file") => info(Self::store(cx).borrow().path().display().to_string()),
+            (Pane::Notifications, "Allow notifications") => info(if s.accounts.is_empty() { "Not asked until the first account is added".into() } else { "See System Settings".into() }),
+            (Pane::InboxTriage, "Views in the sidebar") => self.views_table(t, s, cx),
+            (Pane::InboxTriage, "Screener") => self.per_account_toggles(t, s, "screener", |s, id| s.screener_on(id), |s, id, on| s.set_screener(id, on), cx),
+            (Pane::InboxTriage, "Possibly-critical keywords") => self.keywords(t, s, cx),
+            (Pane::InboxTriage, "Rules…") => chip(t, "rules-open", "Rules…", false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.rule = Some(RuleDraft { field: Field::Header, header: "List-Id".into(), value: String::new(), class: MailClass::Notification });
+                    this.preview = None;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            (Pane::Notifications, "Per-account") => self.per_account_toggles(
+                t,
+                s,
+                "notify",
+                |s, id| s.notify.accounts.get(id).copied().unwrap_or(true),
+                |s, id, on| {
+                    s.notify.accounts.insert(id.into(), on);
+                },
+                cx,
+            ),
+            (Pane::PrivacySecurity, "Also load for people I have written to") => self.per_account_toggles(
+                t,
+                s,
+                "sentto",
+                |s, id| s.account(id).is_some_and(|a| a.remote_content_sent_to),
+                |s, id, on| {
+                    if let Some(a) = s.account_mut(id) {
+                        a.remote_content_sent_to = on;
+                    }
+                },
+                cx,
+            ),
+            (Pane::PrivacySecurity, "Remote content exceptions") => self.exceptions(t, s, cx),
+            (Pane::SignaturesCompose, "Signatures") => self.signatures(t, s, cx),
+            (Pane::Keyboard, "Shortcuts") => self.shortcuts(t, cx),
+            (Pane::Keyboard, "Conflicts") => {
+                let list: Vec<String> = self.conflicts.iter().map(|(_, c)| c.marker()).collect();
+                info(if list.is_empty() { "None".into() } else { list.join(" · ") })
+            }
+            (Pane::Keyboard, "Restore Preset Shortcuts") => chip(t, "restore-shortcuts", "Restore Preset Shortcuts", false)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let path = cx.global::<SettingsGlobal>().keymap_path.clone();
+                    this.error = keys::restore_preset(&path).err().map(|e| e.to_string());
+                    this.conflicts.clear();
+                    cx.notify();
+                }))
+                .into_any_element(),
+            (_, label) if matches!(c.kind, Kind::Button) => chip(t, format!("btn-{}", c.row_id()), label, false).into_any_element(),
+            _ => info(String::new()),
+        }
+    }
+
+    fn views_table(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().flex().flex_col().items_end();
+        for (id, title) in VIEWS {
+            let on = s.inbox.views.iter().any(|v| v == id);
+            let locked = id == "inbox";
+            col = col.child(chip(t, format!("view-{id}"), format!("{} {title}", if on { "☑" } else { "☐" }), on).role(Role::CheckBox).when(!locked, |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit(cx, |s| {
+                        if s.inbox.views.iter().any(|v| v == id) {
+                            s.inbox.views.retain(|v| v != id);
+                        } else {
+                            let order: Vec<&str> = VIEWS.iter().map(|v| v.0).collect();
+                            s.inbox.views.push(id.into());
+                            s.inbox.views.sort_by_key(|v| order.iter().position(|o| o == v));
+                        }
+                        Ok(())
+                    })
+                }))
+            }));
+        }
+        col.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn per_account_toggles(
+        &self,
+        t: &Theme,
+        s: &Settings,
+        prefix: &'static str,
+        get: fn(&Settings, &str) -> bool,
+        set: fn(&mut Settings, &str, bool),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut col = div().flex().flex_col().items_end();
+        if s.accounts.is_empty() {
+            return text(t, "No accounts", "text.tertiary", "font.ui").into_any_element();
+        }
+        for a in &s.accounts {
+            let on = get(s, &a.id);
+            let id = a.id.clone();
+            col = col.child(chip(t, format!("{prefix}-{}", a.id), format!("{} {} {}", if on { "☑" } else { "☐" }, a.label, a.address), on).role(Role::CheckBox).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    let id = id.clone();
+                    this.edit(cx, move |s| {
+                        set(s, &id, !on);
+                        Ok(())
+                    })
+                },
+            )));
+        }
+        col.into_any_element()
+    }
+
+    fn keywords(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div().flex().flex_col().items_end().gap(px(SPACING[0]));
+        for (i, w) in s.inbox.possibly_critical_keywords.iter().enumerate() {
+            let w2 = w.clone();
+            col = col.child(div().flex().flex_row().gap(px(SPACING[1])).child(text(t, w.clone(), "text.primary", "font.ui")).child(chip(t, format!("kw-remove-{i}"), "−", false).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    let w = w2.clone();
+                    this.edit(cx, move |s| {
+                        s.inbox.possibly_critical_keywords.retain(|x| *x != w);
+                        Ok(())
+                    })
+                }),
+            )));
+        }
+        col.child(self.text_field(t, EditTarget::NewKeyword, "", "Add keyword", cx)).into_any_element()
+    }
+
+    fn exceptions(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        if s.privacy.remote_content_exceptions.is_empty() {
+            return text(t, "None", "text.tertiary", "font.ui").into_any_element();
+        }
+        let mut col = div().id("exceptions").debug_selector(|| "exceptions".into()).role(Role::Table).aria_label("Remote content exceptions").flex().flex_col().items_end();
+        for (i, e) in s.privacy.remote_content_exceptions.iter().enumerate() {
+            let kind = if e.kind == "domain" { "Domain" } else { "Sender" };
+            let acct = s.account(&e.account).map(|a| a.label.clone()).unwrap_or_default();
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(SPACING[2]))
+                    .debug_selector(move || format!("exception-{i}"))
+                    .child(text(t, format!("{kind} · {} · {acct} · {}", e.value, e.added), "text.primary", "font.ui"))
+                    .child(chip(t, format!("exception-remove-{i}"), "−", false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit(cx, move |s| {
+                            s.remove_remote_exception(i);
+                            Ok(())
+                        })
+                    }))),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn signatures(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        if s.compose.signatures.is_empty() {
+            return text(t, "Signatures load from Gmail on the next sync", "text.tertiary", "font.ui").into_any_element();
+        }
+        let mut col = div().flex().flex_col().items_end().gap(px(SPACING[1]));
+        for (i, r) in s.compose.signatures.iter().enumerate() {
+            let mut seg = div().flex().flex_row().gap(px(SPACING[1]));
+            for (src, title) in [("gmail", "Gmail signature"), ("riffle", "Riffle signature"), ("none", "None")] {
+                seg = seg.child(chip(t, format!("sig-{i}-{src}"), title, r.source == src).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit(cx, move |s| {
+                        s.compose.signatures[i].source = src.into();
+                        Ok(())
+                    })
+                })));
+            }
+            let preview: String = s.signature_for(&r.address).unwrap_or_default().chars().take(60).collect();
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .debug_selector(move || format!("signature-{i}"))
+                    .child(text(t, r.address.clone(), "text.primary", "font.ui"))
+                    .child(seg)
+                    .child(text(t, preview, "text.secondary", "font.footer")),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn shortcuts(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let km: Keymap = self.shared.borrow().keymap.clone();
+        let mut cmds: Vec<String> = crate::keymap::known_commands().iter().cloned().collect();
+        let typing = self.editing.as_ref().filter(|(e, _)| *e == EditTarget::ShortcutFilter).map(|(_, b)| b.clone());
+        let f = typing.unwrap_or_else(|| self.shortcut_filter.clone()).to_lowercase();
+        cmds.retain(|c| f.is_empty() || c.contains(&f) || crate::commands::title(c).to_lowercase().contains(&f));
+        let mut col = div().id("shortcuts").debug_selector(|| "shortcuts".into()).role(Role::Table).aria_label("Shortcuts").flex().flex_col().items_end();
+        col = col.child(self.text_field(t, EditTarget::ShortcutFilter, &self.shortcut_filter.clone(), "Filter shortcuts", cx));
+        for c in cmds.into_iter().take(12) {
+            let keys = km.shortcut_label(&c).unwrap_or_else(|| "—".into());
+            let rec = self.recording.as_deref() == Some(c.as_str());
+            let marker: Vec<String> = self.conflicts.iter().filter(|(x, _)| *x == c).map(|(_, k)| k.marker()).collect();
+            let c2 = c.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(SPACING[2]))
+                    .child(text(t, crate::commands::title(&c), "text.primary", "font.ui"))
+                    .child(chip(t, format!("bind-{c}"), if rec { "Type keys…".into() } else { keys }, rec).on_click(cx.listener(move |this, _, window, cx| {
+                        this.recording = Some(c2.clone());
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })))
+                    .when(!marker.is_empty(), |d| d.child(text(t, marker.join(" · "), "warning.text", "font.footer").debug_selector(move || format!("conflict-{c}")))),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn accounts_pane(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().id("accounts-list").debug_selector(|| "accounts-list".into()).role(Role::List).aria_label("Accounts").w(px(220.)).flex().flex_col().gap(px(SPACING[0]));
+        for (i, a) in s.accounts.iter().enumerate() {
+            let sel = self.selected_account.as_deref() == Some(a.id.as_str());
+            let id = a.id.clone();
+            let id2 = a.id.clone();
+            let colour = t.account_color((a.color as usize).saturating_sub(1));
+            let drag = DraggedAccount { id: a.id.clone(), label: a.label.clone().into() };
+            let rowsel = format!("account-row-{}", a.id);
+            let marker = format!("account-marker-{}", a.id);
+            list = list.child(
+                div()
+                    .id(SharedString::from(rowsel.clone()))
+                    .debug_selector(move || rowsel.clone())
+                    .role(Role::ListItem)
+                    .aria_label(format!("{} {}", a.label, a.address))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(SPACING[2]))
+                    .px(px(SPACING[2]))
+                    .py(px(SPACING[1]))
+                    .rounded(px(RADIUS_INPUT))
+                    .when(sel, |d| d.bg(t.accent_hsla(AccentRole::Selection)))
+                    .cursor_pointer()
+                    .child(div().w(px(10.)).h(px(10.)).rounded(px(5.)).bg(crate::theme::to_hsla(colour)).debug_selector(move || marker.clone()))
+                    .child(text(t, a.label.clone(), "text.primary", "font.ui.emphasis"))
+                    .child(text(t, a.address.clone(), "text.secondary", "font.footer"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_account = Some(id.clone());
+                        cx.notify();
+                    }))
+                    .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+                    .drag_over::<DraggedAccount>(|st, _, _, _| st.bg(gpui::transparent_black()))
+                    .on_drop(cx.listener(move |this, d: &DraggedAccount, _, cx| {
+                        if d.id != id2 {
+                            this.drop_account(&d.id, i + 1, cx);
+                        }
+                    })),
+            );
+        }
+        let detail = match self.selected_account.as_deref().and_then(|id| s.account(id)) {
+            Some(a) => self.account_detail(t, s, a.clone(), cx),
+            None => text(t, "Add an account with +", "text.tertiary", "font.ui").into_any_element(),
+        };
+        div().flex().flex_row().gap(px(SPACING[4])).child(list).child(div().flex_1().child(detail)).into_any_element()
+    }
+
+    fn account_detail(&self, t: &Theme, s: &Settings, a: crate::settings::model::AccountSettings, cx: &mut Context<Self>) -> AnyElement {
+        let id = a.id.clone();
+        let line = |label: &'static str, ctl: AnyElement| div().flex().flex_row().items_center().justify_between().py(px(SPACING[1])).child(text(t, label, "text.primary", "font.ui")).child(ctl);
+        let mut col = div().flex().flex_col();
+        col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.name, "Description", cx)));
+        col = col.child(line("Short label", self.text_field(t, EditTarget::AccountLabel(id.clone()), &a.label, "Short label", cx)));
+        let mut sw = div().id("swatches").role(Role::RadioGroup).aria_label("Colour").flex().flex_row().gap(px(SPACING[1]));
+        for (n, ac) in ACCOUNT_COLORS.iter().enumerate() {
+            let num = n as u8 + 1;
+            let on = a.color == num;
+            let id2 = id.clone();
+            let sel = format!("swatch-{}", ac.name);
+            sw = sw.child(
+                div()
+                    .id(SharedString::from(sel.clone()))
+                    .debug_selector(move || sel.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(ac.name)
+                    .w(px(16.))
+                    .h(px(16.))
+                    .rounded(px(8.))
+                    .bg(crate::theme::to_hsla(t.account_color(n)))
+                    .when(on, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id2.clone();
+                        this.edit(cx, move |s| s.set_account_colour(&id, num))
+                    })),
+            );
+        }
+        col = col.child(line("Colour", sw.into_any_element()));
+        let mut own = div().flex().flex_col().items_end();
+        for (o, title) in [(Ownership::Mine, "Mine"), (Ownership::Administered, "I administer this Workspace"), (Ownership::Client, "Client's Workspace")] {
+            let id2 = id.clone();
+            own = own.child(chip(t, format!("ownership-{}", o.as_str()), title, a.ownership() == o).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                let id = id2.clone();
+                this.edit(cx, move |s| s.set_ownership(&id, o))
+            })));
+        }
+        col = col.child(line("Ownership", own.into_any_element()));
+        for (label, which) in [("Include in unified views", 0), ("Sync this account", 1), ("Screen first-time senders", 2)] {
+            let on = match which {
+                0 => a.unified,
+                1 => a.sync_enabled,
+                _ => s.screener_on(&a.id),
+            };
+            let id2 = id.clone();
+            col = col.child(line(
+                label,
+                chip(t, format!("acct-toggle-{which}"), if on { "On" } else { "Off" }, on)
+                    .role(Role::Switch)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let id = id2.clone();
+                        this.edit(cx, move |s| {
+                            match which {
+                                0 => s.account_mut(&id).ok_or("no account")?.unified = !on,
+                                1 => s.account_mut(&id).ok_or("no account")?.sync_enabled = !on,
+                                _ => s.set_screener(&id, !on),
+                            }
+                            Ok(())
+                        })
+                    }))
+                    .into_any_element(),
+            ));
+        }
+        let mut send_as = div().id("send-as").debug_selector(|| "send-as".into()).role(Role::Table).aria_label("Send-as addresses").flex().flex_col().items_end();
+        let rows = if a.aliases_editable() { a.aliases.clone() } else { a.send_as.clone() };
+        for (i, al) in rows.iter().enumerate() {
+            let addr = al.address.clone();
+            let id2 = id.clone();
+            send_as = send_as.child(div().flex().flex_row().gap(px(SPACING[1])).debug_selector(move || format!("send-as-{i}")).child(text(t, al.address.clone(), "text.primary", "font.ui")).when(
+                a.aliases_editable(),
+                |d| {
+                    d.child(chip(t, format!("alias-remove-{i}"), "−", false).on_click(cx.listener(move |this, _, _, cx| {
+                        let (id, addr) = (id2.clone(), addr.clone());
+                        this.edit(cx, move |s| {
+                            s.remove_alias(&id, &addr);
+                            Ok(())
+                        })
+                    })))
+                },
+            ));
+        }
+        if a.aliases_editable() {
+            send_as = send_as.child(self.text_field(t, EditTarget::NewAlias(id.clone()), "", "Add alias", cx));
+        } else {
+            send_as = send_as.child(chip(t, "send-as-refresh", "Refresh", false));
+        }
+        col = col.child(line("Send-as addresses", send_as.into_any_element()));
+        let mut from = div().flex().flex_col().items_end();
+        let cur = a.default_from();
+        for (i, f) in a.from_addresses().into_iter().enumerate() {
+            let id2 = id.clone();
+            let f2 = f.clone();
+            from = from.child(chip(t, format!("from-{i}"), f.clone(), f == cur).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                let (id, f) = (id2.clone(), f2.clone());
+                this.edit(cx, move |s| {
+                    s.account_mut(&id).ok_or("no account")?.default_from = Some(f);
+                    Ok(())
+                })
+            })));
+        }
+        col = col.child(line("Default From address", from.into_any_element()));
+        col = col.child(line("OAuth client", text(t, a.oauth_client.clone().unwrap_or_else(|| "The client used at sign-in".into()), "text.secondary", "font.ui").into_any_element()));
+        for b in ["Re-authenticate…", "Full Resync…", "Revoke Access and Remove…"] {
+            col = col.child(line(b, chip(t, format!("btn-{b}"), b, false).into_any_element()));
+        }
+        col.into_any_element()
+    }
+
+    fn rule_sheet(&self, t: &Theme, r: &RuleDraft, cx: &mut Context<Self>) -> AnyElement {
+        let mut fields = div().flex().flex_row().gap(px(SPACING[1]));
+        for (f, title) in [(Field::Sender, "Sender"), (Field::Domain, "Domain"), (Field::Header, "Header"), (Field::Subject, "Subject"), (Field::Keyword, "Keyword")] {
+            fields = fields.child(chip(t, format!("rule-field-{title}"), title, r.field == f).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(r) = &mut this.rule {
+                    r.field = f;
+                }
+                cx.notify();
+            })));
+        }
+        let mut classes = div().flex().flex_row().gap(px(SPACING[1]));
+        for c in MailClass::ALL {
+            classes = classes.child(chip(t, format!("rule-class-{}", rules::class_title(c)), rules::class_title(c), r.class == c).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(r) = &mut this.rule {
+                    r.class = c;
+                }
+                cx.notify();
+            })));
+        }
+        let mut sheet = div()
+            .id("rule-sheet")
+            .debug_selector(|| "rule-sheet".into())
+            .role(Role::Dialog)
+            .aria_label("Rules")
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[2]))
+            .p(px(SPACING[4]))
+            .bg(t.hsla("bg.raised"))
+            .border_1()
+            .border_color(t.hsla("border.subtle"))
+            .rounded(px(RADIUS_INPUT))
+            .child(text(t, "New rule", "text.primary", "font.ui.emphasis"))
+            .child(fields)
+            .when(r.field == Field::Header, |d| d.child(self.text_field(t, EditTarget::RuleHeader, &r.header, "Header name", cx)))
+            .child(self.text_field(t, EditTarget::RuleValue, &r.value, "contains", cx))
+            .child(classes)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(SPACING[2]))
+                    .child(chip(t, "rule-preview", "Preview", false).on_click(cx.listener(|this, _, _, cx| {
+                        if this.editing.is_some() {
+                            this.commit_edit(cx);
+                        }
+                        this.press_preview(cx);
+                    })))
+                    .child(chip(t, "rule-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.rule = None;
+                        this.preview = None;
+                        cx.notify();
+                    }))),
+            );
+        match &self.preview {
+            Some(Ok(p)) => {
+                let mut list = div().id("rule-preview-list").debug_selector(|| "rule-preview-list".into()).role(Role::List).aria_label("Matching messages").flex().flex_col();
+                list = list.child(text(t, p.summary.clone(), "text.secondary", "font.footer").debug_selector(|| "rule-preview-summary".into()));
+                for (i, row) in p.rows.iter().enumerate() {
+                    list = list.child(
+                        text(t, format!("{} — {} · {} → {}", row.subject, row.from, row.current, row.new), if row.changes { "text.primary" } else { "text.secondary" }, "font.ui")
+                            .debug_selector(move || format!("rule-preview-row-{i}")),
+                    );
+                }
+                sheet = sheet.child(list);
+            }
+            Some(Err(e)) => sheet = sheet.child(text(t, e.clone(), "critical.text", "font.ui")),
+            None => {}
+        }
+        sheet.into_any_element()
+    }
+
+    fn body(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let s = self.settings();
+        let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(SPACING[6])).py(px(SPACING[3])).overflow_y_scroll().flex_1();
+        if !self.query.trim().is_empty() {
+            let hits = schema::search(&self.query);
+            if hits.is_empty() {
+                return col.child(text(t, format!("No settings match “{}”", self.query), "text.tertiary", "font.ui")).into_any_element();
+            }
+            for p in Pane::ALL {
+                let in_pane: Vec<_> = hits.iter().filter(|m| m.control.pane == p).collect();
+                if in_pane.is_empty() {
+                    continue;
+                }
+                col = col.child(text(t, p.title(), "text.secondary", "font.ui.emphasis").debug_selector(move || format!("search-pane-{}", p.id())));
+                for m in in_pane {
+                    let ctl = self.control(t, m.control, &s, cx);
+                    col = col.child(self.row(t, m.control, highlighted(t, m.control.label, &m.ranges).into_any_element(), ctl));
+                }
+            }
+            return col.into_any_element();
+        }
+        if let Some(r) = &self.rule {
+            return col.child(self.rule_sheet(t, &r.clone(), cx)).into_any_element();
+        }
+        if self.pane == Pane::Accounts {
+            col = col.child(self.accounts_pane(t, &s, cx));
+        } else {
+            for c in schema::controls(self.pane) {
+                let ctl = self.control(t, c, &s, cx);
+                col = col.child(self.row(t, c, text(t, c.label, "text.primary", "font.ui").into_any_element(), ctl));
+            }
+        }
+        col.into_any_element()
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.shared.borrow().theme();
+        window.set_window_title(self.pane.title());
+        let banner = Self::store(cx).borrow().banner.clone();
+        div()
+            .id("settings-root")
+            .debug_selector(|| "settings-root".into())
+            .role(Role::Window)
+            .aria_label("Settings")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.hsla("bg.window"))
+            .text_color(t.hsla("text.primary"))
+            .child(self.toolbar(&t, cx))
+            .when_some(banner, |d, b| {
+                d.child(div().id("settings-banner").debug_selector(|| "settings-banner".into()).role(Role::Alert).aria_label(b.clone()).px(px(SPACING[4])).py(px(SPACING[2])).bg(t.hsla("bg.warning.tint")).child(text(&t, b, "warning.text", "font.ui")))
+            })
+            .when_some(self.error.clone(), |d, e| d.child(div().px(px(SPACING[4])).child(text(&t, e, "critical.text", "font.footer"))))
+            .child(self.body(&t, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .px(px(SPACING[6]))
+                    .py(px(SPACING[3]))
+                    .border_t_1()
+                    .border_color(t.hsla("border.subtle"))
+                    .child(chip(&t, "restore-defaults", "Restore Defaults", false).on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx)))),
+            )
+    }
+}
+
+/// Pixels helper for tests: the 680 pt width as GPUI pixels.
+pub fn width_px() -> Pixels {
+    px(WIDTH)
+}

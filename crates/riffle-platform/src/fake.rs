@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use riffle_core::secret::MemorySecretStore;
 use crate::{
-    ActivityGuard, IpcListener, IpcStream, NotificationStatus, PlatformError, PlatformServices,
-    PowerState, Result, SecretStore, ServiceStatus, StatusCounts,
+    ActivityGuard, IpcListener, IpcStream, NotificationClickHandler, NotificationStatus, PlatformError,
+    PlatformServices, PowerState, Result, SecretStore, ServiceStatus, StatusCounts, UserNotification,
 };
 
 #[derive(Debug)]
@@ -20,11 +20,16 @@ pub struct FakeState {
     pub notification: NotificationStatus,
     pub authorization_requests: u32,
     pub launched_as_login_item: bool,
+    /// Notifications posted, oldest first.
+    pub posted: Vec<UserNotification>,
+    /// Word → suggestions; any word listed here is treated as misspelt.
+    pub spelling: Vec<(String, Vec<String>)>,
 }
 
 pub struct FakePlatform {
     pub state: Mutex<FakeState>,
     secrets: Arc<MemorySecretStore>,
+    click: Mutex<Option<NotificationClickHandler>>,
 }
 
 impl Default for FakePlatform {
@@ -38,8 +43,11 @@ impl Default for FakePlatform {
                 notification: NotificationStatus::NotDetermined,
                 authorization_requests: 0,
                 launched_as_login_item: false,
+                posted: Vec::new(),
+                spelling: vec![("teh".into(), vec!["the".into(), "tech".into()])],
             }),
             secrets: Arc::new(MemorySecretStore::default()),
+            click: Mutex::new(None),
         }
     }
 }
@@ -53,6 +61,19 @@ impl FakePlatform {
 
     pub fn calls(&self) -> Vec<String> {
         self.state.lock().unwrap().calls.clone()
+    }
+
+    /// The user clicks the posted notification `id`, as the system would report it.
+    /// Returns whether a handler received it.
+    pub fn click_notification(&self, id: &str) -> bool {
+        let posted = self.state.lock().unwrap().posted.iter().any(|n| n.id == id);
+        match (posted, self.click.lock().unwrap().clone()) {
+            (true, Some(h)) => {
+                h(id);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -109,9 +130,28 @@ impl PlatformServices for FakePlatform {
         drop(self.log("begin_activity"));
         Ok(ActivityGuard::new(Box::new(())))
     }
-    fn check_spelling(&self, _: &str) -> Result<Vec<Range<usize>>> {
-        drop(self.log("check_spelling"));
-        Ok(Vec::new())
+    fn check_spelling(&self, text: &str) -> Result<Vec<Range<usize>>> {
+        let s = self.log("check_spelling");
+        Ok(crate::spelling::words(text).filter(|r| s.spelling.iter().any(|(w, _)| w.eq_ignore_ascii_case(&text[r.clone()]))).collect())
+    }
+    fn spelling_guesses(&self, word: &str) -> Result<Vec<String>> {
+        let s = self.log("spelling_guesses");
+        Ok(s.spelling.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map(|(_, g)| g.clone()).unwrap_or_default())
+    }
+    fn show_spelling_panel(&self) -> Result<()> {
+        drop(self.log("show_spelling_panel"));
+        Ok(())
+    }
+    fn post_notification(&self, n: &UserNotification) -> Result<()> {
+        let mut s = self.log("post_notification");
+        s.posted.retain(|p| p.id != n.id);
+        s.posted.push(n.clone());
+        Ok(())
+    }
+    fn set_notification_click_handler(&self, handler: NotificationClickHandler) -> Result<()> {
+        drop(self.log("set_notification_click_handler"));
+        *self.click.lock().unwrap() = Some(handler);
+        Ok(())
     }
     fn notification_status(&self) -> Result<NotificationStatus> {
         Ok(self.log("notification_status").notification)

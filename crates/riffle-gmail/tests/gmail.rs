@@ -434,3 +434,25 @@ async fn prv_08_admin_policy_on_sign_in_is_blocked_by_admin() {
         AuthFlowError::Refused(AuthFailure::BlockedByAdmin { code: "admin_policy_enforced".into(), conditional_access: false })
     );
 }
+
+/// REQ-TRI-14: the class labels Riffle creates (`riffle/class/*`) are hidden from Gmail's
+/// label list (and message list); a user label it creates stays visible.
+#[tokio::test]
+async fn tri_14_class_labels_created_hidden_from_label_list() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let crit = p.ensure_label("riffle/class/critical").await.unwrap();
+    let acme = p.ensure_label("Clients/Acme").await.unwrap();
+    let labels = mock.with(|s| s.labels.clone());
+    let find = |id: &str| labels.iter().find(|l| l.id == id).cloned().unwrap();
+    let c = find(&crit);
+    assert_eq!(c.name, "riffle/class/critical");
+    assert_eq!(c.label_list_visibility.as_deref(), Some("labelHide"));
+    assert_eq!(c.message_list_visibility.as_deref(), Some("hide"));
+    let a = find(&acme);
+    assert_eq!(a.label_list_visibility.as_deref(), Some("labelShow"));
+    assert_eq!(a.message_list_visibility.as_deref(), Some("show"));
+    // Asking again finds the existing label rather than creating a second one.
+    assert_eq!(p.ensure_label("riffle/class/critical").await.unwrap(), crit);
+    assert_eq!(mock.with(|s| s.labels.iter().filter(|l| l.name == "riffle/class/critical").count()), 1);
+}

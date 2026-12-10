@@ -10,6 +10,9 @@
 //! 4. Record each result, keep the launch agent registered only while sends remain, release
 //!    the lock and exit.
 
+pub mod store_queue;
+pub use store_queue::{GoogleTokens, StoreQueue};
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -132,6 +135,15 @@ pub fn store_dir() -> Option<std::path::PathBuf> {
         return Some(d.into());
     }
     std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support/Riffle"))
+}
+
+/// `~/Library/Caches/Riffle`, or `RIFFLE_CACHE_DIR` (the store's blob and decrypt
+/// directories; riffle-sendd reads neither, but the store opens with both paths).
+pub fn cache_dir() -> Option<std::path::PathBuf> {
+    if let Some(d) = std::env::var_os("RIFFLE_CACHE_DIR") {
+        return Some(d.into());
+    }
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Caches/Riffle"))
 }
 
 /// An in-memory queue (tests, and the shape `riffle-store`'s queue implements).

@@ -18,6 +18,7 @@ pub mod views;
 pub mod attachments;
 pub mod compose;
 pub mod inbox;
+pub mod integration;
 pub mod reader;
 pub mod search;
 pub mod settings;

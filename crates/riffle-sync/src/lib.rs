@@ -8,16 +8,22 @@
 
 pub mod auth;
 pub mod backoff;
+pub mod durable;
 pub mod engine;
+pub mod google;
 pub mod status;
 pub mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use auth::{AccountAuth, Clock, GmailAuth, ManualClock, SystemClock};
-pub use engine::{AccountSync, ReauthOutcome, SyncManager, FOCUSED_POLL_MS, UNFOCUSED_POLL_MS};
+pub use engine::{is_rejection, AccountSync, ReauthOutcome, RejectedOp, SharedTxtSource, SyncManager, FOCUSED_POLL_MS, UNFOCUSED_POLL_MS};
+/// The production DNS TXT source for local DKIM/DMARC verification (REQ-SEC-14).
+pub use riffle_mime::localauth::{SystemTxtSource, TxtSource};
+pub use google::{google_account, google_refresh_token_key, remove_google_account, BrowserOpener, GoogleAccountError, GoogleAccountSpec, GoogleOrigin};
 pub use status::{AccountStatus, Banner, BannerAction, SyncState};
 pub use store::{MemorySyncStore, SyncStore};
 
-use riffle_gmail::oauth::BrowserOpener;
 use riffle_gmail::{GmailProvider, GoogleCredentials, GoogleEndpoints, GoogleOAuthClient};
 use riffle_provider::AccountId;
 use std::sync::Arc;

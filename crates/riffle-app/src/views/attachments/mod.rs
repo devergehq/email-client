@@ -54,7 +54,7 @@ pub fn strip(s: &Strip, t: &Theme, _cx: &mut Context<MainView>) -> AnyElement {
                     Risk::Caution => "bg.warning.tint",
                     Risk::None => "bg.badge",
                 }))
-                .when(focused, |d| d.border_2().border_color(t.hsla("focus.ring")))
+                .when(focused, |d| d.border_2().border_color(t.accent_hsla(crate::theme::AccentRole::FocusRing)))
                 .flex()
                 .gap(px(SPACING[1]))
                 .child(label(t, name, token, "font.ui"))
