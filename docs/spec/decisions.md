@@ -29,3 +29,4 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D52 | Dark-mode HTML mail default | Adapt, else white paper card | not posted | APP, RDR |
 | D53 | Screener default scope | Personal accounts only (conflicts with D2: reconcile in review) | not posted | SET, TRI |
 | D54 | Notification defaults | Critical: banner + sound; Important: banner; others off | not posted | SET |
+| D29 | Single source of truth for key bindings: 09-keyboard-commands.md owns every binding; 03, 06, 11 and 02 reference commands by name and defer to its table | 09 is canonical | orchestrator | KEY, MNU, TRI, ATT, PRV |
