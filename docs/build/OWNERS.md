@@ -38,3 +38,6 @@ Manual evidence approved: 11 of 30. PLT-13, 27, 19, 20, 21, 22, 05 (VoiceOver pa
 - riffle-store gives typed APIs; impl SyncStore for Store goes in riffle-sync, impl ScheduledQueue over Store in riffle-sendd (backend-glue). Wiring: ScrubbingWriter for tracing, renderer fetches only RemotePlan.fetch, TrustRule built from TrustBoundary.
 | build-backend-glue (c35d6750) | sync, gmail, sendd, provider, store, mime, platform | SEC-14, SEC-28, PLT-16 + SyncStore/ScheduledQueue impls, TrustRule, keychain check, spell-check trait |
 | build-search-attachments (afe79210) | src/search, src/attachments (+views) | SRC, ATT, google-half ATT-21 |
+- Manual approved: ATT-04, ATT-06, ATT-09 (Quick Look, drag to Finder, Open With; window-server half only), bringing the total to 17/30.
+- Shell (unowned since app-shell was discarded): search-attachments adds Area::rows hook (default None).
+- backend-glue: attachment-metadata table in riffle-store (for search-attachments).
