@@ -40,7 +40,7 @@ pub fn is_rejection(e: &ProviderError) -> Option<(u16, String)> {
 
 /// Poll interval with the window focused (REQ-PRV-12).
 pub const FOCUSED_POLL_MS: u64 = 30_000;
-/// Poll interval otherwise.
+/// Poll interval otherwise, until the user chooses one (Settings → General, REQ-SET-21).
 pub const UNFOCUSED_POLL_MS: u64 = 60_000;
 /// Send-as refresh interval (REQ-PRV-23).
 pub const SEND_AS_REFRESH_MS: u64 = 24 * 3600 * 1000;
@@ -74,6 +74,9 @@ pub struct AccountSync {
     /// Local DKIM/DMARC re-verification at sync (REQ-SEC-14); `None` turns it off.
     local_auth: Option<SharedTxtSource>,
     rejected: Vec<RejectedOp>,
+    /// The user's chosen polling interval (REQ-SET-21): used whenever the window is not
+    /// focused (hidden, closed, or in the background).
+    poll_ms: u64,
 }
 
 impl AccountSync {
@@ -100,6 +103,7 @@ impl AccountSync {
             pages_per_cycle: u32::MAX,
             local_auth: None,
             rejected: Vec::new(),
+            poll_ms: UNFOCUSED_POLL_MS,
         };
         s.refresh_pending();
         if let Some(p) = s.store.full_sync(&s.account) {
@@ -136,17 +140,34 @@ impl AccountSync {
         if focused && !self.focused {
             // Pull the next poll in to the shorter interval.
             let now = self.clock.now_ms();
-            self.next_due_ms = self.next_due_ms.min(now + FOCUSED_POLL_MS);
+            self.next_due_ms = self.next_due_ms.min(now + FOCUSED_POLL_MS.min(self.poll_ms));
         }
         self.focused = focused;
     }
 
+    /// The interval between polls: the chosen interval (REQ-SET-21), or 30 s while the
+    /// window is focused if that is sooner (REQ-PRV-12).
     pub fn poll_interval_ms(&self) -> u64 {
         if self.focused {
-            FOCUSED_POLL_MS
+            FOCUSED_POLL_MS.min(self.poll_ms)
         } else {
-            UNFOCUSED_POLL_MS
+            self.poll_ms
         }
+    }
+
+    /// Sets the chosen polling interval (riffle-app passes
+    /// `settings.general.poll_interval_ms()`). It applies whether the window is shown,
+    /// hidden or closed (REQ-SET-21); a shorter interval pulls the next poll in.
+    pub fn set_poll_interval_ms(&mut self, ms: u64) {
+        self.poll_ms = ms.max(1_000);
+        let now = self.clock.now_ms();
+        self.next_due_ms = self.next_due_ms.min(now + self.poll_interval_ms());
+    }
+
+    /// Builder form of [`AccountSync::set_poll_interval_ms`].
+    pub fn with_poll_interval_ms(mut self, ms: u64) -> Self {
+        self.set_poll_interval_ms(ms);
+        self
     }
 
     pub fn next_due_ms(&self) -> u64 {
@@ -552,6 +573,11 @@ impl SyncManager {
 
     pub fn set_focused(&mut self, focused: bool) {
         self.accounts.iter_mut().for_each(|a| a.set_focused(focused));
+    }
+
+    /// The chosen polling interval for every account (REQ-SET-21).
+    pub fn set_poll_interval_ms(&mut self, ms: u64) {
+        self.accounts.iter_mut().for_each(|a| a.set_poll_interval_ms(ms));
     }
 
     pub async fn tick_all(&mut self) {
