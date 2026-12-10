@@ -213,7 +213,7 @@ async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services()
     let ids: Vec<String> = e.mock.with(|s| s.messages.keys().cloned().collect());
     assert!(!ids.is_empty(), "the mock has mail");
     for id in &ids {
-        let want = riffle_gmail_raw(&e.mock, id);
+        let want = mock_raw(&e.mock, id);
         assert_eq!(storage.raw.get(id).unwrap().as_deref(), Some(want.as_slice()), "{id} sealed in the raw cache");
         // The reader's installed body source reads the same bytes.
         let got = riffle_app::reader::shared().borrow().source.raw(&riffle_core::ids::MessageId::new(id.clone()));
@@ -222,7 +222,7 @@ async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services()
         assert!(e.mock.requests().iter().any(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=full")), "{id}: on_sync ran");
     }
     // The raw cache is sealed on disk: no plaintext body in the cache dir.
-    let first = String::from_utf8_lossy(&riffle_gmail_raw(&e.mock, &ids[0])).lines().find(|l| l.starts_with("Subject:")).unwrap().to_string();
+    let first = String::from_utf8_lossy(&mock_raw(&e.mock, &ids[0])).lines().find(|l| l.starts_with("Subject:")).unwrap().to_string();
     for f in walk(&e.store.paths().cache_dir.join("raw")) {
         assert!(!String::from_utf8_lossy(&std::fs::read(&f).unwrap()).contains(&first), "{f:?} is plaintext");
     }
@@ -232,7 +232,7 @@ async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services()
     assert!(riffle_app::attachments::AttachmentsArea::new().services.is_none());
 }
 
-fn riffle_gmail_raw(mock: &MockGmail, id: &str) -> Vec<u8> {
+fn mock_raw(mock: &MockGmail, id: &str) -> Vec<u8> {
     mock.with(|s| s.messages[id].raw.clone())
 }
 
