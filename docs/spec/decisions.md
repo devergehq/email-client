@@ -15,3 +15,11 @@ Choices only Patrick can make. Each one was posted to Allele's decision list or 
 | D9 | Local search index: tantivy (overrides VISION's "SQLite+FTS"; FTS5 rejected) | tantivy | not posted | SRC |
 | D10 | Renderer tie-break if both spike harnesses pass | Blitz | not posted | RDR |
 | D11 | Cloud attachments (Drive/OneDrive): shown as link chips only, no extra OAuth scopes in v1 | Yes | not posted | ATT |
+| D12 | Important view: Gmail's `IMPORTANT` counts only as the stage-8 default (overrides VISION's `IMPORTANT ∪ STARRED ∪ rules`; rejected: VISION's union, because Gmail marks much CI mail important) | Stage-8 default only; starred non-critical threads still show in Important | 973f68236150 | TRI |
+| D13 | MVP scope: promote the four-class classifier, Screener, mute and snooze into the MVP (VISION lists only the Important/Other split and marks snooze later) | Promote all four | fa530d1f6612 | TRI, MAP |
+| D14 | Reclassify must not be bound to `C` (Compose in Gmail and Superhuman); the key itself is chosen in 09 per D29 | Compose keeps `C`; 01 and 03 name commands, not keys | not posted | TRI, KEY |
+| D15 | Screener seeding and bypass (changes D2): seed from Sent recipients plus senders read, starred or replied to in 24 months; mail decided at stages 1–5 bypasses the Screener; mail in the inbox at connection is never screened | Yes | not posted | TRI |
+| D16 | Riffle state on client Workspaces (changes D8): per-account "Store Riffle state on this account", Local only by default for client Workspaces (no `riffle/*` labels, no `riffle/state` message) | Local only for client Workspaces; On for personal and administered | not posted | TRI, USR, SEC |
+| D17 | An authenticated critical detector overrides user rules and sender memory unless a rule opts in ("Also applies to critical mail", off by default) | Yes | not posted | TRI |
+| D18 | No sender avatars, Gravatar, BIMI logos or favicons fetched; initials in the account colour instead | No fetching | not posted | USR, RDR, SEC |
+| D19 | macOS notifications per class: Critical on, Important, Notifications and Marketing off by default | Yes | not posted | TRI, SET |
