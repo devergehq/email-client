@@ -14,6 +14,19 @@ use std::rc::Rc;
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        // Design-conformance capture: the design's content, one window, no
+        // accounts, Keychain or saved session; screenshot, then quit.
+        if let Some(req) = riffle_app::design_capture::CaptureRequest::from_env() {
+            let mut settings = Settings::default();
+            settings.theme = req.theme();
+            let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());
+            let mut shared = Shared::new(riffle_app::design_capture::mailbox(&req.scene), file.keymap.clone());
+            shared.settings = settings;
+            let shared = Rc::new(RefCell::new(shared));
+            app::init(cx, shared.clone());
+            riffle_app::design_capture::run(cx, shared, req);
+            return;
+        }
         let dir = settings::support_dir();
         let settings = Settings::load(&dir);
         let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());

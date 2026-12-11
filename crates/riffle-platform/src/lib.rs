@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod badge;
+pub mod capture;
 pub mod credsplit;
 pub mod fake;
 pub mod identity;

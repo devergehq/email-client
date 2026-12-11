@@ -3,6 +3,7 @@
 
 // Shell (build-app-shell).
 pub mod app;
+pub mod design_capture;
 pub mod areas;
 pub mod commands;
 pub mod keymap;
