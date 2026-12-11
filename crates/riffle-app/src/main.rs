@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui_platform::application().with_assets(riffle_app::icons::Assets).run(|cx: &mut App| {
         // Design-conformance capture: the design's content, one window, no
         // accounts, Keychain or saved session; screenshot, then quit.
         if let Some(req) = riffle_app::design_capture::CaptureRequest::from_env() {

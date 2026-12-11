@@ -428,7 +428,8 @@ impl MainView {
     }
 
     fn sidebar(&self, t: &Theme, w: f32, rail: bool, cx: &mut Context<Self>) -> AnyElement {
-        let met = t.metrics();
+        // Layout from the design frame (docs/design/tree/window-unified-inbox-light.json,
+        // "Sidebar"): 20/12 padding, sections 24 apart, rows 6/8 with 10 gap, radius 6.
         let mut col = div()
             .id("sidebar")
             .debug_selector(|| if rail { "icon-rail".into() } else { "sidebar".into() })
@@ -440,67 +441,155 @@ impl MainView {
             .bg(h(t, "bg.sidebar"))
             .flex()
             .flex_col()
+            .px(px(if rail { 6.0 } else { 12.0 }))
+            .py(px(20.))
+            .overflow_hidden()
             .when(self.model.focus == Pane::Sidebar, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
         let counts = self.model.sidebar_count_labels();
         let critical = self.model.sidebar_critical();
-        for (i, (text, view)) in self.model.sidebar().into_iter().enumerate() {
+        let entries = self.model.sidebar();
+        let ui = t.font("font.ui").family;
+        let mono = t.font("font.mono");
+        let text = |s: String, color: Hsla, size: f32, weight: f32| div().font_family(ui).text_size(px(size)).line_height(px((size * 1.21).round())).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
+        let heading = |s: &str| div().pl(px(if rail { 0.0 } else { 0.0 })).pb(px(8.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0)).into_any_element();
+        if !rail {
+            // Brand row: app name and what is left to triage in the inbox.
+            let left = counts.first().cloned().flatten().unwrap_or_else(|| "0".into());
+            col = col.child(
+                div()
+                    .debug_selector(|| "sidebar-brand".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .pb(px(24.))
+                    .child(text("Riffle".into(), h(t, "text.primary"), 15.0, 700.0))
+                    .child(text(format!("{left} left"), h(t, "text.tertiary"), 12.0, 400.0)),
+            );
+            col = col.child(heading("Views"));
+        }
+        let mut accounts_started = false;
+        for (i, (label_text, view)) in entries.into_iter().enumerate() {
             let selected = view.as_ref() == Some(&self.model.view);
-            let account = view.is_none() && self.model.sidebar_account(i).is_some();
-            let shown = if rail { text.chars().next().map(|c| c.to_string()).unwrap_or_default() } else { text.clone() };
+            let account_id = if view.is_none() { self.model.sidebar_account(i) } else { None };
+            let account = account_id.is_some();
+            let heading_row = view.is_none() && !account;
             let count = counts.get(i).cloned().flatten();
-            // The Critical count rides on the Inbox row in `critical.text` (REQ-TRI-28).
             let crit = (view == Some(View::Inbox) && critical > 0).then_some(critical);
             let aria = match (count.clone(), crit) {
-                (Some(n), Some(c)) => format!("{text}, {n} unread, {c} critical"),
-                (Some(n), None) => format!("{text}, {n} unread"),
-                _ => text.clone(),
+                (Some(n), Some(c)) => format!("{label_text}, {n} unread, {c} critical"),
+                (Some(n), None) => format!("{label_text}, {n} unread"),
+                _ => label_text.clone(),
             };
-            let mut counts_el = div().flex().gap(px(SPACING[2])).items_center();
-            if let Some(c) = crit {
-                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(label(t, c.to_string(), "critical.text", "font.ui")));
-            }
-            if let Some(n) = count {
-                counts_el = counts_el.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(label(t, n, "text.secondary", "font.ui")));
-            }
-            let mut name = div().flex().items_center().gap(px(SPACING[1]));
-            if account && !rail {
-                let open = self.model.sidebar_account(i).is_some_and(|a| self.model.expanded_accounts.contains(&a));
-                name = name.child(
+            if account && !accounts_started && !rail {
+                accounts_started = true;
+                // ACCOUNTS: "All accounts" clears the account filter.
+                let total = self.model.shared.borrow().mailbox.threads.iter().filter(|t| self.model.shared.borrow().mailbox.in_inbox(&t.id)).count();
+                col = col.child(div().h(px(24.))).child(heading("Accounts")).child(
                     div()
-                        .id(("sidebar-disclosure", i))
-                        .debug_selector(move || format!("sidebar-disclosure-{i}"))
-                        .role(Role::DisclosureTriangle)
-                        .aria_label(format!("Show folders of {text}"))
-                        .aria_expanded(open)
-                        .child(label(t, if open { "▾" } else { "▸" }, "text.secondary", "font.ui"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.model.click_disclosure(i);
+                        .id("sidebar-all-accounts")
+                        .debug_selector(|| "sidebar-all-accounts".into())
+                        .role(Role::Link)
+                        .aria_label("All accounts")
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(8.))
+                        .py(px(7.))
+                        .rounded(px(6.))
+                        .hover(|d| d.bg(h(t, "bg.row.hover")))
+                        .child(crate::icons::icon("layers", 15.0, h(t, "text.secondary")))
+                        .child(div().flex_1().child(text("All accounts".into(), h(t, "text.secondary"), 13.0, 400.0)))
+                        .child(text(total.to_string(), h(t, "text.tertiary"), 12.0, 400.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.filter.clear();
                             this.after_change(window, cx);
                         })),
                 );
             }
-            name = name.child(label(t, shown, if view.is_some() || account { "text.primary" } else { "text.secondary" }, "font.ui"));
-            col = col.child(
-                div()
-                    .id(("sidebar-row", i))
-                    .debug_selector(move || format!("sidebar-row-{i}"))
-                    .role(if view.is_some() || account { Role::Link } else { Role::Heading })
-                    .aria_label(aria)
-                    .aria_selected(selected)
-                    .h(px(met.sidebar_row_height))
-                    .px(px(SPACING[3]))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .when(selected, |d| d.bg(t.row_selected(self.model.focus == Pane::Sidebar)))
-                    .child(name)
-                    .when(!rail, |d| d.child(counts_el))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.model.click_sidebar(i);
-                        this.after_change(window, cx);
-                    })),
-            );
+            if heading_row {
+                if !rail {
+                    col = col.child(div().h(px(24.))).child(div().id(("sidebar-row", i)).debug_selector(move || format!("sidebar-row-{i}")).role(Role::Heading).aria_label(aria).child(heading(&label_text)));
+                }
+                continue;
+            }
+            let (icon, indent, short, key) = match &view {
+                Some(View::Inbox) => (Some("inbox"), 8.0, "Inbox".to_string(), Some("G I")),
+                Some(View::Important) => (Some("zap"), 22.0, "Important".into(), None),
+                Some(View::Other) => (Some("layers-2"), 22.0, "Other".into(), Some("G O")),
+                Some(View::Notifications) => (Some("bell"), 36.0, "Notifications".into(), Some("G N")),
+                Some(View::Marketing) => (Some("megaphone"), 36.0, "Marketing".into(), None),
+                Some(View::Screener) => (Some("user-check"), 8.0, "Screener".into(), Some("G K")),
+                Some(View::Starred) => (Some("star"), 8.0, "Starred".into(), Some("G S")),
+                Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into(), Some("G Z")),
+                Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into(), None),
+                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone(), None),
+                Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone(), None),
+                _ => (None, 8.0, label_text.clone(), None),
+            };
+            let fg = if selected { h(t, "text.primary") } else { h(t, "text.secondary") };
+            let mut row = div()
+                .id(("sidebar-row", i))
+                .debug_selector(move || format!("sidebar-row-{i}"))
+                .role(Role::Link)
+                .aria_label(aria)
+                .aria_selected(selected)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pl(px(if rail { 8.0 } else { indent }))
+                .pr(px(8.))
+                .py(px(if account { 7.0 } else { 6.0 }))
+                .mb(px(2.))
+                .rounded(px(6.))
+                .when(selected, |d| d.bg(if self.model.focus == Pane::Sidebar { t.row_selected(true) } else { h(t, "bg.row.hover") }))
+                .when(!selected, |d| d.hover(|d| d.bg(h(t, "bg.row.hover"))));
+            if let Some(a) = account_id.as_ref() {
+                let open = self.model.expanded_accounts.contains(a);
+                let color = self.model.shared.borrow().mailbox.account(a).map(|e| e.color).unwrap_or(0);
+                row = row.child(div().size(px(8.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))));
+                if !rail {
+                    row = row.child(
+                        div()
+                            .id(("sidebar-disclosure", i))
+                            .debug_selector(move || format!("sidebar-disclosure-{i}"))
+                            .role(Role::DisclosureTriangle)
+                            .aria_label(format!("Show folders of {label_text}"))
+                            .aria_expanded(open)
+                            .flex_1()
+                            .child(text(label_text.clone(), fg, 13.0, 400.0))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.model.click_disclosure(i);
+                                this.after_change(window, cx);
+                            })),
+                    );
+                }
+            } else {
+                if let Some(name) = icon {
+                    row = row.child(crate::icons::icon(name, 14.0, fg));
+                }
+                if !rail {
+                    row = row.child(div().flex_1().min_w_0().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 })));
+                }
+            }
+            if !rail {
+                if let Some(c) = crit {
+                    row = row.child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(text(c.to_string(), h(t, "critical.text"), 12.0, 400.0)));
+                }
+                if let Some(n) = count {
+                    let color = if selected { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
+                    row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0)));
+                }
+                if let Some(k) = key {
+                    row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(k));
+                }
+            }
+            row = row.on_click(cx.listener(move |this, _, window, cx| {
+                this.model.click_sidebar(i);
+                this.after_change(window, cx);
+            }));
+            col = col.child(row);
         }
         col.into_any_element()
     }
