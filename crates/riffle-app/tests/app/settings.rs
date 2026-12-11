@@ -227,7 +227,7 @@ fn set_06_restore_defaults_resets_only_that_pane() {
 /// The recorded `users.settings.sendAs` response riffle-gmail's mock serves,
 /// mapped as riffle-gmail's provider maps it.
 fn gmail_send_as(signature_override: Option<&str>) -> Vec<SendAsAlias> {
-    let v: Value = serde_json::from_str(include_str!("../../riffle-gmail/fixtures/send_as.json")).unwrap();
+    let v: Value = serde_json::from_str(include_str!("../../../riffle-gmail/fixtures/send_as.json")).unwrap();
     v["sendAs"]
         .as_array()
         .unwrap()
