@@ -300,8 +300,8 @@ impl Theme {
     pub fn metrics(&self) -> Metrics {
         let (row, pad, side, foot, reader, snippet) = match self.density {
             Density::Compact => (32.0, 12.0, 24.0, 24.0, 24.0, 0),
-            Density::Comfortable => (56.0, 16.0, 28.0, 28.0, 32.0, 1),
-            Density::Roomy => (76.0, 20.0, 32.0, 28.0, 40.0, 2),
+            Density::Comfortable => (79.0, 16.0, 28.0, 37.0, 32.0, 1),
+            Density::Roomy => (98.0, 20.0, 32.0, 37.0, 40.0, 2),
         };
         Metrics {
             list_row_height: self.sc(row),
@@ -328,9 +328,9 @@ impl Theme {
         match name {
             "font.ui" => self.type_token(13.0, 18.0, 400),
             "font.ui.emphasis" => self.type_token(13.0, 18.0, 600),
-            "font.list.subject" => self.type_token(13.0, 18.0, 400),
-            "font.list.subject.unread" => self.type_token(13.0, 18.0, 600),
-            "font.list.snippet" => self.type_token(12.0, 16.0, 400),
+            "font.list.subject" => self.type_token(13.0, 16.0, 400),
+            "font.list.subject.unread" => self.type_token(13.0, 16.0, 600),
+            "font.list.snippet" => self.type_token(12.0, 15.0, 400),
             "font.list.meta" => self.type_token(11.0, 14.0, 400),
             "font.footer" => self.type_token(11.0, 14.0, 400),
             "font.reader.subject" => self.type_token(20.0, 26.0, 600),

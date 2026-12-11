@@ -126,6 +126,17 @@ pub fn label_hl(t: &Theme, text: String, ranges: Vec<std::ops::Range<usize>>, to
         .child(gpui::StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style))))
 }
 
+/// Text at the design's sizes: line height is the size × 1.21, rounded, as Inter sets it.
+fn txt(t: &Theme, text: impl Into<SharedString>, size: f32, weight: f32, color: Hsla) -> gpui::Div {
+    div()
+        .font_family(t.font("font.ui").family)
+        .text_size(px(size))
+        .line_height(px((size * 1.21).round()))
+        .font_weight(gpui::FontWeight(weight))
+        .text_color(color)
+        .child(text.into())
+}
+
 fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
     let f = t.font(size);
     div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
@@ -247,7 +258,7 @@ impl MainView {
             .border_color(h(t, "border.subtle"));
         // The title starts over the list column: the sidebar (and its divider) or
         // the traffic lights, whichever is wider.
-        let lead = if m.kind == WindowKind::Viewer && mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w + DIVIDER_HIT } else { sidebar_w.max(traffic) };
+        let lead = if m.kind == WindowKind::Viewer && mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w } else { sidebar_w.max(traffic) };
         bar = bar.child(div().w(px(lead.max(traffic))).flex_none());
         let mut title = div().id("list-segment").debug_selector(|| "list-segment".into()).flex_1().min_w_0().flex().items_center().gap(px(8.));
         if m.kind == WindowKind::Viewer {
@@ -310,8 +321,8 @@ impl MainView {
                 .debug_selector(move || id.to_string())
                 .role(Role::Button)
                 .aria_label(aria)
-                .p(px(4.))
-                .rounded(px(6.))
+                .size(px(16.))
+                .rounded(px(4.))
                 .hover(|d| d.bg(h(t, "bg.row.hover")))
                 .child(crate::icons::icon(icon, 16.0, h(t, "text.secondary")))
                 .on_click(cx.listener(move |this, _, window, cx| this.run(cmd, None, window, cx)))
@@ -329,13 +340,18 @@ impl MainView {
             Column::Sidebar => "divider-sidebar",
             _ => "divider-list",
         };
-        div()
+        // The divider takes no layout width: the design's columns meet edge to
+        // edge with a 1 pt line between them (D133). The 8 pt drag handle and
+        // the line sit over the boundary.
+        let handle = div()
             .id(name)
             .debug_selector(move || name.to_string())
             .role(Role::Splitter)
             .aria_label(if col == Column::Sidebar { "Sidebar divider" } else { "List divider" })
+            .absolute()
+            .top_0()
+            .left(px(-DIVIDER_HIT / 2.0))
             .w(px(DIVIDER_HIT))
-            .flex_none()
             .h_full()
             .cursor_col_resize()
             .flex()
@@ -352,8 +368,8 @@ impl MainView {
                     }
                     cx.notify();
                 }),
-            )
-            .into_any_element()
+            );
+        div().relative().w(px(0.)).flex_none().h_full().child(handle).into_any_element()
     }
 
     fn columns(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -429,10 +445,10 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .px(px(8.))
-                    .pb(px(24.))
                     .child(text("Riffle".into(), h(t, "text.primary"), 15.0, 700.0))
                     .child(text(format!("{left} left"), h(t, "text.tertiary"), 12.0, 400.0)),
             );
+            col = col.child(div().h(px(24.)).flex_none());
             col = col.child(heading("Views"));
         }
         let mut accounts_started = false;
@@ -613,14 +629,161 @@ impl MainView {
             }),
         )
         .track_scroll(&self.list_scroll)
-        .size_full();
+        .flex_1()
+        .min_h_0();
+        let band: Vec<_> = rows.iter().filter(|r| r.critical_band).cloned().collect();
         div()
             .id("thread-list")
             .debug_selector(|| "list".into())
             .role(Role::List)
             .aria_label(format!("{} threads", n))
             .size_full()
-            .child(list)
+            .flex()
+            .flex_col()
+            .when_some(self.list_tabs(t, cx), |d, e| d.child(e))
+            .child(
+                div()
+                    .debug_selector(|| "list-rows".into())
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .flex()
+                    .flex_col()
+                    .when(!band.is_empty(), |d| d.child(self.critical_band(t, &band)))
+                    .child(list),
+            )
+            .child(self.list_footer(t))
+            .into_any_element()
+    }
+
+    /// The Important / Other / Agent drafts tabs over an inbox view (design frame, D133).
+    fn list_tabs(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = &self.model;
+        let active = match m.view {
+            View::Inbox | View::Important => 0,
+            View::Other | View::Notifications | View::Marketing => 1,
+            View::AgentDrafts => 2,
+            _ => return None,
+        };
+        let s = m.shared.borrow();
+        let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
+        let mut row = div().flex().items_end().gap(px(20.)).px(px(20.)).pt(px(16.));
+        for (k, (v, name)) in tabs.into_iter().enumerate() {
+            let count = s.mailbox.count(&v, &m.filter);
+            let on = k == active;
+            let label_color = if on { h(t, "text.primary") } else { h(t, "text.secondary") };
+            let count_color = if on { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
+            row = row.child(
+                div()
+                    .id(("list-tab", k))
+                    .debug_selector(move || format!("list-tab-{k}"))
+                    .role(Role::Tab)
+                    .aria_label(format!("{name}, {count}"))
+                    .aria_selected(on)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(txt(t, name, 13.0, if on { 600.0 } else { 400.0 }, label_color))
+                            .when(count > 0, |d| d.child(txt(t, count.to_string(), 12.0, if on { 600.0 } else { 400.0 }, count_color))),
+                    )
+                    .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.model.go(v.clone());
+                        this.after_change(window, cx);
+                    })),
+            );
+        }
+        drop(s);
+        let mono = t.font("font.mono").family;
+        Some(
+            div()
+                .debug_selector(|| "list-header".into())
+                .h(px(46.))
+                .flex_none()
+                .flex()
+                .justify_between()
+                .items_end()
+                .pr(px(20.))
+                .border_b_1()
+                .border_color(h(t, "border.subtle"))
+                .child(row)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .pb(px(12.))
+                        .child(crate::icons::icon("search", 14.0, h(t, "text.tertiary")))
+                        .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child("/")),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The Critical band (03): a tinted card listing the Critical threads.
+    fn critical_band(&self, t: &Theme, band: &[crate::state::mailbox::Row]) -> AnyElement {
+        let s = self.model.shared.borrow();
+        let mb = &s.mailbox;
+        let mut card = div()
+            .id("critical-band")
+            .debug_selector(|| "critical-band".into())
+            .role(Role::Group)
+            .aria_label(format!("Critical, {}", band.len()))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .bg(h(t, "bg.critical.tint"))
+            .border_l(px(3.))
+            .border_color(h(t, "critical.bar"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(crate::icons::icon("triangle-alert", 13.0, t.accent_hsla(AccentRole::Link)))
+                    .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link))),
+            );
+        for r in band {
+            let sender = mb.latest(&r.thread).map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
+            let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
+            let color = mb.account(&r.account).map(|a| a.color).unwrap_or(0);
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().size(px(7.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, 400.0, h(t, "text.primary")))),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// The line under the list: the inbox split and the count in view.
+    fn list_footer(&self, t: &Theme) -> AnyElement {
+        let m = &self.model;
+        let s = m.shared.borrow();
+        let imp = s.mailbox.count(&View::Important, &m.filter);
+        let other = s.mailbox.count(&View::Other, &m.filter);
+        div()
+            .debug_selector(|| "list-footer".into())
+            .flex_none()
+            .px(px(20.))
+            .pt(px(11.))
+            .pb(px(12.))
+            .border_t_1()
+            .border_color(h(t, "border.subtle"))
+            .child(txt(t, format!("{imp} important · {other} other"), 12.0, 400.0, h(t, "text.tertiary")))
             .into_any_element()
     }
 
@@ -644,60 +807,103 @@ impl MainView {
             Some(h) => h.snippet.clone(),
             None => msg.map(|m| m.snippet.clone()).unwrap_or_default(),
         };
+        let date = match remote {
+            Some(h) => Some(h.date_ms),
+            None => msg.map(|m| m.date_ms),
+        };
+        let time = date.map(|d| crate::timefmt::list_time(d, s.clock_ms(), s.tz_offset_min)).unwrap_or_default();
         let acc = mb.account(&r.account);
         let short = acc.map(|a| a.short_label.clone()).unwrap_or_default();
         let email = acc.map(|a| a.account.email.clone()).unwrap_or_default();
         let color = acc.map(|a| a.color).unwrap_or(0);
         let unread = mb.is_unread(&r.thread);
+        let starred = mb.is_starred(&r.thread);
         let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&riffle_core::label::Label::Draft));
         let aria = match remote {
             Some(_) => format!("{sender}, {subject}, {snippet}"),
             None => a11y::row_label(mb, &r.thread),
         };
+        let done_key = s.keymap.bindings_for("riffle.done").into_iter().next().map(|b| b.keys.display(s.keymap.platform));
         drop(s);
         let (hl_subject, hl_snippet) = m.row_highlights(i);
         let cursor = i == m.cursor;
         let selected = cursor || m.selection.contains(&r.thread);
         let bg = if selected { Some(t.row_selected(focused_list)) } else { None };
+        let snippet_lines = t.metrics().snippet_lines;
+        let mono = t.font("font.mono").family;
+        // Unread is carried by weight and colour, as the design draws it (D133).
+        let (sender_weight, sender_color) = if unread { (600.0, h(t, "text.primary")) } else { (500.0, h(t, "text.sender.read")) };
+        let line1 = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color)))
+            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
+            .child(div().flex_1())
+            .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
+            .child(div().debug_selector(move || format!("row-time-{i}")).child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary"))));
+        let mut main = div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(line1);
+        if snippet_lines > 0 {
+            main = main
+                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
+                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis());
+        }
         div()
             .id(("row", i))
             .debug_selector(move || format!("row-{i}"))
             .role(Role::ListItem)
             .aria_label(aria)
             .aria_selected(selected)
+            .w_full()
             .h(px(row_h))
-            .px(px(t.metrics().list_row_padding_x))
+            .p(px(12.))
             .flex()
-            .gap(px(SPACING[2]))
-            .items_center()
-            .when_some(bg, |d, bg| d.bg(bg))
-            .when(r.critical_band, |d| d.border_l_2().border_color(h(t, "critical.bar")))
+            .gap(px(12.))
+            .items_start()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when_some(bg, |d, bg| d.bg(bg).border_color(h(t, "border.subtle")))
             .hover(|d| d.bg(h(t, "bg.row.hover")))
-            .child(div().size(px(6.)).rounded_full().when(unread, |d| d.bg(t.accent_hsla(AccentRole::UnreadDot))))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w(px(10.))
+                    .h(px(16.))
+                    .flex_none()
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    // The dot is the account marker (D133); its tooltip names the account.
                     .child(
                         div()
-                            .flex()
-                            .gap(px(SPACING[1]))
-                            .items_center()
-                            .child(label(t, sender, "text.primary", "font.ui.emphasis"))
-                            .child(div().size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))))
-                            .child(
-                                div()
-                                    .id(("acct", i))
-                                    .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(email.clone())).into())
-                                    .child(label(t, short, "text.secondary", "font.footer")),
-                            )
-                            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer"))),
-                    )
-                    .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject"))
-                    .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet")),
+                            .id(("acct", i))
+                            .debug_selector(move || format!("row-dot-{i}"))
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(crate::theme::to_hsla(t.account_color(color)))
+                            .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into()),
+                    ),
             )
+            .child(main)
+            .when(cursor && snippet_lines > 0, |d| {
+                d.when_some(done_key, |d, k| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .px(px(7.))
+                            .py(px(3.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(h(t, "border.subtle"))
+                            .font_family(mono)
+                            .text_size(px(11.))
+                            .line_height(px(13.))
+                            .text_color(h(t, "text.tertiary"))
+                            .child(format!("{k} done")),
+                    )
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {

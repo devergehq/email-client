@@ -185,11 +185,11 @@ fn app_09_density_heights_and_fixed_toolbar() {
         rows.push(m.list_row_height);
         assert_eq!(m.toolbar_height, 44.0);
     }
-    assert_eq!(rows, vec![32.0, 56.0, 76.0]);
+    assert_eq!(rows, vec![32.0, 79.0, 98.0]);
     assert_eq!(Theme::default().density, Density::Comfortable);
     let t = Theme { font_size: 18.0, ..Theme::default() };
     let m = t.metrics();
-    assert_eq!(m.list_row_height, 78.0);
+    assert_eq!(m.list_row_height, 109.0);
     let need = t.font("font.list.subject").line + m.snippet_lines as f32 * t.font("font.list.snippet").line;
     assert!(need <= m.list_row_height, "{need} > {}", m.list_row_height);
 }
@@ -210,7 +210,7 @@ fn app_11_font_size_scales_tokens() {
     assert_eq!(t.font("font.list.subject").size, 16.0);
     let body = t.font("font.reader.body").size;
     assert!((body - 17.2).abs() < 0.05, "{body}");
-    assert_eq!(t.font("font.list.subject").line, (18.0f32 * 16.0 / 13.0).round());
+    assert_eq!(t.font("font.list.subject").line, (16.0f32 * 16.0 / 13.0).round());
     assert_eq!(Theme { font_size: 40.0, ..Theme::default() }.scale(), 18.0 / 13.0);
 }
 
@@ -293,7 +293,7 @@ fn app_18_zoom_scales_reader_only() {
     let t = Theme::default();
     let z = Zoom::default().bigger().bigger();
     assert!((z.reader_body(&t) - 16.8).abs() < 0.01, "{}", z.reader_body(&t));
-    assert_eq!(t.metrics().list_row_height, 56.0, "rows keep their height");
+    assert_eq!(t.metrics().list_row_height, 79.0, "rows keep their height");
     assert_eq!(z.reset().reader_body(&t), 14.0);
     let mut lo = Zoom::default();
     for _ in 0..20 {

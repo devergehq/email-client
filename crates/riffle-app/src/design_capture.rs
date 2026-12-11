@@ -42,9 +42,13 @@ impl CaptureRequest {
     }
 }
 
-/// 9:41 am today-ish, in Unix ms, plus minutes.
+/// The design's clock: 9:41 on Friday 11 December 2026, AEDT (UTC+11).
+pub const NOW: i64 = 1_796_942_460_000;
+pub const TZ: i32 = 660;
+
+/// Minutes before 9:41, in Unix ms.
 fn t(mins_before_941: i64) -> i64 {
-    1_796_896_860_000 - mins_before_941 * 60_000
+    NOW - mins_before_941 * 60_000
 }
 
 /// The mailbox the design frames show (window-unified-inbox-*.png).
@@ -54,7 +58,7 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .account("personal", "Personal", "patrick@personal.example")
         .account("deverge", "Deverge", "patrick@deverge.example")
         .account("client", "Client", "patrick@client.example")
-        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[])
+        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[riffle_core::label::Label::Starred])
         .snippet("t-harbour", "Both parties have signed except Deverge. Please countersign by Friday 5pm AEDT.")
         .from_addr("t-harbour", "contracts@harbourlegal.example")
         .at("t-harbour", t(0))
@@ -78,6 +82,12 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .at("t-aws", t(60 * 24 + 30))
         .thread("deverge", "t-linear", "Linear", "Weekly digest", Notification, &[])
         .thread("personal", "t-shop", "Shop", "Winter sale", Marketing, &[])
+        // The frame draws only Harbour Legal as unread.
+        .without("t-sam", &[riffle_core::label::Label::Unread])
+        .without("t-mia", &[riffle_core::label::Label::Unread])
+        .without("t-xero", &[riffle_core::label::Label::Unread])
+        .without("t-github", &[riffle_core::label::Label::Unread])
+        .without("t-aws", &[riffle_core::label::Label::Unread])
         .saved_search("Invoices this month")
         .attachments("t-harbour", 1)
         .build()
@@ -87,6 +97,8 @@ pub fn mailbox(_scene: &str) -> Mailbox {
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
     model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
+    // The frame shows the Important tab of the inbox.
+    model.view = crate::state::mailbox::View::Important;
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
     cx.spawn(async move |cx| {

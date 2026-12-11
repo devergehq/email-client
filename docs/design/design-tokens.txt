@@ -1,5 +1,5 @@
 # Exported from the "Design Tokens — Light & Dark" frame of ~/Documents/email-client.pen
-# (pencil execute, orchestrator build turn 11). One row per token: name light dark.
+# (pencil execute, build turns 11 and 55). One row per token: name light dark.
 accent.fill #1F5FD6 #2F64D0
 accent.on #FFFFFF #FFFFFF
 accent.text #1F5FD6 #7EA6F8
@@ -25,6 +25,7 @@ focus.ring #1F5FD6 #7EA6F8
 success.text #17693A #6CCB8F
 text.primary #1D1D1F #F2F2F4
 text.secondary #5F5F66 #A8A8AF
+text.sender.read #3A3A3F #D4D4D9
 text.tertiary #66666C #9E9EA5
 unread.dot #1F5FD6 #7EA6F8
 warning.text #8A4B00 #F2B45A

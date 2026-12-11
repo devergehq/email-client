@@ -49,6 +49,7 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 |---|---|---|---|---|
 | `text.primary` | `#1D1D1F` | `#F2F2F4` | text | Subjects, body, labels |
 | `text.secondary` | `#5F5F66` | `#A8A8AF` | text | Snippets, help text, class 3 and 4 rows, badge text |
+| `text.sender.read` | `#3A3A3F` | `#D4D4D9` | text | A read sender in the list (D133); unread senders use `text.primary` at weight 600 |
 | `text.tertiary` | `#66666C` | `#9E9EA5` | text | Timestamps, counts, footer status |
 | `accent.text` | from the accent set (`text`) | from the accent set (`text`) | text | Links |
 | `accent.on` | `#FFFFFF` | `#FFFFFF` | text | Text on `accent.fill` (default button) |
@@ -201,8 +202,8 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Riffle Blue, and Orang
 |---|---|---|---|
 | `font.ui` | Inter, bundled (D130) | Inter, bundled | 13 / 18 / 400 |
 | `font.ui.emphasis` | same | same | 13 / 18 / 600 (unread sender, selected view) |
-| `font.list.subject` | same | same | 13 / 18 / 400; 600 when unread |
-| `font.list.snippet` | same | same | 12 / 16 / 400, `text.secondary` |
+| `font.list.subject` | same | same | 13 / 16 / 400 (D133) |
+| `font.list.snippet` | same | same | 12 / 15 / 400, `text.secondary` (D133) |
 | `font.list.meta` | same, tabular numerals | same | 11 / 14 / 400, `text.tertiary` |
 | `font.reader.body` | System UI, or New York if "Serif reader" is on | Segoe UI Variable / Georgia | 14 / 22 / 400 |
 | `font.reader.subject` | same | same | 20 / 26 / 600 |
@@ -222,7 +223,7 @@ Values at the 13 pt base; each scales by `f` except `toolbar.height`.
 
 | Token | Compact | Comfortable (default) | Roomy |
 |---|---|---|---|
-| `list.row.height` | 32 pt (one line: sender · subject · snippet) | 56 pt (two lines) | 76 pt (three lines) |
+| `list.row.height` | 32 pt (one line: sender · subject · snippet) | 79 pt (the design's card: sender and time, subject, one snippet line; D133) | 98 pt (two snippet lines) |
 | `list.row.padding.x` | 12 | 16 | 20 |
 | `sidebar.row.height` | 24 | 28 | 32 |
 | `toolbar.height` | 44 (fixed) | 44 (fixed) | 44 (fixed) |
@@ -230,7 +231,7 @@ Values at the 13 pt base; each scales by `f` except `toolbar.height`.
 | `reader.padding.x` | 24 | 32 | 40 |
 | Snippet lines | 0 (inline after subject) | 1 | 2 |
 
-Example at 18 pt (`f` = 1.385): Comfortable rows are 78 pt, Compact 44 pt, Roomy 105 pt; the Comfortable subject is 18 / 25 pt and the snippet 17 / 22 pt, so the two lines take 47 pt inside a 78 pt row.
+Example at 18 pt (`f` = 1.385): Comfortable rows are 109 pt, Compact 44 pt, Roomy 136 pt; the Comfortable subject is 18 / 22 pt and the snippet 17 / 21 pt, so the two lines take 43 pt inside a 109 pt row.
 
 The toolbar is 44 pt in every density (D96, D129): GPUI takes `traffic_light_position` from `WindowOptions` only at window creation, so a toolbar that changed height with density would leave the traffic lights off-centre until the window was recreated. Snippet lines are fixed per density; there is no separate snippet control (SET), because a free value would break the fixed row heights that list virtualisation relies on.
 
@@ -315,10 +316,10 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: In the Unified Inbox frame with three accounts using the first three palette colours, every pixel cluster within ΔE00 5 of `accent.fill` or `accent.text` belongs to one of those five element types or to the design frames' Blue account dot (colour 3, D130), and no dot of colours 4–8 falls within it.
 - **REQ-APP-07** Settings › Appearance offers Riffle Blue plus the seven alternative sets in this file and "Follow system accent", which maps the nine macOS accent values by the fixed table.
   Acceptance: Selecting each of the eight sets and running `theme_contrast` passes for all eight; setting the macOS accent to Red with Follow system on selects the Pink set, and Orange and Yellow select Graphite.
-- **REQ-APP-08** Each account has an auto-assigned colour from the eight-colour palette, in the listed order, plus a 2–4 character short label shown beside every account marker.
-  Acceptance: Adding three accounts assigns Teal, Orange and Blue; every unified-list row shows the dot and the short label, and the label's tooltip shows the full address.
+- **REQ-APP-08** Each account has an auto-assigned colour from the eight-colour palette, in the listed order, plus a 2–4 character short label. In the list the account's dot is the marker, as the design draws it; its tooltip gives the short label and the full address (D133).
+  Acceptance: Adding three accounts assigns Teal, Orange and Blue; every unified-list row shows the account's dot, and the dot's tooltip shows the short label and the full address.
 - **REQ-APP-09** Three density modes (Compact, Comfortable, Roomy) set row, sidebar and footer heights to the density table's values multiplied by the text-size factor, keep the toolbar at 52 pt, and Comfortable is the default.
-  Acceptance: At 13 pt, switching density measures list rows of 32, 56 and 76 pt and a 44 pt toolbar each time; at 18 pt, Comfortable rows measure 78 pt and the subject and snippet lines are not clipped.
+  Acceptance: At 13 pt, switching density measures list rows of 32, 79 and 98 pt and a 44 pt toolbar each time; at 18 pt, Comfortable rows measure 109 pt and the subject and snippet lines are not clipped.
 - **REQ-APP-10** UI text uses the bundled Inter on every platform, and headers, raw source and Message-IDs use the monospace token, the bundled JetBrains Mono (D130).
   Acceptance: Inspecting the font of a list row returns Inter, and the raw-source view returns JetBrains Mono (Menlo or Consolas only if the bundled font fails to load).
 - **REQ-APP-11** The base font size is adjustable from 11 to 18 pt and scales every typography token proportionally.
