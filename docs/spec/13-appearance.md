@@ -182,9 +182,9 @@ Auto-assigned in this order; the person can reassign in Settings › Accounts. R
 
 | # | Name | Light | vs window | lowest | ΔE00 to Riffle Blue | lowest ΔE00 to an alternative | Dark | vs window | lowest | ΔE00 to Riffle Blue | lowest ΔE00 to an alternative |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | Cyan | `#11879E` | 4.21 | 3.55 | 23.6 | 13.0 (Teal) | `#1F9BAE` | 5.15 | 3.86 | 22.7 | 15.8 (Sky) |
-| 2 | Ochre | `#B07A12` | 3.72 | 3.08 | 57.3 | 34.2 (Graphite) | `#D49A2A` | 6.85 | 5.13 | 51.2 | 30.9 (Graphite) |
-| 3 | Orchid | `#C94BAA` | 4.14 | 3.49 | 30.7 | 12.9 (Pink) | `#E070D0` | 5.99 | 4.49 | 31.0 | 10.4 (Pink) |
+| 1 | Teal (design frames, D130) | `#0F766E` | — | — | — | — | `#2DD4BF` | — | — | — | — |
+| 2 | Orange (design frames, D130) | `#C2410C` | — | — | — | — | `#FB923C` | — | — | — | — |
+| 3 | Blue (design frames, D130) | `#2563EB` | — | — | — | — | `#6B9BFF` | — | — | — | — |
 | 4 | Forest | `#1F5130` | 9.22 | 7.76 | 44.5 | 14.5 (Green) | `#33945C` | 4.48 | 3.35 | 44.5 | 13.3 (Green) |
 | 5 | Mauve | `#7A5C7F` | 5.73 | 4.82 | 23.8 | 15.6 (Graphite) | `#B99AB0` | 6.73 | 5.04 | 24.7 | 13.1 (Pink) |
 | 6 | Olive | `#5E8A12` | 4.10 | 3.45 | 62.6 | 14.0 (Green) | `#8DB33A` | 7.00 | 5.24 | 57.9 | 15.0 (Green) |
@@ -199,17 +199,17 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Riffle Blue, and Orang
 
 | Token | macOS | Windows | Size / line / weight at the 13 pt base |
 |---|---|---|---|
-| `font.ui` | System UI (SF Pro, via `.SystemUIFont`) | Segoe UI Variable | 13 / 18 / 400 |
+| `font.ui` | Inter, bundled (D130) | Inter, bundled | 13 / 18 / 400 |
 | `font.ui.emphasis` | same | same | 13 / 18 / 600 (unread sender, selected view) |
 | `font.list.subject` | same | same | 13 / 18 / 400; 600 when unread |
 | `font.list.snippet` | same | same | 12 / 16 / 400, `text.secondary` |
 | `font.list.meta` | same, tabular numerals | same | 11 / 14 / 400, `text.tertiary` |
 | `font.reader.body` | System UI, or New York if "Serif reader" is on | Segoe UI Variable / Georgia | 14 / 22 / 400 |
 | `font.reader.subject` | same | same | 20 / 26 / 600 |
-| `font.mono` | SF Mono, falling back to Menlo | Cascadia Mono, falling back to Consolas | 12 / 18 / 400 (headers, raw source, Message-ID) |
+| `font.mono` | JetBrains Mono, bundled, falling back to Menlo | JetBrains Mono, falling back to Consolas | 12 / 18 / 400 (headers, raw source, Message-ID) |
 | `font.footer` | same as `font.ui` | same | 11 / 14 / 400 |
 
-Riffle never bundles SF Pro, because Apple's licence restricts it to Apple platforms. It asks the OS for the system UI font, so Windows gets Segoe UI Variable.
+Riffle bundles the design frames' typefaces, Inter and JetBrains Mono (both SIL OFL 1.1), and uses them on every platform (D130, superseding the earlier system-font choice).
 
 ### Text size and zoom: two mechanisms, defined
 
@@ -309,18 +309,18 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: Set Theme = Dark with macOS in Light, quit, relaunch: windows open dark.
 - **REQ-APP-04** Every foreground/surface pair in the usage matrix meets its threshold (4.5:1 text, 3:1 non-text) in both themes and for all eight accent sets, and every account colour meets 3:1 on every surface its marker is drawn on.
   Acceptance: The `theme_contrast` unit test iterates the usage matrix (rows × the surfaces marked in this file) for Light and Dark and for each of the eight accent sets, plus each account colour on `bg.window`, `bg.sidebar`, `bg.raised`, `bg.row.hover`, `bg.row.selected` and `bg.row.selected.inactive`, and fails if any ratio is below its threshold; with this file's values it reports the lowest text ratio as 4.72 and the lowest non-text ratio as 3.08.
-- **REQ-APP-05** Colours in the critical hue band (HSL hue 345°–25°, saturation ≥ 20 %) are used only by `critical.*`, `danger.*` and `bg.critical.tint`, which appear only on Critical-class mail, error states and destructive buttons.
+- **REQ-APP-05** Apart from account colours 1–3, which the design frames fix (D130), colours in the critical hue band (HSL hue 345°–25°, saturation ≥ 20 %) are used only by `critical.*`, `danger.*` and `bg.critical.tint`, which appear only on Critical-class mail, error states and destructive buttons.
   Acceptance: A test computes the HSL hue of every chromatic token, accent set and account colour, and finds only `critical.text`, `critical.bar`, `danger.fill` and `bg.critical.tint` in the band; a screenshot review of all manifest frames finds red only on Critical rows, the Critical band, the Critical chip, the auth-expired banner and destructive buttons.
 - **REQ-APP-06** Accent colour marks only selection, unread dots, links, the default button and the focus ring.
-  Acceptance: In the Unified Inbox frame with three accounts using the first three palette colours, every pixel cluster within ΔE00 5 of `accent.fill` or `accent.text` belongs to one of those five element types, and no account dot falls within it.
+  Acceptance: In the Unified Inbox frame with three accounts using the first three palette colours, every pixel cluster within ΔE00 5 of `accent.fill` or `accent.text` belongs to one of those five element types or to the design frames' Blue account dot (colour 3, D130), and no dot of colours 4–8 falls within it.
 - **REQ-APP-07** Settings › Appearance offers Riffle Blue plus the seven alternative sets in this file and "Follow system accent", which maps the nine macOS accent values by the fixed table.
   Acceptance: Selecting each of the eight sets and running `theme_contrast` passes for all eight; setting the macOS accent to Red with Follow system on selects the Pink set, and Orange and Yellow select Graphite.
 - **REQ-APP-08** Each account has an auto-assigned colour from the eight-colour palette, in the listed order, plus a 2–4 character short label shown beside every account marker.
-  Acceptance: Adding three accounts assigns Cyan, Ochre and Orchid; every unified-list row shows the dot and the short label, and the label's tooltip shows the full address.
+  Acceptance: Adding three accounts assigns Teal, Orange and Blue; every unified-list row shows the dot and the short label, and the label's tooltip shows the full address.
 - **REQ-APP-09** Three density modes (Compact, Comfortable, Roomy) set row, sidebar and footer heights to the density table's values multiplied by the text-size factor, keep the toolbar at 52 pt, and Comfortable is the default.
   Acceptance: At 13 pt, switching density measures list rows of 32, 56 and 76 pt and a 44 pt toolbar each time; at 18 pt, Comfortable rows measure 78 pt and the subject and snippet lines are not clipped.
-- **REQ-APP-10** UI text uses the OS system UI font (SF Pro on macOS, Segoe UI Variable on Windows), and headers, raw source and Message-IDs use the monospace token.
-  Acceptance: Inspecting the font of a list row returns the system UI family, and the raw-source view returns SF Mono (or Menlo when SF Mono is absent).
+- **REQ-APP-10** UI text uses the bundled Inter on every platform, and headers, raw source and Message-IDs use the monospace token, the bundled JetBrains Mono (D130).
+  Acceptance: Inspecting the font of a list row returns Inter, and the raw-source view returns JetBrains Mono (Menlo or Consolas only if the bundled font fails to load).
 - **REQ-APP-11** The base font size is adjustable from 11 to 18 pt and scales every typography token proportionally.
   Acceptance: Setting 16 pt makes the list subject 16 pt and the reader body about 17 pt (14 × 16/13), with line heights scaled by the same factor.
 - **REQ-APP-12** In dark mode under Adapt, a message with dark-scheme styles renders with its own dark palette, a message with no colours renders in theme colours, and any other HTML message renders unmodified on a white paper card.
@@ -333,7 +333,7 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: With Increase Contrast on, pane dividers render in `text.secondary` and timestamps render at at least 5.8:1 on `bg.window`.
 - **REQ-APP-16** Both themes are drawn as the `Design Tokens — Light & Dark` frame in the design file, listing every token in this file with its hex value.
   Acceptance: pen-check finds the frame, and a token-name diff between the frame and `tokens.rs` is empty.
-- **REQ-APP-17** Every account colour is at least ΔE00 20 from every Riffle Blue value, at least ΔE00 10 from every value of the seven alternative sets, at least ΔE00 20 from `critical.text`, and outside the critical hue band, in the same theme.
+- **REQ-APP-17** Every account colour from 4 to 8 (1–3 are the design frames' own, D130) is at least ΔE00 20 from every Riffle Blue value, at least ΔE00 10 from every value of the seven alternative sets, at least ΔE00 20 from `critical.text`, and outside the critical hue band, in the same theme.
   Acceptance: The `theme_contrast` test computes CIEDE2000 for every account colour against every accent value and `critical.text` in both themes, and passes with this file's palette (lowest values 22.7 against Riffle Blue, 10.4 against an alternative, 21.2 against `critical.text`).
 - **REQ-APP-18** Zoom (Make Text Bigger, Make Text Smaller, Actual Size) scales only the reader and compose content, from 50 % to 300 % in 10 % steps, independently of the text-size setting.
   Acceptance: Two Make Text Bigger steps make the reader body 14 × 1.2 = 16.8 pt while list rows keep their height; Actual Size returns the body to 14 pt.

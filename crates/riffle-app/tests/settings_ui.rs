@@ -192,8 +192,8 @@ fn set_07_accounts_pane_send_as_orchid_and_imap_alias(cx: &mut TestAppContext) {
     let (_sh, mut vcx) = open(cx);
     pane(&mut vcx, Pane::Accounts);
     assert!(has(&mut vcx, "send-as-0") && has(&mut vcx, "send-as-1"), "both Gmail addresses listed");
-    click(&mut vcx, "swatch-Orchid");
-    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Orchid").unwrap() as u8 + 1;
+    click(&mut vcx, "swatch-Mauve");
+    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Mauve").unwrap() as u8 + 1;
     assert_eq!(h.shared.borrow().settings.account("a").unwrap().color, orchid);
     assert_eq!(file(&h)["accounts"][0]["color"], json!(orchid));
     // IMAP: add an alias by hand, then it is a From choice.
@@ -379,7 +379,7 @@ mod add_account {
         let after = sh.update(&mut vcx, |v, _, _| v.adding.as_ref().unwrap().screens_after_consent()).unwrap();
         assert_eq!(after, [Screen::Confirm], "exactly one Riffle screen after consent");
         assert!(has(&mut vcx, "add-confirm-screen"));
-        click(&mut vcx, "add-swatch-Orchid");
+        click(&mut vcx, "add-swatch-Mauve");
         click(&mut vcx, "add-ownership-client");
         click(&mut vcx, "add-confirm");
         assert!(sh.update(&mut vcx, |v, _, _| v.adding.is_none()).unwrap(), "the sheet closes on Confirm");

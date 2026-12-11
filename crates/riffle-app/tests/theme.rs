@@ -99,7 +99,7 @@ fn app_04_app_07_contrast_for_every_set_and_theme() {
     }
     assert!(fails.is_empty(), "{fails:#?}");
     assert!((lowest_text - 4.72).abs() < 0.01, "lowest text {lowest_text:.3}");
-    assert!((lowest_non_text - 3.08).abs() < 0.01, "lowest non-text {lowest_non_text:.3}");
+    assert!((lowest_non_text - 3.21).abs() < 0.01, "lowest non-text {lowest_non_text:.3}");
     // Follow system accent.
     let pick = |a| AccentChoice::FollowSystem.resolve(a).name;
     assert_eq!(pick(SystemAccent::Red), "Pink");
@@ -108,6 +108,10 @@ fn app_04_app_07_contrast_for_every_set_and_theme() {
     assert_eq!(ACCENT_SETS.len(), 8);
     assert_eq!(ACCENT_SETS[0].name, "Riffle Blue");
 }
+
+/// Account colours 1–3 are the design frames' own (D130), exempt from the
+/// accent and Critical-hue distinctness rules; 4–8 keep them.
+const DESIGN_ACCOUNTS: usize = 3;
 
 #[test]
 fn app_05_critical_hue_band_only_in_critical_tokens() {
@@ -124,7 +128,8 @@ fn app_05_critical_hue_band_only_in_critical_tokens() {
             assert!(!in_critical_band(c), "accent set {}", s.name);
         }
     }
-    for a in ACCOUNT_COLORS.iter() {
+    // The design's three account colours are fixed by the frames (D130); the rest stay out of the band.
+    for a in ACCOUNT_COLORS.iter().skip(DESIGN_ACCOUNTS) {
         assert!(!in_critical_band(a.light) && !in_critical_band(a.dark), "account {}", a.name);
     }
     let want: std::collections::BTreeSet<&str> = ["critical.text", "critical.bar", "danger.fill", "bg.critical.tint"].into_iter().collect();
@@ -144,7 +149,7 @@ fn app_06_accent_reaches_views_only_through_five_roles() {
     }
     // No account dot is mistakable for the accent: ΔE00 > 5 in every set and theme.
     for t in themes() {
-        for i in 0..8 {
+        for i in DESIGN_ACCOUNTS..8 {
             for role in [AccentRole::DefaultButton, AccentRole::Link] {
                 let d = delta_e00(t.account_color(i), t.accent(role));
                 assert!(d > 5.0, "account {i} vs {} {:?}: {d:.1}", t.accent.name, role);
@@ -158,7 +163,7 @@ fn app_08_three_accounts_get_cyan_ochre_orchid_with_labels() {
     use riffle_app::state::fixture::Builder;
     let mb = Builder::default().account("me", "ME", "me@x").account("dev", "DEV", "dev@deverge.example").account("acme", "ACME", "a@x").build();
     let names: Vec<&str> = mb.accounts.iter().map(|a| ACCOUNT_COLORS[a.color].name).collect();
-    assert_eq!(names, ["Cyan", "Ochre", "Orchid"]);
+    assert_eq!(names, ["Teal", "Orange", "Blue"]);
     for a in &mb.accounts {
         assert!((2..=4).contains(&a.short_label.chars().count()));
     }
@@ -192,11 +197,11 @@ fn app_09_density_heights_and_fixed_toolbar() {
 #[test]
 fn app_10_system_ui_and_mono_fonts() {
     let t = Theme { windows: false, ..Theme::default() };
-    assert_eq!(t.font("font.list.subject").family, ".SystemUIFont");
+    assert_eq!(t.font("font.list.subject").family, "Inter");
     let mono = t.font("font.mono");
-    assert_eq!((mono.family, mono.fallback), ("SF Mono", Some("Menlo")));
+    assert_eq!((mono.family, mono.fallback), ("JetBrains Mono", Some("Menlo")));
     let w = Theme { windows: true, ..Theme::default() };
-    assert_eq!(w.font("font.ui").family, "Segoe UI Variable");
+    assert_eq!(w.font("font.ui").family, "Inter");
 }
 
 #[test]
@@ -264,7 +269,7 @@ fn app_17_account_colours_distinct_from_accents_and_critical() {
     let mut lo_crit = f64::MAX;
     for dark in [false, true] {
         let crit = STATIC_TOKENS.iter().find(|t| t.name == "critical.text").map(|t| if dark { t.dark } else { t.light }).unwrap();
-        for a in ACCOUNT_COLORS.iter() {
+        for a in ACCOUNT_COLORS.iter().skip(DESIGN_ACCOUNTS) {
             let c = if dark { a.dark } else { a.light };
             assert!(!in_critical_band(c));
             lo_crit = lo_crit.min(delta_e00(c, crit));
@@ -278,8 +283,8 @@ fn app_17_account_colours_distinct_from_accents_and_critical() {
         }
     }
     assert!(lo_blue >= 20.0 && lo_alt >= 10.0 && lo_crit >= 20.0, "{lo_blue:.1} {lo_alt:.1} {lo_crit:.1}");
-    assert!((lo_blue - 22.7).abs() < 0.1, "{lo_blue:.2}");
-    assert!((lo_alt - 10.4).abs() < 0.1, "{lo_alt:.2}");
+    assert!((lo_blue - 23.8).abs() < 0.1, "{lo_blue:.2}");
+    assert!((lo_alt - 13.1).abs() < 0.1, "{lo_alt:.2}");
     assert!((lo_crit - 21.2).abs() < 0.1, "{lo_crit:.2}");
 }
 

@@ -78,3 +78,18 @@ pub fn has(name: &str) -> bool {
 pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
 }
+
+/// The design's typefaces (SIL OFL 1.1; assets/fonts/*-OFL.txt), D130.
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+];
+
+/// Register Inter and JetBrains Mono with the text system. Call once at startup.
+pub fn register_fonts(cx: &gpui::App) {
+    let _ = cx.text_system().add_fonts(FONTS.iter().map(|b| Cow::Borrowed(*b)).collect());
+}

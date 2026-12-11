@@ -258,7 +258,7 @@ fn set_07_send_as_orchid_and_imap_alias() {
     assert_eq!(listed, ["pat@example.com", "alias@example.com"]);
     assert!(s.add_alias("g", "x@example.com", "").is_err(), "Gmail aliases come from Gmail");
     // Colour → Orchid: the marker token changes at once.
-    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Orchid").unwrap() as u8 + 1;
+    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Mauve").unwrap() as u8 + 1;
     s.set_account_colour("g", orchid).unwrap();
     assert_eq!(s.account_colour_token("g"), Some(riffle_provider::accounts::ACCOUNT_PALETTE[orchid as usize - 1]));
     // IMAP: an alias added by hand is selectable in From.

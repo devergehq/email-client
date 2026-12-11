@@ -60,6 +60,7 @@ pub fn shared(cx: &App) -> SharedRef {
 
 /// Install the global, the keystroke interceptor and the menus.
 pub fn init(cx: &mut App, shared: SharedRef) {
+    crate::icons::register_fonts(cx);
     cx.set_global(RiffleGlobal { shared, last_menus: None, menu_keys: vec![] });
     cx.intercept_keystrokes(|ev, window, cx| {
         let Some(Some(view)) = window.root::<MainView>() else { return };
