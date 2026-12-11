@@ -465,10 +465,10 @@ fn rdr_19_rdr_23_rdr_24_metadata_panel_view(cx: &mut TestAppContext) {
     let b = o.vcx.debug_bounds("copy-Message-ID").unwrap();
     o.vcx.simulate_click(b.center(), Modifiers::none());
     assert_eq!(o.vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("<Bill@vendor.example>"));
-    let b = o.vcx.debug_bounds("copy-List-Id").unwrap();
-    o.vcx.simulate_click(b.center(), Modifiers::none());
-    assert_eq!(o.vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("none"));
+    // D134: a header the message lacks is left out of the grid; the panel's data reads "none".
+    assert!(o.vcx.debug_bounds("copy-List-Id").is_none(), "absent List-Id not drawn");
     let p = state().borrow().metadata_panel().unwrap();
+    assert_eq!(p.field("List-Id").unwrap().display, "none");
     assert!(p.reply_to_mismatch && p.field("Reply-To").unwrap().highlighted, "highlighted in the panel too");
     o.vcx.simulate_keystrokes("h");
     redraw(&mut o);

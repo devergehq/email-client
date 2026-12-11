@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 pub mod badge;
 pub mod capture;
+pub mod clock;
 pub mod credsplit;
 pub mod fake;
 pub mod identity;

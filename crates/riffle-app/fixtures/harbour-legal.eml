@@ -1,0 +1,35 @@
+Return-Path: <bounces+8812@em.harbourlegal.example>
+Received: from em.harbourlegal.example (em.harbourlegal.example [10.4.2.11])
+	by mx.google.com with ESMTPS id x12si1234 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+	Fri, 11 Dec 2026 09:40:58 +1100
+Authentication-Results: mx.google.com;
+	dkim=pass header.i=@harbourlegal.example header.s=hl1 header.b=Xy12;
+	spf=pass (google.com: domain of bounces+8812@em.harbourlegal.example designates 10.4.2.11 as permitted sender) smtp.mailfrom=bounces+8812@em.harbourlegal.example;
+	dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=harbourlegal.example
+Received: from [10.4.2.11] by em.harbourlegal.example with ESMTPSA (version=TLS1_3 cipher=TLS_AES_128_GCM_SHA256 bits=128/128);
+	Fri, 11 Dec 2026 09:40:55 +1100
+From: Harbour Legal <contracts@harbourlegal.example>
+To: patrick@deverge.example
+Subject: Signed: Services Agreement v3 =?utf-8?q?=E2=80=94?= countersign by Fri
+Date: Fri, 11 Dec 2026 09:41:00 +1100
+Message-ID: <CAH7x9Q2k@mail.harbourlegal.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Patrick,
+
+Both parties have now signed the Services Agreement v3 except Deverge. The signing link stays open until Friday 5pm AEDT; after that the envelope expires and we will need to reissue.
+
+The only change from v2 is clause 9.2 (limitation of liability), which now caps at fees paid in the prior 12 months, as discussed.
+
+Kind regards,
+Jordan — Harbour Legal
+--b1
+Content-Type: application/pdf; name="Services_Agreement_v3_signed.pdf"
+Content-Disposition: attachment; filename="Services_Agreement_v3_signed.pdf"
+Content-Transfer-Encoding: 7bit
+

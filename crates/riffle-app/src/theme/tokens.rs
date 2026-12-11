@@ -29,9 +29,13 @@ pub const STATIC_TOKENS: &[ColorToken] = &[
     t("bg.badge", 0xEDEDF0, 0x2E2E32),
     t("border.subtle", 0xE5E5EA, 0x2C2C2F),
     t("border.strong", 0x86868C, 0x77777E),
+    // The metadata panel's pass badges (D134).
+    t("border.success", 0xBFE5CF, 0x24563A),
     t("danger.fill", 0xC0291D, 0xC4352A),
     t("text.primary", 0x1D1D1F, 0xF2F2F4),
     t("text.secondary", 0x5F5F66, 0xA8A8AF),
+    // A read sender in the list: one step down from primary, as the design draws it (D133).
+    t("text.sender.read", 0x3A3A3F, 0xD4D4D9),
     t("text.tertiary", 0x66666C, 0x9E9EA5),
     t("accent.on", 0xFFFFFF, 0xFFFFFF),
     t("critical.text", 0xB42318, 0xFF8A80),

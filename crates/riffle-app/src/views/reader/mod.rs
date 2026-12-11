@@ -15,8 +15,8 @@ use crate::views::main::model::{Placement, WindowModel};
 use crate::views::main::MainView;
 use accesskit::Role;
 use gpui::prelude::*;
-use gpui::{canvas, div, img, px, AnyElement, Bounds, ClickEvent, Context, ImageSource, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, RenderImage, SharedString, Window};
-use riffle_core::ids::MessageId;
+use gpui::{canvas, div, img, px, AnyElement, Hsla, Bounds, ClickEvent, Context, ImageSource, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, RenderImage, SharedString, Window};
+use riffle_core::ids::{MessageId, ThreadId};
 use riffle_mime::metadata::Method;
 use riffle_mime::raw::RawMode;
 use riffle_render::darkmode::DarkToggle;
@@ -129,29 +129,39 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         }
     }
 
+    // Layout from the inbox design frame ("Reading Pane", D134): the
+    // message scrolls in a 28/40-padded column; the metadata panel (H) docks
+    // under it at full width.
     let mut col = div()
-        .id("reader")
-        .debug_selector(|| "reader".into())
-        .role(Role::Document)
-        .aria_label("Reader")
-        .size_full()
+        .id("reader-scroll")
+        .flex_1()
+        .min_h_0()
+        .w_full()
         .flex()
         .flex_col()
-        .gap(px(SPACING[3]))
+        .gap(px(20.))
         .overflow_y_scroll()
         .px(px(t.metrics().reader_padding_x))
-        .py(px(SPACING[3]));
+        .pt(px(28.))
+        .pb(px(SPACING[3]));
+    let mut panel = None;
     if let Some(tid) = &thread {
-        let subject = w.shared.borrow().mailbox.thread(tid).map(|t| t.subject.clone()).unwrap_or_default();
-        col = col.child(text(&t, subject, "text.primary", "font.reader.subject"));
+        col = col.child(message_header(w, tid, &t));
         let raw_open = area.state.borrow().raw.is_some();
         if raw_open {
             col = col.child(raw_view(area, &t, cx));
         } else {
             let n = area.state.borrow().cards.len();
             let class = w.shared.borrow().mailbox.class(tid);
+            let clock = {
+                let s = w.shared.borrow();
+                (s.clock_ms(), s.tz_offset_min)
+            };
             for i in 0..n {
-                col = col.child(card(area, i, &t, dark, class, cx));
+                col = col.child(card(area, i, &t, dark, clock, cx));
+            }
+            if area.state.borrow().metadata {
+                panel = Some(metadata_panel(area, &t, w, class, cx));
             }
         }
     }
@@ -162,7 +172,19 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
             }
         }
     }
-    let mut root = div().relative().size_full().child(col);
+    let mut root = div()
+        .id("reader")
+        .debug_selector(|| "reader".into())
+        .role(Role::Document)
+        .aria_label("Reader")
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(col);
+    if let Some(p) = panel {
+        root = root.child(p);
+    }
     if let Some(d) = confirm_sheet(area, &t, cx) {
         root = root.child(d);
     }
@@ -170,6 +192,60 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         root = root.child(d);
     }
     root.into_any_element()
+}
+
+/// Text in the design's own type: Inter, or JetBrains Mono for header values.
+fn tx(s: impl Into<SharedString>, size: f32, line: f32, weight: f32, colour: Hsla, mono: bool) -> gpui::Div {
+    div()
+        .font_family(if mono { "JetBrains Mono" } else { "Inter" })
+        .text_size(px(size))
+        .line_height(px(line))
+        .font_weight(gpui::FontWeight(weight))
+        .text_color(colour)
+        .child(s.into())
+}
+
+/// A grey chip above the subject: account, Important, Starred.
+fn chip(t: &Theme, lead: AnyElement, label: impl Into<SharedString>) -> gpui::Div {
+    div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(5.)).bg(t.hsla("bg.row.hover")).child(lead).child(tx(label, 12., 15., 400., t.hsla("text.secondary"), false))
+}
+
+/// Chips and subject over the thread (the frame's "Message Header").
+fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme) -> AnyElement {
+    let s = w.shared.borrow();
+    let mb = &s.mailbox;
+    let thread = mb.thread(tid);
+    let subject = thread.map(|th| th.subject.clone()).unwrap_or_default();
+    let link = t.accent_hsla(AccentRole::Link);
+    let mut chips = div().id("reader-chips").debug_selector(|| "reader-chips".into()).self_start().flex().items_center().gap(px(8.));
+    if let Some(a) = thread.and_then(|th| mb.account(&th.account_id)) {
+        let dot = div().size(px(7.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(a.color)));
+        chips = chips.child(chip(t, dot.into_any_element(), a.account.display_name.clone()));
+    }
+    if mb.is_important(tid) {
+        chips = chips.child(chip(t, crate::icons::icon("zap", 12., link).into_any_element(), "Important"));
+    }
+    if mb.is_starred(tid) {
+        chips = chips.child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), "Starred"));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(chips)
+        .child(div().id("reader-subject").debug_selector(|| "reader-subject".into()).w_full().child(text(t, subject, "text.primary", "font.reader.subject")))
+        .into_any_element()
+}
+
+/// "412 KB", as the attachment card shows a size.
+fn size_label(b: usize) -> String {
+    if b >= 1024 * 1024 {
+        format!("{:.1} MB", b as f64 / 1_048_576.0)
+    } else if b >= 1024 {
+        format!("{} KB", (b as f64 / 1024.0).round())
+    } else {
+        format!("{b} B")
+    }
 }
 
 fn ensure_quit_hook(cx: &mut Context<MainView>) {
@@ -188,11 +264,11 @@ fn ensure_quit_hook(cx: &mut Context<MainView>) {
     .detach();
 }
 
-fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle_core::class::MailClass>, cx: &mut Context<MainView>) -> AnyElement {
+fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), cx: &mut Context<MainView>) -> AnyElement {
     let st = area.state.clone();
     let mut s = area.state.borrow_mut();
     let focus = s.focus;
-    let metadata = s.metadata;
+    let multi = s.cards.len() > 1;
     let c = &mut s.cards[i];
     if c.state == CardState::Collapsed {
         let label = format!("{}, {}", c.sender, c.snippet);
@@ -214,7 +290,34 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle
             }))
             .into_any_element();
     }
-    let mut header = div().flex().flex_row().items_center().gap(px(SPACING[2])).child(text(t, c.sender.clone(), "text.primary", "font.ui.emphasis"));
+    // The frame's "From Row": initials avatar, name and address, then
+    // "to … · 9:41 am".
+    let from = c.parsed.header("From").map(|h| h.value.clone()).unwrap_or_default();
+    let email = from.rsplit_once('<').map(|(_, r)| r.trim().trim_end_matches('>').to_string()).unwrap_or_default();
+    let to = c.parsed.header("To").map(|h| h.value.trim().to_string()).unwrap_or_default();
+    let initials = c.sender.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
+    let name_line = if email.is_empty() { c.sender.clone() } else { format!("{}  <{email}>", c.sender) };
+    let time = crate::timefmt::reader_time(c.date_ms, clock.0, clock.1);
+    let to_line = if to.is_empty() { time } else { format!("to {to} · {time}") };
+    let mut header = div()
+        .id(("reader-from", i))
+        .debug_selector(move || format!("reader-from-{i}"))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.))
+        .child(div().size(px(30.)).flex_none().rounded_full().bg(t.hsla("border.subtle")).flex().items_center().justify_center().child(tx(initials, 11., 13., 600., t.hsla("text.secondary"), false)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(tx(name_line, 13., 16., 500., t.hsla("text.primary"), false))
+                .child(tx(to_line, 12., 15., 400., t.hsla("text.tertiary"), false)),
+        );
     if c.reply_to_mismatch {
         let rt = c.parsed.header("Reply-To").map(|h| h.value.clone()).unwrap_or_default();
         let l = format!("Reply-To: {rt}");
@@ -234,6 +337,7 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle
     let has_plain = !c.parsed.text_bodies.is_empty() && !c.parsed.html_bodies.is_empty();
     let showing_plain = c.body.as_ref().is_some_and(|b| b.showing_plain);
     let mut actions = div().flex().flex_row().gap(px(SPACING[2]));
+    let has_actions = html || has_plain;
     if html {
         let st2 = st.clone();
         actions = actions.child(button(t, ("open-in-browser", i), format!("open-in-browser-{i}"), "Open in browser".into()).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -257,18 +361,21 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle
             cx.notify();
         })));
     }
+    let atts = riffle_mime::message::attachments(&c.parsed.raw);
+    // Flat on the pane as the frame draws one message; in a longer thread
+    // the focused message carries a focus-ring rule at its left.
     let mut card = div()
         .id(("reader-card", i))
         .debug_selector(move || format!("reader-card-{i}"))
         .flex()
         .flex_col()
-        .gap(px(SPACING[2]))
-        .p(px(SPACING[3]))
-        .rounded(px(RADIUS_CARD))
-        .bg(t.hsla("bg.raised"))
-        .when(i == focus, |d| d.border_1().border_color(t.hsla("border.strong")))
-        .child(header)
-        .child(actions);
+        .gap(px(20.))
+        .when(i == 0, |d| d.mt(px(-8.)))
+        .when(multi && i == focus, |d| d.pl(px(12.)).border_l_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+        .child(header);
+    if has_actions {
+        card = card.child(actions);
+    }
     if let Some(b) = c.body.as_ref().and_then(|b| b.banner.clone()) {
         let mut banner = div()
             .id(("remote-banner", i))
@@ -310,22 +417,36 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, class: Option<riffle
     }
     let body_text = c.body_text();
     let body = body_view(&mut s, i, t, area, body_text, cx);
-    card = card.child(body);
     drop(s);
-    if metadata && i == focus {
-        card = card.child(metadata_panel(area, t, cx));
-        let id = area.state.borrow().cards.get(i).map(|c| c.id.clone());
-        if let Some(line) = id.and_then(|id| crate::reader::classified_as(&id, class)) {
-            card = card.child(
+    let mut body_col = div().flex().flex_col().gap(px(14.)).child(body);
+    if !atts.is_empty() {
+        let mut row = div().flex().flex_wrap().gap(px(8.));
+        for (k, (name, size)) in atts.into_iter().enumerate() {
+            let size = size_label(size);
+            row = row.child(
                 div()
-                    .id("classified-as")
-                    .debug_selector(|| "classified-as".into())
-                    .role(Role::Label)
-                    .aria_label(line.clone())
-                    .child(text(t, line, "text.secondary", "font.ui")),
+                    .id(("attachment", i * 100 + k))
+                    .debug_selector(move || format!("attachment-{i}-{k}"))
+                    .role(Role::Group)
+                    .aria_label(format!("{name}, {size}"))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    // The design strokes inside the box; GPUI's border sits
+                    // outside the padding, so pad 1 pt less.
+                    .px(px(11.))
+                    .py(px(9.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(t.hsla("border.subtle"))
+                    .child(crate::icons::icon("file-text", 16., t.hsla("text.secondary")))
+                    .child(tx(name, 12., 15., 400., t.hsla("text.primary"), false))
+                    .child(tx(size, 12., 15., 400., t.hsla("text.tertiary"), false)),
             );
         }
+        body_col = body_col.child(row);
     }
+    card = card.child(body_col);
     card.into_any_element()
 }
 
@@ -377,8 +498,14 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
             base.child(crate::views::main::label_hl(t, body_text, hl, "text.primary", "font.reader.body")).into_any_element()
         }
         Some(Body::Plain(blocks)) => {
-            let mut d = base.flex().flex_col().gap(px(SPACING[2]));
+            // A text body is one paragraph per line: lines sit flush and a
+            // blank line is the 14 pt gap between paragraphs (D134).
+            let mut d = base.flex().flex_col();
             for (j, (depth, p)) in plain_paragraphs(blocks).into_iter().enumerate() {
+                if depth == 0 && p.trim().is_empty() {
+                    d = d.child(selectable(&*s, area, i, j, div().h(px(14.)).into_any_element(), t, cx));
+                    continue;
+                }
                 let hl = s.highlights(&p);
                 let para = crate::views::main::label_hl(t, p, hl, if depth > 0 { "text.secondary" } else { "text.primary" }, "font.reader.body");
                 let para = if depth > 0 { para.pl(px(SPACING[3] * depth as f32)).border_l_2().border_color(t.hsla("border.subtle")) } else { para };
@@ -423,83 +550,244 @@ fn selectable(s: &ReaderState, area: &ReaderArea, card: usize, para: usize, chil
     d.into_any_element()
 }
 
-fn metadata_panel(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElement {
+/// The metadata panel (H, REQ-RDR-19 to 24) as the frame docks it under the
+/// message: auth badges, then a key/value grid of the headers present. Copy
+/// buttons show on hover; each hop is a segment of the Received line.
+fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<riffle_core::class::MailClass>, cx: &mut Context<MainView>) -> AnyElement {
     let Some(p) = area.state.borrow().metadata_panel() else { return div().into_any_element() };
+    let (n_msgs, msg_id) = {
+        let s = area.state.borrow();
+        (s.cards.len(), s.cards.get(s.focus).map(|c| c.id.clone()))
+    };
+    let key = {
+        let s = w.shared.borrow();
+        s.keymap.bindings_for(crate::reader::METADATA).into_iter().next().map(|b| b.keys.display(s.keymap.platform)).unwrap_or_default()
+    };
+    let (sec, ter, val) = (t.hsla("text.secondary"), t.hsla("text.tertiary"), t.hsla("text.sender.read"));
     let mut d = div()
         .id("metadata-panel")
         .debug_selector(|| "metadata-panel".into())
         .role(Role::Group)
-        .aria_label("Metadata")
+        .aria_label(format!("Metadata: {}", p.verdict_label()))
+        .flex_none()
+        .w_full()
         .flex()
         .flex_col()
-        .gap(px(SPACING[1]))
-        .p(px(SPACING[2]))
-        .rounded(px(RADIUS_CHIP))
-        .border_1()
+        .gap(px(12.))
+        .px(px(t.metrics().reader_padding_x))
+        .pt(px(16.))
+        .pb(px(18.))
+        .bg(t.hsla("bg.sidebar"))
+        .border_t_1()
         .border_color(t.hsla("border.subtle"))
-        .child(text(t, p.verdict_label(), "text.primary", "font.ui.emphasis"));
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(crate::icons::icon("scan-search", 14., sec))
+                .child(tx("Message metadata", 12., 15., 600., sec, false))
+                .child(div().flex_1())
+                .child(tx(format!("{key}  raw headers"), 11., 15., 400., ter, true)),
+        );
+    // Auth badges: the provider's verdict per method, with Riffle's local
+    // result named when it differs (REQ-RDR-20).
     let rows = p.auth_rows.clone().unwrap_or_else(|| p.local_only.clone());
+    // One row, clipped at the pane's edge as the frame draws it; each badge
+    // carries its full result in its accessibility label.
+    let mut badges = div().w_full().flex().gap(px(8.)).overflow_hidden();
     for (k, r) in rows.iter().enumerate() {
-        let mut l = format!("{:?} {}", r.method, r.provider.label()).to_uppercase();
-        if let Some(dm) = &r.domain {
-            let key = match r.method {
-                Method::Spf => "smtp.mailfrom",
-                Method::Dmarc => "header.from",
-                _ => "d",
-            };
-            l.push_str(&format!(" {key}={dm}"));
-        }
-        if let Some(sel) = &r.selector {
-            l.push_str(&format!(" s={sel}"));
+        let method = format!("{:?}", r.method).to_uppercase();
+        let mut short = format!("{method} {}", r.provider.label());
+        let mut full = format!("{method} {}", r.provider.label().to_uppercase());
+        match r.method {
+            Method::Dkim => {
+                if let Some(dm) = &r.domain {
+                    short.push_str(&format!(" · d={dm}"));
+                    full.push_str(&format!(" d={dm}"));
+                }
+                if let Some(sel) = &r.selector {
+                    full.push_str(&format!(" s={sel}"));
+                }
+            }
+            Method::Dmarc => {
+                if let Some(pol) = &r.policy {
+                    short.push_str(&format!(" · p={}", pol.to_lowercase()));
+                }
+                if let Some(dm) = &r.domain {
+                    full.push_str(&format!(" header.from={dm}"));
+                }
+            }
+            Method::Spf => {
+                if let Some(dm) = &r.domain {
+                    full.push_str(&format!(" smtp.mailfrom={dm}"));
+                }
+            }
+            _ => {}
         }
         if let Some(loc) = r.local {
-            l.push_str(&format!(" · local {}", loc.label()));
+            full.push_str(&format!(" · local {}", loc.label().to_uppercase()));
+            if r.disagrees {
+                short.push_str(&format!(" · local {}", loc.label()));
+            }
         }
         if let Some(n) = r.note {
-            l.push_str(&format!(" · {n}"));
+            full.push_str(&format!(" · {n}"));
         }
-        let colour = if r.disagrees { "critical.text" } else { "text.secondary" };
-        d = d.child(
+        let pass = r.provider == riffle_mime::authres::AuthStatus::Pass && !r.disagrees;
+        let (fg, border, bg) = if r.disagrees || !pass && r.provider != riffle_mime::authres::AuthStatus::None {
+            (t.hsla("critical.text"), t.hsla("critical.bar"), Some(t.hsla("bg.critical.tint")))
+        } else if pass {
+            (t.hsla("success.text"), t.hsla("border.success"), None)
+        } else {
+            (sec, t.hsla("border.subtle"), None)
+        };
+        badges = badges.child(
             div()
                 .id(("auth-row", k))
                 .debug_selector(move || format!("auth-row-{k}"))
                 .role(Role::Label)
-                .aria_label(l.clone())
-                .when(r.disagrees, |e| e.bg(t.hsla("bg.critical.tint")))
-                .child(text(t, l, colour, "font.mono")),
-        );
-    }
-    for (k, h) in p.received.iter().enumerate() {
-        let l = format!(
-            "{} {} {}",
-            h.by_host.clone().unwrap_or_default(),
-            h.ip.clone().unwrap_or_default(),
-            h.delay_secs.map(|s| format!("+{s}s")).unwrap_or_default()
-        );
-        d = d.child(
-            div()
-                .id(("hop-row", k))
-                .debug_selector(move || format!("hop-row-{k}"))
-                .role(Role::Label)
-                .aria_label(l.clone())
-                .when(h.slow, |e| e.bg(t.hsla("bg.warning.tint")))
-                .child(text(t, l, "text.secondary", "font.mono")),
-        );
-    }
-    for (k, f) in p.identity.iter().chain(&p.lists).chain(&p.provider).enumerate() {
-        let copy = f.copy.clone();
-        let lab = f.label;
-        d = d.child(
-            div()
+                .aria_label(full)
                 .flex()
-                .flex_row()
-                .gap(px(SPACING[2]))
-                .when(f.highlighted, |e| e.bg(t.hsla("bg.warning.tint")))
-                .child(text(t, format!("{}: {}", f.label, f.display), if f.highlighted { "warning.text" } else { "text.secondary" }, "font.ui"))
-                .child(button(t, ("copy-field", k), format!("copy-{lab}"), format!("Copy {lab}")).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                }))),
+                .items_center()
+                .gap(px(6.))
+                .px(px(7.))
+                .py(px(3.))
+                .flex_none()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(border)
+                .when_some(bg, |e, bg| e.bg(bg))
+                .child(crate::icons::icon(if pass { "check" } else { "triangle-alert" }, 12., fg))
+                .child(tx(short, 11., 15., 400., fg, true)),
         );
+    }
+    if !p.received.is_empty() {
+        let tls: Vec<Option<String>> = p.received.iter().map(|h| h.tls.clone()).collect();
+        let all = tls.iter().all(Option::is_some);
+        let ver = |v: &str| v.to_uppercase().trim_start_matches("TLSV").trim_start_matches("TLS").replace('_', ".").trim_start_matches('V').to_string();
+        let (label, ok) = match tls.first().cloned().flatten() {
+            Some(v) if all && tls.iter().all(|x| x.as_deref() == Some(v.as_str())) => (format!("TLS {} all hops", ver(&v)), true),
+            _ if all => ("TLS all hops".to_string(), true),
+            _ => (format!("No TLS on {} of {} hops", tls.iter().filter(|x| x.is_none()).count(), tls.len()), false),
+        };
+        let fg = if ok { t.hsla("success.text") } else { t.hsla("warning.text") };
+        badges = badges.child(
+            div()
+                .id("tls-badge")
+                .debug_selector(|| "tls-badge".into())
+                .role(Role::Label)
+                .aria_label(label.clone())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(7.))
+                .py(px(3.))
+                .flex_none()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(if ok { t.hsla("border.success") } else { t.hsla("border.subtle") })
+                .when(!ok, |e| e.bg(t.hsla("bg.warning.tint")))
+                .child(crate::icons::icon(if ok { "check" } else { "triangle-alert" }, 12., fg))
+                .child(tx(label, 11., 15., 400., fg, true)),
+        );
+    }
+    d = d.child(badges);
+    // The header grid: fields that are present (the panel's data keeps the
+    // absent ones as "none"), then Received, then Gmail's thread facts.
+    let grid_row = |key: &str, value: AnyElement, copies: Vec<(usize, &'static str, String)>, highlighted: bool, cx: &mut Context<MainView>| -> AnyElement {
+        let group: SharedString = format!("meta-row-{key}").into();
+        let mut row = div()
+            .group(group.clone())
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(px(16.))
+            .when(highlighted, |e| e.bg(t.hsla("bg.warning.tint")))
+            .child(div().w(px(96.)).flex_none().child(tx(key.to_string(), 12., 16., 400., ter, true)))
+            .child(div().flex_1().min_w_0().child(value));
+        for (k, lab, copy) in copies {
+            let g = group.clone();
+            row = row.child(
+                div()
+                    .id(("copy-field", k))
+                    .debug_selector(move || format!("copy-{lab}"))
+                    .role(Role::Button)
+                    .aria_label(format!("Copy {lab}"))
+                    .flex_none()
+                    .cursor_pointer()
+                    .opacity(0.)
+                    .group_hover(g, |s| s.opacity(1.))
+                    .child(crate::icons::icon("copy", 12., ter))
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    })),
+            );
+        }
+        row.into_any_element()
+    };
+    let mut grid = div().w_full().flex().flex_col().gap(px(6.));
+    let mut k = 0usize;
+    for f in p.identity.iter().chain(&p.lists) {
+        if f.display == "none" {
+            k += 1;
+            continue;
+        }
+        let colour = if f.highlighted { t.hsla("warning.text") } else { val };
+        let v = tx(f.display.clone(), 12., 16., 400., colour, true).into_any_element();
+        grid = grid.child(grid_row(f.label, v, vec![(k, f.label, f.copy.clone())], f.highlighted, cx));
+        k += 1;
+    }
+    if !p.received.is_empty() {
+        let n = p.received.len();
+        let mut line = div().flex().flex_wrap().child(tx(format!("{n} hop{} · ", if n == 1 { "" } else { "s" }), 12., 16., 400., val, true));
+        for (hk, h) in p.received.iter().enumerate().rev() {
+            let host = h.by_host.clone().unwrap_or_else(|| "?".into());
+            let detail = format!(
+                "{} {} {}",
+                host,
+                h.ip.clone().unwrap_or_default(),
+                h.delay_secs.map(|s| format!("+{s}s")).unwrap_or_default()
+            );
+            line = line.child(
+                div()
+                    .id(("hop-row", hk))
+                    .debug_selector(move || format!("hop-row-{hk}"))
+                    .role(Role::Label)
+                    .aria_label(detail)
+                    .when(h.slow, |e| e.bg(t.hsla("bg.warning.tint")))
+                    .child(tx(host, 12., 16., 400., if h.slow { t.hsla("warning.text") } else { val }, true)),
+            );
+            line = line.child(tx(" ← ", 12., 16., 400., val, true));
+        }
+        let origin = p.received.first().and_then(|h| h.ip.clone().or_else(|| h.from_host.clone())).unwrap_or_default();
+        line = line.child(tx(origin, 12., 16., 400., val, true));
+        grid = grid.child(grid_row("Received", line.into_any_element(), vec![], false, cx));
+    }
+    let fact = |l: &str| p.provider.iter().find(|f| f.label == l && f.display != "none");
+    let (labels, tid) = (fact("Labels"), fact("Provider thread ID"));
+    if labels.is_some() || tid.is_some() {
+        let mut parts = Vec::new();
+        if let Some(f) = tid {
+            parts.push(format!("threadId {}", f.display));
+        }
+        parts.push(format!("{n_msgs} message{}", if n_msgs == 1 { "" } else { "s" }));
+        if let Some(f) = labels {
+            parts.push(format!("gmail labels: {}", f.display));
+        }
+        let copies = [tid, labels].into_iter().flatten().enumerate().map(|(j, f)| (100 + j, f.label, f.copy.clone())).collect();
+        grid = grid.child(grid_row("Thread", tx(parts.join(" · "), 12., 16., 400., val, true).into_any_element(), copies, false, cx));
+    }
+    for (j, f) in p.provider.iter().enumerate() {
+        if f.display == "none" || f.label == "Labels" || f.label == "Provider thread ID" {
+            continue;
+        }
+        let v = tx(f.display.clone(), 12., 16., 400., val, true).into_any_element();
+        grid = grid.child(grid_row(f.label, v, vec![(200 + j, f.label, f.copy.clone())], false, cx));
+    }
+    d = d.child(grid);
+    if let Some(line) = msg_id.and_then(|id| crate::reader::classified_as(&id, class)) {
+        d = d.child(div().id("classified-as").debug_selector(|| "classified-as".into()).role(Role::Label).aria_label(line.clone()).child(tx(line, 12., 16., 400., sec, false)));
     }
     d.into_any_element()
 }

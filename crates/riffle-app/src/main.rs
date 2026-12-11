@@ -22,6 +22,8 @@ fn main() {
             let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());
             let mut shared = Shared::new(riffle_app::design_capture::mailbox(&req.scene), file.keymap.clone());
             shared.settings = settings;
+            shared.now_ms = riffle_app::design_capture::NOW;
+            shared.tz_offset_min = riffle_app::design_capture::TZ;
             let shared = Rc::new(RefCell::new(shared));
             app::init(cx, shared.clone());
             riffle_app::design_capture::run(cx, shared, req);
@@ -33,6 +35,8 @@ fn main() {
         let mut shared = Shared::new(fixture::demo(), file.keymap.clone());
         shared.keymap_issues = file.issues.clone();
         shared.settings = settings;
+        shared.live_clock = true;
+        shared.tz_offset_min = riffle_platform::clock::local_utc_offset_min();
         let shared = Rc::new(RefCell::new(shared));
         // Boot first: claims HumanCaller, takes writer.lock, starts sync (integration worker).
         let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());

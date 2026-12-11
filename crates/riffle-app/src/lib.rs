@@ -14,6 +14,7 @@ pub mod platform;
 pub mod spec;
 pub mod state;
 pub mod theme;
+pub mod timefmt;
 pub mod views;
 
 // Feature areas: one module each, registered in `areas::all`.

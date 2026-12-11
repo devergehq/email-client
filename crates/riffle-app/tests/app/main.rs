@@ -6,6 +6,7 @@
 mod accounts;
 mod attachments;
 mod compose;
+mod design_conformance;
 mod keymap;
 mod menus;
 mod privacy;

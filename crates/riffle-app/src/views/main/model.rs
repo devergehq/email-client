@@ -38,8 +38,14 @@ pub struct Shared {
     pub reduce_motion: bool,
     pub high_contrast: bool,
     pub default_mailto: bool,
-    /// Milliseconds since the epoch, for frecency.
+    /// Milliseconds since the epoch, for frecency, and for list times
+    /// when `live_clock` is off (tests and design captures).
     pub now_ms: i64,
+    /// Read the system clock for list times; off by default so tests and
+    /// design captures are deterministic.
+    pub live_clock: bool,
+    /// Minutes east of UTC, for list times.
+    pub tz_offset_min: i32,
 }
 
 impl Shared {
@@ -56,6 +62,17 @@ impl Shared {
             high_contrast: false,
             default_mailto: false,
             now_ms: 1_800_000_000_000,
+            live_clock: false,
+            tz_offset_min: 0,
+        }
+    }
+
+    /// "Now" for list times.
+    pub fn clock_ms(&self) -> i64 {
+        if self.live_clock {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(self.now_ms)
+        } else {
+            self.now_ms
         }
     }
 
