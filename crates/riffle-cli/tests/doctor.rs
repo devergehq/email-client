@@ -19,7 +19,7 @@ fn doctor(dir: &std::path::Path, socket: &std::path::Path) -> (bool, String) {
 #[cfg(target_os = "macos")]
 #[test]
 fn plt_23_doctor_prints_gpui_version_and_one_line_per_account() {
-    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
     std::fs::write(dir.path().join("riffle.db"), vec![0u8; 3 * 1024 * 1024]).unwrap();
     let socket = dir.path().join("mcp.sock");
     let platform = riffle_platform::host();
@@ -53,7 +53,7 @@ fn plt_23_doctor_prints_gpui_version_and_one_line_per_account() {
 
 #[test]
 fn plt_23_doctor_exits_0_when_riffle_is_not_running() {
-    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
     let (ok, out) = doctor(dir.path(), &dir.path().join("mcp.sock"));
     assert!(ok, "{out}");
     assert!(out.lines().any(|l| l.starts_with("gpui 0.3.")), "{out}");
@@ -66,7 +66,7 @@ fn plt_23_doctor_exits_0_when_riffle_is_not_running() {
 #[cfg(target_os = "macos")]
 #[test]
 fn plt_23_doctor_exits_0_when_the_app_never_answers() {
-    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
     let socket = dir.path().join("mcp.sock");
     let platform = riffle_platform::host();
     let listener = riffle_mcp::listen(platform.as_ref(), &socket).unwrap();

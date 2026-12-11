@@ -21,7 +21,7 @@ fn plt_03_mcp_status_round_trip_over_platform_socket() {
     use std::io::{BufRead, BufReader, Write};
     use riffle_mcp::status::{self, AccountStatus, StatusReport};
 
-    let dir = tempfile::Builder::new().prefix("rm").tempdir_in("/tmp").unwrap();
+    let dir = tempfile::Builder::new().prefix("rm").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
     let path = dir.path().join("mcp.sock");
     let platform = riffle_platform::host();
     let listener = riffle_mcp::listen(platform.as_ref(), &path).unwrap();
