@@ -197,6 +197,19 @@ impl Default for AddAccount {
     }
 }
 
+/// Where Riffle looks for a Google client JSON at launch (REQ-PRV-03, D128), in
+/// order: `RIFFLE_GOOGLE_CLIENT_JSON`, `google-client.json` in the support
+/// directory, then the git-ignored `config/google-client.json` in the source tree.
+pub fn google_client_file_candidates() -> Vec<std::path::PathBuf> {
+    let mut v = Vec::new();
+    if let Ok(p) = std::env::var("RIFFLE_GOOGLE_CLIENT_JSON") {
+        v.push(std::path::PathBuf::from(p));
+    }
+    v.push(crate::settings::support_dir().join("google-client.json"));
+    v.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/google-client.json"));
+    v
+}
+
 /// An id no configured account uses: `google-1`, `google-2`, …
 pub fn new_account_id(settings: &Settings) -> AccountId {
     let n = (1..).find(|n| settings.account(&format!("google-{n}")).is_none()).expect("unbounded");

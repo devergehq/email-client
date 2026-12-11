@@ -25,6 +25,12 @@ fn main() {
         let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
         // Compose: the HumanCaller for sends, the on-disk Outbox, the provider driver.
         riffle_app::compose::boot(cx, &shared, boot.human.take());
+        // A Google client JSON, when present, makes Add Account › Google go
+        // straight to sign-in (REQ-PRV-03, D128).
+        match riffle_sync::use_google_client_file(&riffle_app::accounts::google_client_file_candidates()) {
+            Some(p) => eprintln!("riffle: Google OAuth client from {}", p.display()),
+            None => eprintln!("riffle: no Google client file; Add Account asks for a client"),
+        }
         // Accounts: Google, the Keychain, the browser and the encrypted store
         // under writer.lock; configured accounts reconnect (REQ-PRV-29).
         if let Some(c) = riffle_app::accounts::production(boot.writer_lock.as_ref()) {

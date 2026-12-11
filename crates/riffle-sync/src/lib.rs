@@ -21,7 +21,7 @@ pub use engine::{is_rejection, AccountSync, ReauthOutcome, RejectedOp, SharedTxt
 /// The production DNS TXT source for local DKIM/DMARC verification (REQ-SEC-14).
 pub use riffle_mime::localauth::{SystemTxtSource, TxtSource};
 pub use google::{
-    google_account, google_account_parts, google_refresh_token_key, google_shared_client, remove_google_account, set_google_shared_client, AccessTokenError,
+    google_account, google_account_parts, google_refresh_token_key, google_shared_client, parse_google_client_json, remove_google_account, set_google_shared_client, use_google_client_file, AccessTokenError,
     BrowserOpener, GoogleAccessTokens, GoogleAccount, GoogleAccountError, GoogleAccountSpec, GoogleOrigin,
 };
 pub use status::{AccountStatus, Banner, BannerAction, SyncState};

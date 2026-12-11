@@ -117,11 +117,39 @@ pub fn google_account_parts(spec: GoogleAccountSpec) -> Result<GoogleAccount, Go
     Ok(GoogleAccount { provider, auth, tokens })
 }
 
-/// The Google OAuth client entered at the first Google account (REQ-PRV-32): every later
-/// Google account reuses it without asking. `None` until one is stored.
+/// The Google OAuth client every Google account uses (REQ-PRV-32): the one the user
+/// entered, if any, else the client read from a client file at launch (REQ-PRV-03,
+/// D128). `None` when neither exists: Add Google Account then shows the client step.
 pub fn google_shared_client(secrets: &dyn SecretStore) -> Option<(String, String)> {
     let reg = riffle_gmail::onboarding::GoogleClientRegistry::new(secrets);
-    reg.load(&riffle_gmail::onboarding::ClientRef(riffle_gmail::onboarding::shared_client_key())).map(|c| (c.client_id, c.client_secret))
+    reg.load(&riffle_gmail::onboarding::ClientRef(riffle_gmail::onboarding::shared_client_key()))
+        .map(|c| (c.client_id, c.client_secret))
+        .or_else(|| FILE_CLIENT.get().cloned())
+}
+
+static FILE_CLIENT: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// The client ID and secret in a client JSON downloaded from Google Cloud's
+/// Credentials page (`{"installed": {...}}` for a desktop client, or `{"web": {...}}`).
+pub fn parse_google_client_json(bytes: &[u8]) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let c = v.get("installed").or_else(|| v.get("web"))?;
+    let id = c.get("client_id")?.as_str()?.trim();
+    let secret = c.get("client_secret")?.as_str()?.trim();
+    GoogleOAuthClient::new(id, secret).ok().map(|c| (c.client_id, c.client_secret))
+}
+
+/// Read the first parseable client file in `candidates` and use it whenever no client
+/// is stored (REQ-PRV-03, D128). Call once at launch; returns the path used. The
+/// client is held in memory only: never written to the store or the Keychain.
+pub fn use_google_client_file(candidates: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    for p in candidates {
+        if let Some(c) = std::fs::read(p).ok().and_then(|b| parse_google_client_json(&b)) {
+            let _ = FILE_CLIENT.set(c);
+            return Some(p.clone());
+        }
+    }
+    None
 }
 
 /// Store the shared Google OAuth client (REQ-PRV-32).
