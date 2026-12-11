@@ -14,3 +14,11 @@ gpui_platform = { version = "0.3", features = ["font-kit"] }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The blob cache seals attachments with ruzstd and AES-GCM. Both are generic, so
+# their code is instantiated in riffle-store and compiled at riffle-store's own
+# opt-level, not the dependencies' level above. At 0, sealing 10 MB took ~2 s and
+# the attachment tests ~35 s; at 2 they take ~6 s for about a second more compile.
+# Debug assertions and overflow checks stay on (DEV-1476).
+[profile.dev.package.riffle-store]
+opt-level = 2
