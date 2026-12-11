@@ -719,18 +719,23 @@ async fn src_28_late_rows_keep_selection_and_backfill_the_range() {
     w.go(View::Search("x".into()));
     let mut s = e.start("x", 0).unwrap().unwrap();
     let mut selected = None;
+    // The selected row's place on screen when it was selected. It depends on
+    // which of a and b answered first: when b is first its rows are on screen,
+    // and a's rows arriving above them scroll to keep b's row in place.
+    let mut screen = 0isize;
     s.run(|m| {
         search::deliver(&mut w, "x", m);
         if selected.is_none() && m.accounts.values().filter(|s| s.answered).count() == 2 {
             w.cursor = 3; // the fourth row
             selected = w.focused_thread();
+            screen = w.cursor as isize - w.scroll_top as isize;
         }
     })
     .await;
     let sel = selected.expect("rows shown before the delayed account answered");
     assert_eq!(sel, ThreadId::new("b001"), "985 is the fourth row");
     assert_eq!(w.focused_thread(), Some(sel.clone()), "the same message stays selected");
-    assert_eq!(w.cursor as isize - w.scroll_top as isize, 3, "at the same screen position");
+    assert_eq!(w.cursor as isize - w.scroll_top as isize, screen, "at the same screen position");
     let shown: Vec<String> = w.rows().iter().map(|r| r.thread.to_string()).collect();
     assert_eq!(&shown[..6], &["c-new1", "a000", "c-new2", "b000", "a001", "b001"], "two rows inserted above it");
     let bottom = s.merge.watermark().unwrap();
