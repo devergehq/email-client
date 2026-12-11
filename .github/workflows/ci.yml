@@ -37,9 +37,9 @@ jobs:
       - name: Toolchain (rust-toolchain.toml)
         run: rustup show
       - name: Build
-        run: cargo build --workspace --features riffle-store/bundled-sqlite
+        run: cargo build --workspace --features riffle-store/windows-sqlcipher
       - name: Test non-UI crates
-        run: cargo test --workspace --exclude riffle-app --features riffle-store/bundled-sqlite --no-fail-fast
+        run: cargo test --workspace --exclude riffle-app --features riffle-store/windows-sqlcipher --no-fail-fast
 
   # REQ-PLT-03: riffle-mcp's tests run against the stub PlatformServices on Linux.
   linux-stub:

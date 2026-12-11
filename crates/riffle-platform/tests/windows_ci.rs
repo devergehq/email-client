@@ -33,8 +33,8 @@ fn plt_02_ci_has_windows_job_building_workspace_and_testing_non_ui_crates() {
     assert!(wf.contains("pull_request"), "runs on every pull request");
     let windows = job(&wf, "windows");
     assert!(windows.iter().any(|l| l.trim() == "runs-on: windows-latest"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace --features riffle-store/bundled-sqlite"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app --features riffle-store/bundled-sqlite --no-fail-fast"), "{windows:?}");
+    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace --features riffle-store/windows-sqlcipher"), "{windows:?}");
+    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app --features riffle-store/windows-sqlcipher --no-fail-fast"), "{windows:?}");
     let linux = job(&wf, "linux-stub");
     assert!(linux.iter().any(|l| l.contains("cargo test -p riffle-mcp")), "{linux:?}");
 }
@@ -53,7 +53,9 @@ fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
             "check", "--workspace", "--exclude", "riffle-app", "--all-targets",
             "--target", "x86_64-pc-windows-msvc", "--offline", "--quiet",
         ])
-        .env("CARGO_TARGET_DIR", root.join("target/windows-check"))
+        // On a Windows host a short target dir keeps stylo's build script
+        // under MAX_PATH; on the Mac it lives inside target/.
+        .env("CARGO_TARGET_DIR", if cfg!(windows) { std::env::temp_dir().join("rwc") } else { root.join("target/windows-check") })
         .current_dir(&root)
         .output()
         .unwrap();
