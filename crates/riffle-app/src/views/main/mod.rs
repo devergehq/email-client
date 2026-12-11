@@ -220,28 +220,17 @@ impl Render for MainView {
 }
 
 impl MainView {
-    fn button(&self, t: &Theme, id: &'static str, text: &str, cmd: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .role(Role::Button)
-            .aria_label(text.to_string())
-            .px(px(SPACING[2]))
-            .py(px(SPACING[1]))
-            .rounded(px(RADIUS_INPUT))
-            .hover(|s| s.bg(h(t, "bg.row.hover")))
-            .child(label(t, text.to_string(), "text.secondary", "font.ui"))
-            .on_click(cx.listener(move |this, _, window, cx| this.run(cmd, None, window, cx)))
-            .into_any_element()
-    }
-
-    /// The 52 pt band: Compose over the sidebar, view title, filter tokens,
-    /// search and Critical chip over the list, thread actions over the reader.
+    /// The 44 pt band, as the inbox design frame draws it (REQ-WIN-01, REQ-WIN-02,
+    /// D129): traffic lights over the sidebar; the view title and its scope over
+    /// the list; then search, Compose and Agents at the right end.
     fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.model;
         let mode = m.mode();
         let sidebar_w = m.layout.sidebar_drawn(m.width);
         let traffic = if m.full_screen { 0.0 } else { 80.0 };
+        let ui = t.font("font.ui").family;
+        let mono = t.font("font.mono").family;
+        let text = |s: String, color: Hsla, weight: f32| div().font_family(ui).text_size(px(13.)).line_height(px(16.)).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
         let mut bar = div()
             .id("toolbar")
             .debug_selector(|| "toolbar".into())
@@ -251,41 +240,31 @@ impl MainView {
             .flex_none()
             .flex()
             .items_center()
-            .bg(h(t, "bg.toolbar"))
+            .gap(px(16.))
+            .pr(px(16.))
+            .bg(h(t, "bg.sidebar"))
             .border_b_1()
             .border_color(h(t, "border.subtle"));
+        // The title starts over the list column: the sidebar (and its divider) or
+        // the traffic lights, whichever is wider.
+        let lead = if m.kind == WindowKind::Viewer && mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w + DIVIDER_HIT } else { sidebar_w.max(traffic) };
+        bar = bar.child(div().w(px(lead.max(traffic))).flex_none());
+        let mut title = div().id("list-segment").debug_selector(|| "list-segment".into()).flex_1().min_w_0().flex().items_center().gap(px(8.));
         if m.kind == WindowKind::Viewer {
-            // Segments sit over their columns, dividers included, so the
-            // thread actions line up with the reader's left edge (REQ-WIN-02).
-            let column_w = if mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w + DIVIDER_HIT } else { sidebar_w };
-            let compose_w = if mode == Mode::Stacked { traffic + 60.0 } else { column_w.max(traffic + 60.0) };
-            bar = bar.child(
-                div()
-                    .w(px(compose_w))
-                    .flex_none()
-                    .flex()
-                    .justify_end()
-                    .pr(px(SPACING[2]))
-                    .child(self.button(t, "compose", "Compose", "riffle.compose", cx)),
-            );
-            let mut seg = div()
-                .id("list-segment")
-                .debug_selector(|| "list-segment".into())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(SPACING[2]))
-                .px(px(SPACING[3]));
-            seg = if mode == Mode::Stacked { seg.flex_1() } else { seg.w(px(m.layout.list_width + DIVIDER_HIT)) };
-            seg = seg.child(label(t, m.view.title(), "text.primary", "font.ui.emphasis"));
-            for (i, (tok, color)) in m.filter_tokens().into_iter().enumerate() {
-                seg = seg.child(
+            title = title.child(div().debug_selector(|| "view-title".into()).child(text(m.view.title(), h(t, "text.primary"), 600.0)));
+            let tokens = m.filter_tokens();
+            if tokens.is_empty() {
+                title = title.child(text("All accounts".into(), h(t, "text.tertiary"), 400.0));
+            }
+            for (i, (tok, color)) in tokens.into_iter().enumerate() {
+                title = title.child(
                     div()
                         .id(("filter-token", i))
                         .debug_selector(|| "filter-token".into())
                         .role(Role::Button)
                         .aria_label(format!("Account filter {tok}, clear"))
                         .flex()
+                        .items_center()
                         .gap(px(SPACING[1]))
                         .px(px(SPACING[1]))
                         .rounded(px(RADIUS_CHIP))
@@ -298,61 +277,49 @@ impl MainView {
                         })),
                 );
             }
-            let search_text = if m.search.text.is_empty() { "Search".to_string() } else { m.search.text.clone() };
-            seg = seg.child(
+        }
+        bar = bar.child(title);
+        if m.kind == WindowKind::Viewer {
+            let empty = m.search.text.is_empty();
+            let search_text = if empty { "Search all accounts".to_string() } else { m.search.text.clone() };
+            bar = bar.child(
                 div()
                     .id("search")
                     .debug_selector(|| "search".into())
                     .role(Role::SearchInput)
                     .aria_label("Search mail")
-                    .flex_1()
-                    .px(px(SPACING[2]))
-                    .py(px(SPACING[1]))
-                    .rounded(px(RADIUS_INPUT))
-                    .bg(h(t, "bg.badge"))
+                    .w(px(320.))
+                    .h(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .rounded(px(7.))
+                    .bg(h(t, "bg.row.hover"))
                     .when(m.focus == Pane::Search, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
-                    .child(label(t, search_text, if m.search.text.is_empty() { "text.tertiary" } else { "text.primary" }, "font.ui"))
+                    .child(crate::icons::icon("search", 14.0, h(t, "text.tertiary")))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(text(search_text, h(t, if empty { "text.tertiary" } else { "text.primary" }), 400.0)))
+                    .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child("/"))
                     .on_click(cx.listener(|this, _, window, cx| this.run("riffle.search", None, window, cx))),
             );
-            let n = m.critical_count();
-            if n > 0 {
-                seg = seg.child(
-                    div()
-                        .id("critical-chip")
-                        .debug_selector(|| "critical-chip".into())
-                        .role(Role::Button)
-                        .aria_label(format!("{n} Critical"))
-                        .px(px(SPACING[2]))
-                        .rounded(px(RADIUS_CHIP))
-                        .bg(h(t, "bg.critical.tint"))
-                        .child(label(t, n.to_string(), "critical.text", "font.footer"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.model.click_critical_chip();
-                            this.after_change(window, cx);
-                        })),
-                );
-            }
-            bar = bar.child(seg);
-        } else {
-            bar = bar.child(div().w(px(traffic)).flex_none());
         }
-        if mode != Mode::Stacked || m.stacked_open || m.kind != WindowKind::Viewer {
-            bar = bar.child(
-                div()
-                    .id("thread-actions")
-                    .debug_selector(|| "thread-actions".into())
-                    .flex()
-                    .gap(px(SPACING[1]))
-                    .pl(px(SPACING[3]))
-                    .child(self.button(t, "act-done", "Done", "riffle.done", cx))
-                    .child(self.button(t, "act-reply", "Reply", "riffle.reply", cx))
-                    .child(self.button(t, "act-reply-all", "Reply All", "riffle.reply_all", cx))
-                    .child(self.button(t, "act-forward", "Forward", "riffle.forward", cx))
-                    .child(self.button(t, "act-star", "Star", "riffle.star", cx)),
-            );
-        }
+        let icon_button = |id: &'static str, icon: &'static str, aria: &'static str, cmd: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .role(Role::Button)
+                .aria_label(aria)
+                .p(px(4.))
+                .rounded(px(6.))
+                .hover(|d| d.bg(h(t, "bg.row.hover")))
+                .child(crate::icons::icon(icon, 16.0, h(t, "text.secondary")))
+                .on_click(cx.listener(move |this, _, window, cx| this.run(cmd, None, window, cx)))
+        };
+        bar = bar.child(icon_button("compose", "square-pen", "Compose", "riffle.compose", cx));
+        bar = bar.child(icon_button("agents", "bot", "Agent activity", "riffle.window.agent_activity", cx));
         if m.shared.borrow().mailbox.agents_paused {
-            bar = bar.child(div().ml_auto().pr(px(SPACING[4])).id("agents-paused").debug_selector(|| "agents-paused".into()).role(Role::Status).aria_label("Agents paused").child(label(t, "Agents paused", "warning.text", "font.footer")));
+            bar = bar.child(div().id("agents-paused").debug_selector(|| "agents-paused".into()).role(Role::Status).aria_label("Agents paused").child(label(t, "Agents paused", "warning.text", "font.footer")));
         }
         bar.into_any_element()
     }
@@ -575,7 +542,23 @@ impl MainView {
             }
             if !rail {
                 if let Some(c) = crit {
-                    row = row.child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(text(c.to_string(), h(t, "critical.text"), 12.0, 400.0)));
+                    // The Critical chip (REQ-WIN-03, D129): the count on the Inbox row.
+                    row = row.child(
+                        div()
+                            .id("critical-chip")
+                            .debug_selector(|| "critical-chip".into())
+                            .role(Role::Button)
+                            .aria_label(format!("{c} Critical"))
+                            .px(px(5.))
+                            .rounded(px(RADIUS_CHIP))
+                            .bg(h(t, "bg.critical.tint"))
+                            .child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(text(c.to_string(), h(t, "critical.text"), 12.0, 400.0)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.model.click_critical_chip();
+                                this.after_change(window, cx);
+                            })),
+                    );
                 }
                 if let Some(n) = count {
                     let color = if selected { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };

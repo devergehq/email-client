@@ -178,7 +178,7 @@ fn app_09_density_heights_and_fixed_toolbar() {
         t.density = d;
         let m = t.metrics();
         rows.push(m.list_row_height);
-        assert_eq!(m.toolbar_height, 52.0);
+        assert_eq!(m.toolbar_height, 44.0);
     }
     assert_eq!(rows, vec![32.0, 56.0, 76.0]);
     assert_eq!(Theme::default().density, Density::Comfortable);

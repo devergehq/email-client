@@ -169,7 +169,7 @@ pub struct TypeToken {
     pub weight: u16,
 }
 
-pub const TOOLBAR_HEIGHT: f32 = 52.0;
+pub const TOOLBAR_HEIGHT: f32 = 44.0;
 pub const BASE_FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZE_RANGE: (f32, f32) = (11.0, 18.0);
 pub const SPACING: [f32; 8] = [2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0];

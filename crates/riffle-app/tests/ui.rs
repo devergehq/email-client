@@ -28,47 +28,48 @@ fn x(b: gpui::Bounds<gpui::Pixels>) -> f32 {
 }
 
 #[gpui::test]
-fn win_01_toolbar_band_is_52pt_in_every_density(cx: &mut TestAppContext) {
+fn win_01_toolbar_band_is_44pt_in_every_density(cx: &mut TestAppContext) {
     let (_view, vcx, shared) = open(cx, fixture::demo());
     for d in Density::ALL {
         shared.borrow_mut().settings.density = d;
         vcx.update(|w, _| w.refresh());
         vcx.run_until_parked();
         let tb = vcx.debug_bounds("toolbar").expect("toolbar drawn");
-        assert_eq!(f32::from(tb.size.height), 52.0, "{d:?}");
+        assert_eq!(f32::from(tb.size.height), 44.0, "{d:?}");
         assert_eq!(f32::from(tb.origin.y), 0.0, "no separate title strip above the band");
     }
     let opts = app::window_options(WindowKind::Viewer, gpui::Bounds::default());
     let tl = opts.titlebar.unwrap();
     assert!(tl.appears_transparent, "unified titlebar");
     let centre = f32::from(tl.traffic_light_position.unwrap().y) + app::TRAFFIC_LIGHT_SIZE / 2.0;
-    assert!((centre - 26.0).abs() <= 1.0, "{centre}");
+    assert!((centre - 22.0).abs() <= 1.0, "{centre}");
 }
 
 #[gpui::test]
-fn win_02_toolbar_segments_follow_columns(cx: &mut TestAppContext) {
+fn win_02_toolbar_title_over_list_and_actions_at_the_right(cx: &mut TestAppContext) {
     let (view, vcx, _) = open(cx, fixture::demo());
-    let search0 = x(vcx.debug_bounds("search").unwrap());
-    let actions = x(vcx.debug_bounds("thread-actions").unwrap());
-    let reader = x(vcx.debug_bounds("reader").unwrap());
-    assert!((actions - reader).abs() < 1.0, "actions {actions} reader {reader}");
-    // Resize the sidebar: the search field moves with the list segment.
+    vcx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(944.)));
+    vcx.run_until_parked();
+    let title0 = x(vcx.debug_bounds("view-title").unwrap());
+    let list0 = x(vcx.debug_bounds("list").unwrap());
+    assert!(title0 >= list0 && title0 - list0 <= 24.0, "title {title0} sits over the list {list0}");
+    // Search, then Compose, then Agents, at the right end; no thread action buttons.
+    let search = vcx.debug_bounds("search").unwrap();
+    let compose = vcx.debug_bounds("compose").unwrap();
+    let agents = vcx.debug_bounds("agents").unwrap();
+    assert_eq!(f32::from(search.size.width), 320.0);
+    assert!(x(search) < x(compose) && x(compose) < x(agents), "search, compose, agents in order");
+    assert!(1440.0 - (x(agents) + f32::from(agents.size.width)) <= 24.0, "agents at the right edge");
+    assert!(vcx.debug_bounds("thread-actions").is_none());
+    // Resize the sidebar: the title moves with the list column; search stays at the right.
     view.update(vcx, |v, cx| {
         v.model.layout.set_width(riffle_app::state::layout::Column::Sidebar, 300.0);
         cx.notify();
     });
     vcx.run_until_parked();
-    let search1 = x(vcx.debug_bounds("search").unwrap());
-    assert!((search1 - search0 - 68.0).abs() < 1.0, "{search0} -> {search1}");
-    // Resize the list: the actions stay on the reader's left edge.
-    view.update(vcx, |v, cx| {
-        v.model.layout.set_width(riffle_app::state::layout::Column::List, 480.0);
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    let actions = x(vcx.debug_bounds("thread-actions").unwrap());
-    let reader = x(vcx.debug_bounds("reader").unwrap());
-    assert!((actions - reader).abs() < 1.0, "actions {actions} reader {reader}");
+    let title1 = x(vcx.debug_bounds("view-title").unwrap());
+    assert!((title1 - title0 - 76.0).abs() < 1.0, "{title0} -> {title1}");
+    assert_eq!(x(vcx.debug_bounds("search").unwrap()), x(search));
 }
 
 #[gpui::test]
@@ -85,7 +86,7 @@ fn win_04_divider_drag_clamps_and_double_click_resets(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let c = vcx.debug_bounds("divider-sidebar").unwrap().center();
     vcx.simulate_event(MouseDownEvent { button: MouseButton::Left, position: c, modifiers: Modifiers::default(), click_count: 2, first_mouse: false });
-    assert_eq!(view.read_with(vcx, |v, _| v.model.layout.sidebar_width), 232.0);
+    assert_eq!(view.read_with(vcx, |v, _| v.model.layout.sidebar_width), 224.0);
 }
 
 #[gpui::test]

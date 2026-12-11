@@ -225,14 +225,14 @@ Values at the 13 pt base; each scales by `f` except `toolbar.height`.
 | `list.row.height` | 32 pt (one line: sender · subject · snippet) | 56 pt (two lines) | 76 pt (three lines) |
 | `list.row.padding.x` | 12 | 16 | 20 |
 | `sidebar.row.height` | 24 | 28 | 32 |
-| `toolbar.height` | 52 (fixed) | 52 (fixed) | 52 (fixed) |
+| `toolbar.height` | 44 (fixed) | 44 (fixed) | 44 (fixed) |
 | `footer.height` | 24 | 28 | 28 |
 | `reader.padding.x` | 24 | 32 | 40 |
 | Snippet lines | 0 (inline after subject) | 1 | 2 |
 
 Example at 18 pt (`f` = 1.385): Comfortable rows are 78 pt, Compact 44 pt, Roomy 105 pt; the Comfortable subject is 18 / 25 pt and the snippet 17 / 22 pt, so the two lines take 47 pt inside a 78 pt row.
 
-The toolbar is 52 pt in every density (D96): GPUI takes `traffic_light_position` from `WindowOptions` only at window creation, so a toolbar that changed height with density would leave the traffic lights off-centre until the window was recreated. Snippet lines are fixed per density; there is no separate snippet control (SET), because a free value would break the fixed row heights that list virtualisation relies on.
+The toolbar is 44 pt in every density (D96, D129): GPUI takes `traffic_light_position` from `WindowOptions` only at window creation, so a toolbar that changed height with density would leave the traffic lights off-centre until the window was recreated. Snippet lines are fixed per density; there is no separate snippet control (SET), because a free value would break the fixed row heights that list virtualisation relies on.
 
 Compact matches Superhuman's dense list; Comfortable matches Mimestream; Roomy matches Apple Mail's classic layout.
 
@@ -281,7 +281,7 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
 | Critical colour | Red is reserved for Critical, errors and destructive buttons, defined as a numeric hue band | Orange for Critical (reads as "warning"); a colour per class (four competing colours make the list noisy, against *calm*) |
 | Account palette | Eight colours chosen by script to clear the accent and critical limits; no blue, no orange | The old palette (Blue matched the accent; Orange sat in the red family) |
 | Account limit | ΔE00 ≥ 20 against Riffle Blue, ≥ 10 against the seven alternatives (D97) | ≥ 20 against all eight sets: no eight-colour palette satisfies it (script search) |
-| Toolbar height | 52 pt in every density (D96) | 44 pt in Compact: the traffic lights cannot be moved after window creation in GPUI |
+| Toolbar height | 44 pt in every density (D96, D129) | 44 pt in Compact: the traffic lights cannot be moved after window creation in GPUI |
 | Text size | One factor scales type and every density height | Fixed row heights with scaling type (text overflows at 18 pt) |
 | Zoom | Reader and compose content only, per window | A second global factor (two controls for one effect) |
 | Font | System UI font via the OS | Bundled Inter (looks non-native on macOS, and Mimestream and Apple Mail use SF); a bundled serif body (personal taste, offered as an option instead) |
@@ -318,7 +318,7 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
 - **REQ-APP-08** Each account has an auto-assigned colour from the eight-colour palette, in the listed order, plus a 2–4 character short label shown beside every account marker.
   Acceptance: Adding three accounts assigns Cyan, Ochre and Orchid; every unified-list row shows the dot and the short label, and the label's tooltip shows the full address.
 - **REQ-APP-09** Three density modes (Compact, Comfortable, Roomy) set row, sidebar and footer heights to the density table's values multiplied by the text-size factor, keep the toolbar at 52 pt, and Comfortable is the default.
-  Acceptance: At 13 pt, switching density measures list rows of 32, 56 and 76 pt and a 52 pt toolbar each time; at 18 pt, Comfortable rows measure 78 pt and the subject and snippet lines are not clipped.
+  Acceptance: At 13 pt, switching density measures list rows of 32, 56 and 76 pt and a 44 pt toolbar each time; at 18 pt, Comfortable rows measure 78 pt and the subject and snippet lines are not clipped.
 - **REQ-APP-10** UI text uses the OS system UI font (SF Pro on macOS, Segoe UI Variable on Windows), and headers, raw source and Message-IDs use the monospace token.
   Acceptance: Inspecting the font of a list row returns the system UI family, and the raw-source view returns SF Mono (or Menlo when SF Mono is absent).
 - **REQ-APP-11** The base font size is adjustable from 11 to 18 pt and scales every typography token proportionally.

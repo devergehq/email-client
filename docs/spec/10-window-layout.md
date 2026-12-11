@@ -19,7 +19,7 @@ The sidebar lists 03's views in 03's order and with 03's names; 10 adds no view 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
-│ ● ● ●   [✎]        │ Inbox · 12  DEV ×  [⌕ Search mail  /]  ▲ 2 │ ✓ ☆ ⏰ ↩ ↩↩ ↪ ⋯ ⓘ │ 52 pt unified toolbar
+│ ● ● ●              │ Important  All accounts      [⌕ Search all accounts  /]  ✎  🤖 │ 44 pt unified toolbar
 ├────────────────────┼─────────────────────────────────────────┼───────────────────┤
 │ Inbox           12 │ ▲ CRITICAL (2)                           │ Contract for sig… │
 │   Important      7 │ ▍● DEV  DocuSign   Contract to sign      │ Acme Legal <…>    │
@@ -42,7 +42,7 @@ The sidebar lists 03's views in 03's order and with 03's names; 10 adds no view 
 ├────────────────────┴─────────────────────────────────────────┴───────────────────┤
 │ E Done  S Star  R Reply  J/K Move  H Headers  ⌘K Commands   │ ⟳ 30 s · Bob: 3 labelled │ 28 pt footer
 └──────────────────────────────────────────────────────────────────────────────────┘
-   sidebar 232 pt          list 400 pt                         reader flexible
+   sidebar 224 pt          list 600 pt                         reader flexible
 ```
 
 ### Sidebar contents
@@ -58,13 +58,11 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 
 ## Window chrome
 
-- **Unified titlebar and toolbar.** A single 52 pt band in every density (13 keeps `toolbar.height` at 52 pt in Compact, Comfortable and Roomy, D96); there is no separate title strip. In GPUI this is `TitlebarOptions { appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }`, which centres the traffic lights in the band (as Mimestream and Apple Mail do on macOS 14 and later). GPUI reads `traffic_light_position` only when a window is created, which is why the band height never changes with density or text size.
-- **The toolbar is segmented by pane.** Each segment sits over the column it acts on (Apple's guidance for split views):
-  - **Sidebar segment:** traffic lights, then the Compose button (`✎`, ⌘N).
-  - **List segment:** view title with count, the account filter token when a filter is active, the search field (`riffle.search`, `/` in 09), and the Critical chip.
+- **Unified titlebar and toolbar.** A single 44 pt band in every density, as the inbox design frame draws it (13 keeps `toolbar.height` at 44 pt in Compact, Comfortable and Roomy, D96, D129); there is no separate title strip. In GPUI this is `TitlebarOptions { appears_transparent: true, traffic_light_position: Some(point(px(16.), px(15.))) }`, which centres the traffic lights in the band (as Mimestream and Apple Mail do on macOS 14 and later). GPUI reads `traffic_light_position` only when a window is created, which is why the band height never changes with density or text size.
+- **The toolbar follows the inbox design frame (D129).** Traffic lights sit over the sidebar; the view title and its scope ("All accounts", or the account filter token) start over the list column and move with it; the right end holds the 320 pt search field (`riffle.search`, `/` in 09), then Compose (`square-pen` icon, ⌘N) and Agent activity (`bot` icon). Thread actions are not toolbar buttons: the footer's key chips, the Message menu and the keys carry them.
+  - **Title and scope:** the view title, then "All accounts" or the account filter token when a filter is active.
     - **Account filter token.** When the view is filtered to one account it shows that account's short label in a `bg.badge` token with its colour dot and a `×` button, beside the view title (for example `Inbox · 12  ● DEV ×`). A filter to a subset of accounts shows the labels joined by `+` (`● DEV + ● ME ×`). Clicking `×` clears the filter, as `riffle.account.all` (`Cmd-0` in 09) does. Hovering the token shows the full addresses.
-    - **Critical chip** (`chip.critical` in 13: `critical.text` count on `bg.critical.tint`, not a solid red fill). It shows the number of unhandled Critical threads across every view and account, and is hidden when the number is zero. Clicking it shows the Critical band (03): in an inbox view (Inbox, Important, Other and its sub-views, Screener) the list scrolls to the top and focus moves to the band's first row; in any other view (Starred, Snoozed, Muted, Screened Out, a label or a search) Riffle switches to Inbox, keeping the account filter, and focuses the band's first row. There is no separate Critical view (03 rejects a Critical tab).
-  - **Reader segment:** Done, Star, Snooze (hidden until snooze ships), Reply, Reply All, Forward, More (`⋯`), and Metadata (`ⓘ`, `H`).
+    - **Critical chip** (`chip.critical` in 13: `critical.text` count on `bg.critical.tint`, not a solid red fill), drawn as the Critical count on the sidebar's Inbox row (D129). It shows the number of unhandled Critical threads across every view and account, and is hidden when the number is zero. Clicking it shows the Critical band (03): in an inbox view (Inbox, Important, Other and its sub-views, Screener) the list scrolls to the top and focus moves to the band's first row; in any other view (Starred, Snoozed, Muted, Screened Out, a label or a search) Riffle switches to Inbox, keeping the account filter, and focuses the band's first row. There is no separate Critical view (03 rejects a Critical tab).
 - **The window title** (VoiceOver, Window menu, Mission Control) is `<View> — Riffle`, for example `Inbox — Riffle`. With an account filter it is `<View> · <labels> — Riffle`, for example `Inbox · DEV — Riffle` or `Inbox · DEV + ME — Riffle`. A thread window uses the subject.
 - **Dragging:** every empty toolbar region drags the window; double-click follows the system "double-click title bar to" setting (zoom or minimise).
 
@@ -72,14 +70,14 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 
 | Column | Default | Min | Max | Collapsible | Notes |
 |---|---|---|---|---|---|
-| Sidebar | 232 pt | 180 pt | 320 pt | Yes (`riffle.view.sidebar`, `Ctrl-Cmd-S` in 09) | Views, Agent Drafts, Searches, then accounts with per-account folders/labels on disclosure |
-| List | 400 pt | 300 pt | 600 pt | No | Virtualised; row height from APP density |
+| Sidebar | 224 pt | 180 pt | 320 pt | Yes (`riffle.view.sidebar`, `Ctrl-Cmd-S` in 09) | Views, Agent Drafts, Searches, then accounts with per-account folders/labels on disclosure |
+| List | 600 pt | 300 pt | 720 pt | No | Virtualised; row height from APP density |
 | Reader | flexible | 420 pt | none | Yes (`View › Reader › Off`) | Message body capped at 720 pt readable width, centred |
 
 - Dividers are 1 pt `border.subtle` hairlines with an 8 pt invisible hit area. The pointer becomes a resize cursor. Double-clicking a divider restores that column's default width.
 - Column widths persist per window and are restored at launch.
 - **Narrowing the window** is handled in order:
-  1. Below 232 + 400 + 420 + 2 = 1054 pt, the sidebar auto-collapses into a 52 pt icon rail (view icons with counts as badges).
+  1. Below 224 + 600 + 420 + 2 = 1246 pt, the sidebar auto-collapses into a 52 pt icon rail (view icons with counts as badges).
   2. Below 52 + 300 + 420 = 772 pt, the layout switches to **stacked mode**: one pane at a time, as in Superhuman's list → thread. `Enter` opens and `Esc` goes back.
   3. Widening the window reverses each step. The person's explicit collapse choices are remembered separately from the automatic ones.
 - **Reader position:** Right (default), Below (list on top at 40 %, reader below, for portrait or narrow displays), or Off (stacked mode at any width).
@@ -158,7 +156,7 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Default layout | Three-pane, with the reader collapsible to Superhuman stacked mode | Superhuman stacked only (wastes a wide display for skim-reading machine mail); three-pane only (loses the focused mode Patrick is used to) |
-| Titlebar | Unified 52 pt toolbar with inset traffic lights, the same height in every density (D96) | Standard titlebar plus a separate toolbar (costs 28 pt and looks dated); fully custom chrome with drawn traffic lights (non-native, and breaks window tiling and full-screen behaviour) |
+| Titlebar | Unified 44 pt toolbar with inset traffic lights, the same height in every density (D96) | Standard titlebar plus a separate toolbar (costs 28 pt and looks dated); fully custom chrome with drawn traffic lights (non-native, and breaks window tiling and full-screen behaviour) |
 | Tabs | None; multiple windows instead | Native NSWindow tabs (GPUI does not expose a tab bar API, a tab per mailbox duplicates the sidebar, and threads are short-lived); in-app browser-style tabs (Superhuman has none, and it adds a second navigation model next to views) |
 | Compose for new mail | Separate window | Inline-only like Superhuman (you cannot read and write at once on a large display); a sheet (modal, blocks triage) |
 | Compose for replies | Inline, with pop-out | Always a window (loses thread context, more windows to manage) |
@@ -179,22 +177,22 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
   - Blitz avoids the problem entirely if the spike selects it.
 - **Window frame autosave across multiple displays** can restore a window off-screen. Overcome: on restore, any frame not at least 50 % on a connected screen is moved to the main screen at its default size.
 - **Full-screen apps cannot show a second window in the same Space** the way Riffle needs for compose. Overcome: compose and thread views become in-window card overlays in full screen.
-- **Window chrome cannot follow density at runtime.** GPUI fixes `traffic_light_position` at window creation. Overcome: the toolbar band is 52 pt in every density, so nothing needs to move (D96).
-- **Windows has no unified titlebar API.** Overcome: on Windows, GPUI draws the 52 pt band itself, with the caption buttons on the right and the menu button on the left (see MNU Windows mapping). The column layout is identical.
+- **Window chrome cannot follow density at runtime.** GPUI fixes `traffic_light_position` at window creation. Overcome: the toolbar band is 44 pt in every density, so nothing needs to move (D96).
+- **Windows has no unified titlebar API.** Overcome: on Windows, GPUI draws the 44 pt band itself, with the caption buttons on the right and the menu button on the left (see MNU Windows mapping). The column layout is identical.
 
 ## Requirements
 
-- **REQ-WIN-01** The main window uses a single unified titlebar/toolbar band 52 pt tall in every density, with the traffic lights vertically centred in it.
-  Acceptance: In Compact, Comfortable and Roomy, a screenshot of the main window shows no separate title strip, the band measures 52 pt, and the traffic lights' centre lies 26 ± 1 pt from the top edge; switching density at runtime leaves both unchanged.
-- **REQ-WIN-02** Toolbar controls are grouped over the column they act on: Compose over the sidebar; view title, search field and Critical chip over the list; thread actions over the reader.
-  Acceptance: Resizing the list column moves the search field with the list segment, and the thread action buttons stay aligned to the reader's left edge.
+- **REQ-WIN-01** The main window uses a single unified titlebar/toolbar band 44 pt tall in every density, with the traffic lights vertically centred in it.
+  Acceptance: In Compact, Comfortable and Roomy, a screenshot of the main window shows no separate title strip, the band measures 44 pt, and the traffic lights' centre lies 22 ± 1 pt from the top edge; switching density at runtime leaves both unchanged.
+- **REQ-WIN-02** The toolbar matches the inbox design frame (D129): the view title and its scope start over the list column; the 320 pt search field, Compose and Agent activity sit in that order at the right end; there are no thread action buttons in the toolbar.
+  Acceptance: At 1440 pt the view title starts within 24 pt of the list's left edge, search (320 pt wide), Compose and Agents appear left to right with Agents within 24 pt of the right edge, and no thread action group is drawn; widening the sidebar by 76 pt moves the title 76 pt and leaves the search field in place.
 - **REQ-WIN-03** The Critical chip shows the count of unhandled Critical-class threads across every view and account, and clicking it shows the Critical band: in an inbox view it scrolls to the band and focuses its first row; from any other view it switches to Inbox and does the same.
-  Acceptance: With 2 Critical threads and Other › Marketing scrolled down, the toolbar chip reads "2" in `critical.text` on `bg.critical.tint`; clicking it scrolls Marketing's list to the top with focus on the first Critical row. From Starred, clicking it opens Inbox with focus on the first Critical row.
+  Acceptance: With 2 Critical threads and Other › Marketing scrolled down, the Critical chip on the sidebar's Inbox row reads "2" in `critical.text` on `bg.critical.tint`; clicking it scrolls Marketing's list to the top with focus on the first Critical row. From Starred, clicking it opens Inbox with focus on the first Critical row.
 - **REQ-WIN-04** Sidebar, list and reader columns use the default, minimum and maximum widths in the column table, resize by dragging the divider, and reset to the default on divider double-click.
-  Acceptance: Dragging the sidebar divider stops at 180 pt and 320 pt; double-clicking it returns the sidebar to 232 pt.
+  Acceptance: Dragging the sidebar divider stops at 180 pt and 320 pt; double-clicking it returns the sidebar to 224 pt.
 - **REQ-WIN-05** Column widths, collapse state and reader position persist per window across relaunch.
   Acceptance: Set the list to 480 pt and the reader to Below, quit, relaunch: the same window reopens with list 480 pt and the reader below.
-- **REQ-WIN-06** Narrowing the window collapses the sidebar to an icon rail below 1054 pt and switches to stacked single-pane mode below 772 pt, reversing as the window widens.
+- **REQ-WIN-06** Narrowing the window collapses the sidebar to an icon rail below 1246 pt and switches to stacked single-pane mode below 772 pt, reversing as the window widens.
   Acceptance: Resizing from 1300 to 1000 pt shows the icon rail; resizing to 700 pt shows stacked mode, where `Enter` opens the thread full-width and `Esc` returns to the list.
 - **REQ-WIN-07** The main window cannot be resized below 640 × 480 pt, compose windows below 520 × 400 pt, and thread windows below 480 × 400 pt.
   Acceptance: Dragging each window's corner inward stops at exactly those dimensions.
@@ -236,7 +234,7 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
 | File | What 10 needs |
 |---|---|
 | 09 | Done in 09's final table: `riffle.open_in_window` (`Alt-Enter`), `riffle.window.new_viewer` (`Cmd-Alt-N`), `riffle.view.shortcut_bar` (`Cmd-Alt-/`), pane focus on `Ctrl-Tab` / `Ctrl-Shift-Tab`, and a go-to chord for every inbox view. Still open: 09 has no command for Screened Out (`riffle.go_to.screened_out`), so that view opens from the sidebar and the palette only. |
-| 13 | Done in this revision: `toolbar.height` 52 pt in every density (D96); `chip.critical`, `banner.critical`, `banner.warning`. |
+| 13 | Done in this revision: `toolbar.height` 44 pt in every density (D96, D129); `chip.critical`, `banner.critical`, `banner.warning`. |
 
 ## References
 
