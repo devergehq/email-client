@@ -1,6 +1,6 @@
 # Riffle CI (14-platform-architecture). Required checks on `master`: macos, linux-stub.
-# Riffle is macOS-only for now (D131): no Windows job. The macos job's tests still
-# type-check every non-UI crate for x86_64-pc-windows-msvc (REQ-PLT-02).
+# Riffle is macOS-only for now (D131): no Windows job. The Windows type-check
+# (REQ-PLT-02) runs locally only; its test skips when CI is set (D132).
 # Never-send graph (REQ-PLT-24) and dependency rules run inside `cargo test` (riffle-mcp
 # tests/never_send.rs), so every job that runs the tests enforces them.
 name: ci

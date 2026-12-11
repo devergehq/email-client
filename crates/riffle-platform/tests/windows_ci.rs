@@ -43,6 +43,13 @@ fn plt_02_ci_is_macos_with_windows_type_check_and_no_windows_job() {
 
 #[test]
 fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
+    // Local only (D132): a cold check for the Windows target cost CI ~4 min
+    // for a platform Riffle does not ship. GitHub sets CI=true; on the Mac
+    // (cargo test, scripts/m1-check.sh) the check runs in full.
+    if std::env::var_os("CI").is_some() {
+        eprintln!("plt_02: Windows type-check skipped on CI (D132); run it locally");
+        return;
+    }
     let root = root();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(&root).output().unwrap();
     let sysroot = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim());
