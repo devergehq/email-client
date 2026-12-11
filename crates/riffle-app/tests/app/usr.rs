@@ -230,7 +230,7 @@ fn usr_07_footer_hints_follow_focus_and_are_never_empty() {
     let mut seen: Vec<(String, Vec<String>)> = Vec::new();
     let mut check = |m: &WindowModel, label: &str| {
         let h = m.footer_hints();
-        assert!((4..=7).contains(&h.len()), "{label} ({}): {h:?}", m.context());
+        assert!((4..=9).contains(&h.len()), "{label} ({}): {h:?}", m.context());
         assert!(h.iter().all(|x| !x.trim().is_empty()));
         seen.push((label.to_string(), h));
     };
@@ -263,7 +263,7 @@ fn usr_07_footer_hints_follow_focus_and_are_never_empty() {
     assert_eq!(m.focus, Pane::Search);
     let only = |m: &WindowModel, what: &str| {
         let h = m.footer_hints();
-        assert!(!h.is_empty() && h.len() <= 7, "{what}: {h:?}");
+        assert!(!h.is_empty() && h.len() <= 9, "{what}: {h:?}");
     };
     only(&m, "search");
     press(&mut m, "escape");

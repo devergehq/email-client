@@ -206,10 +206,10 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
   Acceptance: View › Show Tab Bar does not appear, and the Window menu has no Merge All Windows item.
 - **REQ-WIN-12** In native full screen the toolbar and footer stay visible, and compose and thread windows open as centred card overlays inside the full-screen window rather than in new Spaces.
   Acceptance: In full screen, ⌘N shows a 720 pt compose card over a scrim in the same Space, and Mission Control shows no additional Space.
-- **REQ-WIN-13** The footer shows 4–7 shortcut hints for the focused pane, read from the live keymap, and the hints update when focus moves or a binding changes.
+- **REQ-WIN-13** The footer shows 4–9 shortcut hints for the focused pane, each a keycap and a label, read from the live keymap, and the hints update when focus moves or a binding changes. In the list they are the design frame's: Done, Star, Reply, Reply all, Forward, Compose, Headers, Search, Commands (D135).
   Acceptance: Rebind Done from `E` to `Y` in Settings › Keyboard: the list footer immediately shows "Y Done"; focusing compose replaces the hints with compose ones.
-- **REQ-WIN-14** The footer's right side shows aggregate sync state, the offline badge, and the most recent agent audit-log entry, which opens Agent Activity when clicked.
-  Acceptance: After an MCP client labels 3 messages, the footer reads "<client> via MCP: labelled 3" within 2 s, and clicking it opens the Agents — Activity & Audit Log view.
+- **REQ-WIN-14** The footer's right side shows aggregate sync state ("3 accounts synced"), the offline badge, and, when the MCP server is on, how many agents are connected; the sidebar's AGENTS card shows each agent's latest activity and a "Review N agent actions" link that opens Agent Activity (D135).
+  Acceptance: After an MCP client labels 3 messages, the footer reads "MCP: 1 agent connected" and the AGENTS card reads "<client> via MCP" with that activity within 2 s, and clicking its review link opens the Agents — Activity & Audit Log view.
 - **REQ-WIN-15** First sync shows static skeleton rows and per-account progress counts, and loaded rows are triageable before sync completes.
   Acceptance: During a fresh sync of an 8,000-thread account, the progress line updates at least every 2 s, and pressing `E` on a loaded row marks it Done.
 - **REQ-WIN-16** When the network is unavailable, an offline badge and banner appear within 5 s, cached mail stays readable, and triage actions apply locally and are queued.

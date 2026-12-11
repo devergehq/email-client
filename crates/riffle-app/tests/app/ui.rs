@@ -316,3 +316,21 @@ fn cmp_22_cmd_v_pastes_image_inline_and_attach_uses_file_picker(cx: &mut TestApp
     assert!(atts.iter().any(|(n, cid)| *n == name && cid.is_none()), "{atts:?}");
     let _ = std::fs::remove_file(file);
 }
+
+#[gpui::test]
+fn win_13_agents_card_shows_presence_and_opens_activity(cx: &mut TestAppContext) {
+    use riffle_app::state::mailbox::AgentPresence;
+    // No agent: no AGENTS section (D135).
+    let (_view, vcx, _) = open(cx, fixture::many(3));
+    assert!(vcx.debug_bounds("sidebar-agents").is_none());
+    let mut mb = fixture::many(3);
+    mb.mcp_enabled = true;
+    mb.agents = vec![AgentPresence { name: "Bob via MCP".into(), live: true, summary: "Starred 1 contract.".into(), to_review: 3 }];
+    let (view, vcx, _) = open(cx, mb);
+    let card = vcx.debug_bounds("agent-card-0").expect("agent card drawn");
+    let sidebar = vcx.debug_bounds("sidebar").unwrap();
+    assert!(sidebar.contains(&card.origin), "card inside the sidebar");
+    let link = vcx.debug_bounds("agent-review-0").expect("review link drawn");
+    vcx.simulate_click(link.center(), Modifiers::default());
+    view.read_with(vcx, |v, _| assert!(v.model.ran.iter().any(|c| c == "riffle.window.agent_activity"), "{:?}", v.model.ran));
+}

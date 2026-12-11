@@ -38,6 +38,11 @@ const MAP: &[(&str, &str, &str)] = &[
     ("Attachment", "attachment-0-0", "xh"),
     ("Metadata Panel", "metadata-panel", "xwb"),
     ("Shortcut Bar", "footer", "xywh"),
+    ("Done Shortcut", "footer-hint-0", "xywh"),
+    ("Commands Shortcut", "footer-hint-8", "yh"),
+    ("Sync Status", "footer-status", "yh"),
+    ("Agents Section", "sidebar-agents", "xw"),
+    ("Agent Activity", "agent-card-0", "xw"),
 ];
 
 /// Tolerance in points for x, y, width and height.
