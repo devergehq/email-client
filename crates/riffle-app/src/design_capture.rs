@@ -88,7 +88,6 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .without("t-xero", &[riffle_core::label::Label::Unread])
         .without("t-github", &[riffle_core::label::Label::Unread])
         .without("t-aws", &[riffle_core::label::Label::Unread])
-        .saved_search("Invoices this month")
         .attachments("t-harbour", 1)
         .build();
     // The frame's footer and Agents card: every account synced, one agent

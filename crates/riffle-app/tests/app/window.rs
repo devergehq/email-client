@@ -652,7 +652,7 @@ fn win_22_sidebar_order_and_account_folders() {
     let labels: Vec<String> = m.sidebar().into_iter().map(|(l, _)| l).collect();
     assert_eq!(
         labels,
-        ["Inbox", "Important", "Other", "Other › Notifications", "Other › Marketing", "Screener", "Starred", "Muted", "Screened Out", "Searches", "Invoices", "ME", "DEV", "ACME"]
+        ["Inbox", "Important", "Other", "Other › Notifications", "Other › Marketing", "Screener", "Starred", "Muted", "Searches", "Invoices", "ME", "DEV", "ACME"]
     );
     assert!(!labels.iter().any(|l| l == "Critical" || l == "Notifications" || l == "Feed"));
     let dev = labels.iter().position(|l| l == "DEV").unwrap();
@@ -664,9 +664,15 @@ fn win_22_sidebar_order_and_account_folders() {
     m.click_sidebar(i + 2);
     assert_eq!(m.view, View::Folder { account: AccountId::new("dev"), folder: "Sent".into() });
     assert_eq!(inbox_ids(&m), vec!["s1"]);
-    // Agent Drafts appears when MCP is on.
+    // Agent drafts is a list tab and Screened Out the Screener's Blocked
+    // tab, never sidebar rows (D136); the Go commands still reach them.
     m.shared.borrow_mut().mailbox.mcp_enabled = true;
-    assert!(m.sidebar().iter().any(|(l, _)| l == "Agent Drafts"));
+    assert!(!m.sidebar().iter().any(|(l, _)| l == "Agent Drafts" || l == "Screened Out"));
+    m.run("riffle.go_to.screened_out");
+    assert_eq!(m.view, View::ScreenedOut);
+    // No saved search: no Searches heading.
+    let bare = viewer(three().build());
+    assert!(!bare.sidebar().iter().any(|(l, _)| l == "Searches"));
 }
 
 #[test]

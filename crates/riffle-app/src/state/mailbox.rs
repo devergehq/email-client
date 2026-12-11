@@ -86,7 +86,9 @@ pub enum View {
 
 impl View {
     /// 03's sidebar views in order (Snoozed is hidden until snooze ships).
-    pub const SIDEBAR: [View; 9] = [
+    /// Screened Out is the Screener's Blocked tab in the design frames, not a
+    /// sidebar row (D136); Go › Screened Out still opens it.
+    pub const SIDEBAR: [View; 8] = [
         View::Inbox,
         View::Important,
         View::Other,
@@ -95,7 +97,6 @@ impl View {
         View::Screener,
         View::Starred,
         View::Muted,
-        View::ScreenedOut,
     ];
 
     pub fn title(&self) -> String {
