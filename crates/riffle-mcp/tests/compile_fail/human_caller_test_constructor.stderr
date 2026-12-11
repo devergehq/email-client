@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `for_tests` found for struct `HumanCaller` in the current scope
+ --> tests/compile_fail/human_caller_test_constructor.rs:4:45
+  |
+4 |     let _forged = riffle_core::HumanCaller::for_tests();
+  |                                             ^^^^^^^^^ associated function or constant not found in `HumanCaller`
+  |
+note: if you're trying to build a new `HumanCaller`, consider using `HumanCaller::claim` which returns `Option<HumanCaller>`
+ --> $WORKSPACE/crates/riffle-core/src/caller.rs
+  |
+  |     pub fn claim() -> Option<HumanCaller> {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

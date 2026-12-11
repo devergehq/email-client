@@ -1,0 +1,224 @@
+//! Triage actions and their label effects (03, "Commands and their Gmail
+//! effect"). Every action is planned into per-message [`LabelDelta`]s that
+//! hold only the changes that actually happen, so the inverse restores the
+//! exact prior state (the undo model: "local action stack replaying inverse
+//! label changes").
+
+use crate::class::MailClass;
+use crate::ids::MessageId;
+use crate::label::Label;
+use crate::mail::Message;
+use std::collections::BTreeSet;
+
+/// A triage command (03). Snooze's due time is stored by riffle-store, not
+/// carried in labels.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TriageAction {
+    /// Remove `INBOX` (Gmail archive). The `E` key (decisions D1).
+    Done,
+    /// `E` under Settings › Done does › "Add the riffle/done label, keep in
+    /// Inbox" (REQ-SET-09): add [`DONE_LABEL`], leave `INBOX` in place.
+    DoneLabel,
+    /// Restore `INBOX` (Move to Inbox).
+    MoveToInbox,
+    /// Toggle `STARRED` on the latest message.
+    ToggleStar,
+    /// Remove `UNREAD` from every message.
+    MarkRead,
+    /// Add `UNREAD` to the latest message.
+    MarkUnread,
+    /// Add `riffle/snoozed`, remove `INBOX`.
+    Snooze { until_ms: i64 },
+    /// Remove `riffle/snoozed`, add `INBOX` (due, or user un-snooze).
+    Unsnooze,
+    /// Add `riffle/muted`, remove `INBOX`.
+    Mute,
+    /// Replace `riffle/class/*` on every message.
+    Reclassify(MailClass),
+    /// Remove `riffle/screener`.
+    ScreenIn,
+    /// Remove `riffle/screener` and `INBOX`, add `riffle/screened-out`.
+    ScreenOut,
+}
+
+/// The label [`TriageAction::DoneLabel`] adds.
+pub const DONE_LABEL: &str = "riffle/done";
+
+impl TriageAction {
+    /// Name used in the undo toast ("Done · U to undo").
+    pub fn toast_name(&self) -> String {
+        match self {
+            TriageAction::Done | TriageAction::DoneLabel => "Done".into(),
+            TriageAction::MoveToInbox => "Moved to Inbox".into(),
+            TriageAction::ToggleStar => "Star".into(),
+            TriageAction::MarkRead => "Marked read".into(),
+            TriageAction::MarkUnread => "Marked unread".into(),
+            TriageAction::Snooze { .. } => "Snoozed".into(),
+            TriageAction::Unsnooze => "Unsnoozed".into(),
+            TriageAction::Mute => "Muted".into(),
+            TriageAction::Reclassify(c) => format!("Reclassified as {}", c.short_name()),
+            TriageAction::ScreenIn => "Screened in".into(),
+            TriageAction::ScreenOut => "Screened out".into(),
+        }
+    }
+
+    /// Plan this action on one thread's messages (oldest first). Returns
+    /// only effective deltas; an empty result means nothing changes.
+    pub fn plan(&self, messages: &[Message]) -> Vec<LabelDelta> {
+        let latest = messages.iter().max_by_key(|m| m.date_ms);
+        let mut out = Vec::new();
+        let mut each = |m: &Message, add: &[Label], remove: &[Label]| {
+            let d = LabelDelta::effective(m, add, remove);
+            if !d.is_empty() {
+                out.push(d);
+            }
+        };
+        match self {
+            TriageAction::Done => messages.iter().for_each(|m| each(m, &[], &[Label::Inbox])),
+            TriageAction::DoneLabel => messages.iter().for_each(|m| each(m, &[Label::User(DONE_LABEL.into())], &[])),
+            TriageAction::MoveToInbox => messages.iter().for_each(|m| each(m, &[Label::Inbox], &[])),
+            TriageAction::ToggleStar => {
+                let any_starred = messages.iter().any(Message::is_starred);
+                if any_starred {
+                    messages.iter().for_each(|m| each(m, &[], &[Label::Starred]));
+                } else if let Some(m) = latest {
+                    each(m, &[Label::Starred], &[]);
+                }
+            }
+            TriageAction::MarkRead => messages.iter().for_each(|m| each(m, &[], &[Label::Unread])),
+            TriageAction::MarkUnread => {
+                if let Some(m) = latest {
+                    each(m, &[Label::Unread], &[]);
+                }
+            }
+            TriageAction::Snooze { .. } => messages.iter().for_each(|m| each(m, &[Label::Snoozed], &[Label::Inbox])),
+            TriageAction::Unsnooze => messages.iter().for_each(|m| each(m, &[Label::Inbox], &[Label::Snoozed])),
+            TriageAction::Mute => messages.iter().for_each(|m| each(m, &[Label::Muted], &[Label::Inbox])),
+            TriageAction::Reclassify(c) => {
+                let others: Vec<Label> = MailClass::ALL.into_iter().filter(|o| o != c).map(Label::Class).collect();
+                messages.iter().for_each(|m| each(m, &[Label::Class(*c)], &others));
+            }
+            TriageAction::ScreenIn => messages.iter().for_each(|m| each(m, &[], &[Label::Screener])),
+            TriageAction::ScreenOut => {
+                messages.iter().for_each(|m| each(m, &[Label::ScreenedOut], &[Label::Screener, Label::Inbox]))
+            }
+        }
+        out
+    }
+}
+
+/// A label change on one message.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LabelDelta {
+    pub message: MessageId,
+    pub add: BTreeSet<Label>,
+    pub remove: BTreeSet<Label>,
+}
+
+impl LabelDelta {
+    /// Only the parts of (`add`, `remove`) that change `m`'s labels.
+    pub fn effective(m: &Message, add: &[Label], remove: &[Label]) -> Self {
+        LabelDelta {
+            message: m.id.clone(),
+            add: add.iter().filter(|l| !m.labels.contains(l)).cloned().collect(),
+            remove: remove.iter().filter(|l| m.labels.contains(l)).cloned().collect(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+
+    /// The delta that undoes this one.
+    pub fn inverse(&self) -> Self {
+        LabelDelta { message: self.message.clone(), add: self.remove.clone(), remove: self.add.clone() }
+    }
+
+    /// Apply to a label set.
+    pub fn apply(&self, labels: &mut BTreeSet<Label>) {
+        for l in &self.remove {
+            labels.remove(l);
+        }
+        for l in &self.add {
+            labels.insert(l.clone());
+        }
+    }
+
+    /// Drop `riffle/*` state labels (for Local-only accounts, 03 REQ-TRI-47,
+    /// which keep that state in the local store instead).
+    pub fn provider_part(&self, local_only: bool) -> Self {
+        if !local_only {
+            return self.clone();
+        }
+        LabelDelta {
+            message: self.message.clone(),
+            add: self.add.iter().filter(|l| !l.is_riffle_state()).cloned().collect(),
+            remove: self.remove.iter().filter(|l| !l.is_riffle_state()).cloned().collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thread() -> Vec<Message> {
+        let mut a = Message::fixture("a", "t", "acct");
+        a.date_ms = 1;
+        a.labels.insert(Label::Class(MailClass::Important));
+        let mut b = Message::fixture("b", "t", "acct");
+        b.date_ms = 2;
+        b.labels.insert(Label::Class(MailClass::Important));
+        vec![a, b]
+    }
+
+    fn apply_all(msgs: &mut [Message], ds: &[LabelDelta]) {
+        for d in ds {
+            let m = msgs.iter_mut().find(|m| m.id == d.message).unwrap();
+            d.apply(&mut m.labels);
+        }
+    }
+
+    #[test]
+    fn every_action_inverts_exactly() {
+        let actions = [
+            TriageAction::Done,
+            TriageAction::ToggleStar,
+            TriageAction::MarkRead,
+            TriageAction::MarkUnread,
+            TriageAction::Snooze { until_ms: 99 },
+            TriageAction::Mute,
+            TriageAction::Reclassify(MailClass::Critical),
+            TriageAction::ScreenOut,
+        ];
+        for act in actions {
+            let original = thread();
+            let mut msgs = original.clone();
+            let plan = act.plan(&msgs);
+            apply_all(&mut msgs, &plan);
+            let inv: Vec<_> = plan.iter().map(LabelDelta::inverse).collect();
+            apply_all(&mut msgs, &inv);
+            assert_eq!(msgs, original, "{act:?} did not invert");
+        }
+    }
+
+    #[test]
+    fn done_removes_inbox_and_star_hits_latest() {
+        let msgs = thread();
+        let plan = TriageAction::Done.plan(&msgs);
+        assert_eq!(plan.len(), 2);
+        assert!(plan.iter().all(|d| d.remove.contains(&Label::Inbox)));
+        let star = TriageAction::ToggleStar.plan(&msgs);
+        assert_eq!(star.len(), 1);
+        assert_eq!(star[0].message, MessageId::new("b"));
+    }
+
+    #[test]
+    fn local_only_drops_riffle_labels_from_provider_part() {
+        let msgs = thread();
+        let plan = TriageAction::Mute.plan(&msgs);
+        let p = plan[0].provider_part(true);
+        assert!(p.add.is_empty());
+        assert!(p.remove.contains(&Label::Inbox));
+    }
+}

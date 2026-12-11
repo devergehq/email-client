@@ -1,0 +1,15 @@
+[package]
+name = "riffle-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

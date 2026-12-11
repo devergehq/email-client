@@ -1,0 +1,250 @@
+//! Adding and removing a Google account end to end (REQ-PRV-29, REQ-USR-25,
+//! D126; REQ-PRV-32 client reuse; REQ-SEC-28 removal revokes the grant).
+//!
+//! Everything runs against the local Gmail/OAuth mock from riffle-sync's test
+//! support. The fake browser follows the mock's consent redirect to the
+//! loopback listener, as a user clicking Allow would.
+
+use riffle_app::accounts::{self, AddAccount, Connector, Screen, Step};
+use riffle_app::integration::engine::Integration;
+use riffle_app::integration::runtime;
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::settings::Settings;
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::views::main::model::{Shared, SharedRef, WindowModel};
+use riffle_core::account::Ownership;
+use riffle_core::secret::MemorySecretStore;
+use riffle_core::SecretStore;
+use riffle_provider::{AccountId, ProviderKind};
+use riffle_store::{Store, StorePaths};
+use riffle_sync::test_support::{MockGmail, MOCK_CLIENT_ID, MOCK_CLIENT_SECRET};
+use riffle_sync::{BrowserOpener, GoogleOrigin, ManualClock, SyncStore};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+/// A browser in which the user signs in and clicks Allow: it follows the
+/// consent page's redirect back to Riffle's loopback listener.
+#[derive(Default)]
+struct ConsentingBrowser {
+    opens: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl BrowserOpener for ConsentingBrowser {
+    async fn open(&self, url: &url::Url) {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(3)).build().unwrap();
+        let _ = c.get(url.clone()).send().await;
+    }
+}
+
+struct Env {
+    mock: Arc<MockGmail>,
+    browser: Arc<ConsentingBrowser>,
+    secrets: Arc<dyn SecretStore>,
+    store: Arc<Store>,
+    connector: Connector,
+    _dir: tempfile::TempDir,
+}
+
+async fn env() -> Env {
+    let mock = MockGmail::start().await;
+    mock.register_client(MOCK_CLIENT_ID, MOCK_CLIENT_SECRET);
+    let browser = Arc::new(ConsentingBrowser::default());
+    let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = StorePaths { data_dir: dir.path().join("data"), cache_dir: dir.path().join("cache") };
+    let store = Arc::new(Store::open(paths, secrets.as_ref()).unwrap());
+    let connector = Connector {
+        origin: GoogleOrigin::Local(mock.origin()),
+        secrets: secrets.clone(),
+        opener: browser.clone(),
+        clock: ManualClock::new(1_765_400_000_000),
+        store: store.clone() as Arc<dyn SyncStore>,
+        wipe: Some(store.clone()),
+    };
+    Env { mock, browser, secrets, store, connector, _dir: dir }
+}
+
+fn window() -> (SharedRef, WindowModel) {
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(Builder::default().build(), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let w = WindowModel::new(shared.clone(), WindowKind::Viewer);
+    (shared, w)
+}
+
+/// Tick the integration until `done` holds (each tick is one sync pass).
+async fn tick_until(integ: &mut Integration, shared: &SharedRef, mut done: impl FnMut(&SharedRef) -> bool) -> usize {
+    let mut seen = 0;
+    for n in 1..=20 {
+        integ.tick(1_765_400_000_000).await;
+        seen = runtime::mirror_if_changed(&integ.hub, shared, seen);
+        if done(shared) {
+            return n;
+        }
+    }
+    panic!("not reached in 20 sync passes");
+}
+
+#[tokio::test]
+async fn prv_29_usr_25_google_tile_to_first_synced_row_shows_one_riffle_screen_after_consent() {
+    let e = env().await;
+    let (shared, w) = window();
+    let mut settings = Settings::default();
+    let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+    let compose = riffle_app::compose::engine(&shared);
+
+    // The picker: four tiles, only Google enabled; a disabled tile does nothing.
+    let mut flow = AddAccount::new();
+    assert_eq!(flow.tiles.iter().map(|t| (t.title, t.enabled)).collect::<Vec<_>>(), [("Google", true), ("Microsoft", false), ("Fastmail (JMAP)", false), ("Other (IMAP)", false)]);
+    assert!(flow.tiles.iter().filter(|t| !t.enabled).all(|t| t.badge == Some("coming later")));
+    assert_eq!(flow.choose(ProviderKind::Microsoft, e.secrets.as_ref(), &settings), None);
+    assert_eq!(flow.step, Step::Picker);
+
+    // First Google account: the client step (before consent), then sign-in.
+    assert_eq!(flow.choose(ProviderKind::Gmail, e.secrets.as_ref(), &settings), None);
+    if let Step::Client { client_id, client_secret } = &mut flow.step {
+        *client_id = MOCK_CLIENT_ID.into();
+        *client_secret = MOCK_CLIENT_SECRET.into();
+    } else {
+        panic!("client step expected, got {:?}", flow.step);
+    }
+    let account = flow.submit_client(e.secrets.as_ref(), &settings).unwrap();
+    assert_eq!(flow.step, Step::Waiting { account: account.clone() });
+    assert!(flow.screens_after_consent().is_empty(), "nothing after consent yet");
+
+    // The provider's own sign-in and consent screens, in the browser.
+    let signed = accounts::sign_in(&e.connector, account.clone()).await;
+    assert_eq!(e.browser.opens.load(Ordering::SeqCst), 1, "one trip to the browser");
+    assert!(e.mock.has_grant(MOCK_CLIENT_ID), "consent granted");
+    flow.signed_in(signed, &settings);
+
+    // Exactly one Riffle screen after the consent callback: Confirm, with the
+    // account's name, colour and the Mine / client choice.
+    assert_eq!(flow.screens_after_consent(), [Screen::Confirm]);
+    let form = flow.form_mut().expect("confirm screen");
+    assert_eq!(form.address, "pat@example.com", "the primary send-as address");
+    assert_eq!(form.name, "Pat Example");
+    assert_eq!(form.ownership, Ownership::Mine);
+    form.name = "Pat at home".into();
+    form.colour = 3;
+    form.ownership = Ownership::Client;
+    let form = form.clone();
+
+    // Confirm: Integration::add_account (via the hub) and compose's register.
+    accounts::commit(&form, &e.connector, &mut settings, &integ.hub, &compose).unwrap();
+    assert!(compose.borrow().backends.contains_key(&account), "compose can draft and send from it");
+    let a = settings.account(account.as_str()).expect("in Settings › Accounts");
+    assert_eq!((a.name.as_str(), a.color, a.ownership()), ("Pat at home", 3, Ownership::Client));
+
+    // The account syncs; its first row reaches the unified list with no
+    // further Riffle screen.
+    let passes = tick_until(&mut integ, &shared, |s| accounts::has_row(&s.borrow().mailbox, &account)).await;
+    assert!(integ.accounts.contains_key(&account), "Integration::add_account ran");
+    let rows = w.rows();
+    assert!(rows.iter().any(|r| r.account == account), "first synced row is in the inbox after {passes} pass(es)");
+    assert_eq!(flow.screens_after_consent(), [Screen::Confirm], "still exactly one Riffle screen after consent");
+    assert_eq!(flow.shown.iter().filter(|(s, after)| *after && *s != Screen::Confirm).count(), 0);
+
+    // A second Google account reuses the stored client: no client step (REQ-PRV-32).
+    let mut again = AddAccount::new();
+    let second = again.choose(ProviderKind::Gmail, e.secrets.as_ref(), &settings).expect("straight to sign-in");
+    assert_ne!(second, account);
+    assert!(!again.shown.iter().any(|(s, _)| *s == Screen::Client));
+}
+
+#[tokio::test]
+async fn prv_29_settings_minus_removes_the_account_revokes_and_wipes() {
+    let e = env().await;
+    let (shared, w) = window();
+    let mut settings = Settings::default();
+    let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+    let compose = riffle_app::compose::engine(&shared);
+    riffle_sync::set_google_shared_client(e.secrets.as_ref(), MOCK_CLIENT_ID, MOCK_CLIENT_SECRET).unwrap();
+    let mut flow = AddAccount::new();
+    let account = flow.choose(ProviderKind::Gmail, e.secrets.as_ref(), &settings).unwrap();
+    flow.signed_in(accounts::sign_in(&e.connector, account.clone()).await, &settings);
+    let form = flow.form_mut().unwrap().clone();
+    accounts::commit(&form, &e.connector, &mut settings, &integ.hub, &compose).unwrap();
+    tick_until(&mut integ, &shared, |s| accounts::has_row(&s.borrow().mailbox, &account)).await;
+    assert!(e.secrets.get(&riffle_sync::google_refresh_token_key(&account)).unwrap().is_some());
+
+    // −: out of Settings and compose at once; the integration drops it on its next pass.
+    let wipe = accounts::remove(&account, &e.connector, &mut settings, &integ.hub, &compose);
+    assert!(settings.account(account.as_str()).is_none());
+    assert!(!compose.borrow().backends.contains_key(&account));
+    let report = wipe.await.unwrap().expect("store wiped");
+    integ.tick(1_765_400_000_000).await;
+    runtime::mirror_if_changed(&integ.hub, &shared, 0);
+    assert!(!integ.accounts.contains_key(&account));
+    assert!(!w.rows().iter().any(|r| r.account == account), "its rows are gone");
+    assert!(!shared.borrow().mailbox.accounts.iter().any(|a| a.id() == &account), "and its sidebar entry");
+    // The grant is revoked at Google first, then the Keychain item and store rows go.
+    assert!(!e.mock.has_grant(MOCK_CLIENT_ID), "revoked at Google: {report:?}");
+    assert!(e.secrets.get(&riffle_sync::google_refresh_token_key(&account)).unwrap().is_none());
+    assert!(e.store.messages(&AccountId::new(account.as_str())).is_empty(), "store rows wiped");
+}
+
+/// With the store open, each message sync fetches is sealed into the raw
+/// cache, `cache::on_sync` reads its structure for attachment metadata, the
+/// reader's body source serves it from the store, and new windows' attachment
+/// areas get their services.
+#[tokio::test]
+async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services() {
+    let e = env().await;
+    let (shared, _w) = window();
+    let mut settings = Settings::default();
+    let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+    let compose = riffle_app::compose::engine(&shared);
+    let desktop = Arc::new(riffle_app::attachments::desktop::RecordingDesktop::default());
+    let downloads = e._dir.path().join("Downloads");
+    let storage = riffle_app::storage::Storage::new(e.store.clone(), desktop, downloads);
+    storage.install(Some(&integ.hub));
+    riffle_sync::set_google_shared_client(e.secrets.as_ref(), MOCK_CLIENT_ID, MOCK_CLIENT_SECRET).unwrap();
+    let mut flow = AddAccount::new();
+    let account = flow.choose(ProviderKind::Gmail, e.secrets.as_ref(), &settings).unwrap();
+    flow.signed_in(accounts::sign_in(&e.connector, account.clone()).await, &settings);
+    let form = flow.form_mut().unwrap().clone();
+    accounts::commit(&form, &e.connector, &mut settings, &integ.hub, &compose).unwrap();
+    tick_until(&mut integ, &shared, |s| accounts::has_row(&s.borrow().mailbox, &account)).await;
+
+    let ids: Vec<String> = e.mock.with(|s| s.messages.keys().cloned().collect());
+    assert!(!ids.is_empty(), "the mock has mail");
+    for id in &ids {
+        let want = mock_raw(&e.mock, id);
+        assert_eq!(storage.raw.get(id).unwrap().as_deref(), Some(want.as_slice()), "{id} sealed in the raw cache");
+        // The reader's installed body source reads the same bytes.
+        let got = riffle_app::reader::shared().borrow().source.raw(&riffle_core::ids::MessageId::new(id.clone()));
+        assert_eq!(got.as_deref(), Some(want.as_slice()));
+        // cache::on_sync asked for the message's structure.
+        assert!(e.mock.requests().iter().any(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=full")), "{id}: on_sync ran");
+    }
+    // The raw cache is sealed on disk: no plaintext body in the cache dir.
+    let first = String::from_utf8_lossy(&mock_raw(&e.mock, &ids[0])).lines().find(|l| l.starts_with("Subject:")).unwrap().to_string();
+    for f in walk(&e.store.paths().cache_dir.join("raw")) {
+        assert!(!String::from_utf8_lossy(&std::fs::read(&f).unwrap()).contains(&first), "{f:?} is plaintext");
+    }
+    // New windows' attachment areas get the cache and hand-off.
+    assert!(riffle_app::attachments::AttachmentsArea::new().services.is_some());
+    riffle_app::storage::uninstall();
+    assert!(riffle_app::attachments::AttachmentsArea::new().services.is_none());
+}
+
+fn mock_raw(mock: &MockGmail, id: &str) -> Vec<u8> {
+    mock.with(|s| s.messages[id].raw.clone())
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}

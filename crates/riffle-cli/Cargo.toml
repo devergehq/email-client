@@ -1,0 +1,19 @@
+[package]
+name = "riffle-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The `riffle` command: `riffle doctor`, `riffle open <mailto>`, and (M2) the `riffle mcp` stdio relay. A short-lived relay, never a second owner of state."
+build = "build.rs"
+
+[[bin]]
+name = "riffle"
+path = "src/main.rs"
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+riffle-platform = { path = "../riffle-platform" }
+riffle-mcp = { path = "../riffle-mcp" }
+
+[dev-dependencies]
+tempfile = "3"

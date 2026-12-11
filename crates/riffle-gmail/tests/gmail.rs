@@ -1,0 +1,458 @@
+//! riffle-gmail against the local mock Gmail server (127.0.0.1:0). No network.
+
+use riffle_gmail::mock::{fixtures, MockGmail};
+use riffle_gmail::oauth::{self, AuthFlowError, AuthRequestOptions, BrowserOpener, LoopbackListener, Pkce};
+use riffle_gmail::onboarding::{self, ClientStep, GoogleClientRegistry};
+use riffle_gmail::wire::*;
+use riffle_gmail::{http_client, GmailProvider, GoogleCredentials, GoogleOAuthClient, BASE_SCOPES};
+use riffle_provider::model::*;
+use riffle_provider::reply_from::default_reply_from;
+use riffle_core::{SecretStore, SecretValue};
+use riffle_core::secret::MemorySecretStore;
+use riffle_provider::{AuthFailure, Provider, ProviderError};
+use std::sync::Arc;
+use std::time::Duration;
+
+const CLIENT_ID: &str = "000000000000-test.example";
+const SECRET: &str = "test-secret";
+
+fn rt_key() -> riffle_core::SecretKey {
+    onboarding::refresh_token_key(&AccountId::new("acct-1"))
+}
+
+async fn provider(mock: &Arc<MockGmail>) -> (GmailProvider, Arc<MemorySecretStore>) {
+    mock.register_client(CLIENT_ID, SECRET);
+    let secrets = Arc::new(MemorySecretStore::new());
+    let rt = mock.issue_refresh_token(CLIENT_ID);
+    secrets.put(&rt_key(), &SecretValue::from(rt.as_str())).unwrap();
+    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets.clone(), rt_key()));
+    (GmailProvider::new(http_client(), mock.endpoints(), creds, "pat@example.com"), secrets)
+}
+
+/// A fake browser: follows the mock's authorization redirect to the loopback listener.
+struct FollowRedirect;
+
+#[async_trait::async_trait]
+impl BrowserOpener for FollowRedirect {
+    async fn open(&self, url: &url::Url) {
+        let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(3)).build().unwrap();
+        let _ = c.get(url.clone()).send().await;
+    }
+}
+
+#[test]
+fn recorded_fixtures_parse_as_wire_types() {
+    let p: Profile = serde_json::from_str(fixtures::PROFILE).unwrap();
+    assert_eq!(p.history_id, "1007");
+    let h: ListHistoryResponse = serde_json::from_str(fixtures::HISTORY_LIST).unwrap();
+    assert_eq!(h.history.len(), 2);
+    assert_eq!(h.history[0].labels_added[0].label_ids, ["STARRED"]);
+    let l: ListMessagesResponse = serde_json::from_str(fixtures::MESSAGES_LIST).unwrap();
+    assert_eq!(l.next_page_token.as_deref(), Some("04512345678901234567"));
+    let m: Message = serde_json::from_str(fixtures::MESSAGE_METADATA).unwrap();
+    assert_eq!(m.label_ids.len(), 3);
+    let t: TokenResponse = serde_json::from_str(fixtures::TOKEN_RESPONSE).unwrap();
+    assert!(t.refresh_token_expires_in.is_none());
+    for f in [fixtures::ERROR_401, fixtures::ERROR_404, fixtures::ERROR_429, fixtures::ERROR_403_RATE] {
+        let _: ApiErrorEnvelope = serde_json::from_str(f).unwrap();
+    }
+    let s: ListSendAsResponse = serde_json::from_str(fixtures::SEND_AS).unwrap();
+    assert_eq!(s.send_as.len(), 3);
+}
+
+// ---------------- REQ-PRV-04 / REQ-SEC-35: PKCE + loopback ----------------
+
+#[tokio::test]
+async fn prv_04_auth_url_has_s256_loopback_and_exactly_base_scopes() {
+    let mock = MockGmail::start().await;
+    mock.register_client(CLIENT_ID, SECRET);
+    let client = GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap();
+    let result = oauth::sign_in(
+        &http_client(),
+        &mock.endpoints(),
+        &client,
+        &FollowRedirect,
+        &AuthRequestOptions::default(),
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("sign-in completes");
+    let logged = url::Url::parse(&result.logged_auth_url).unwrap();
+    let q: std::collections::HashMap<_, _> = logged.query_pairs().into_owned().collect();
+    assert_eq!(q["code_challenge_method"], "S256");
+    assert_eq!(q["state"], "REDACTED");
+    let redirect = url::Url::parse(&q["redirect_uri"]).unwrap();
+    assert_eq!(redirect.scheme(), "http");
+    assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+    assert!(redirect.port().unwrap() > 0);
+    let scopes: std::collections::BTreeSet<&str> = q["scope"].split(' ').collect();
+    assert_eq!(scopes, BASE_SCOPES.iter().copied().collect());
+    assert!(!q["scope"].contains("gmail.settings.basic"));
+    assert!(!q.contains_key("include_granted_scopes"));
+    // The mock verified the PKCE verifier against the challenge before issuing tokens.
+    assert!(result.tokens.refresh_token.is_some());
+    // S256 per RFC 7636 appendix B.
+    let p = Pkce::from_verifier("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".into());
+    assert_eq!(p.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+}
+
+#[tokio::test]
+async fn prv_04_loopback_wrong_state_keeps_listening_then_real_redirect_completes() {
+    let l = LoopbackListener::bind().await.unwrap();
+    assert_eq!(l.local_addr().unwrap().ip().to_string(), "127.0.0.1");
+    let base = l.redirect_uri();
+    let wait = tokio::spawn(l.wait("good-state", Duration::from_secs(10)));
+    let c = reqwest::Client::new();
+    let bad = c.get(format!("{base}/?code=x&state=evil")).send().await.unwrap();
+    assert_eq!(bad.status(), 400);
+    let missing = c.get(format!("{base}/?code=x")).send().await.unwrap();
+    assert_eq!(missing.status(), 400);
+    let good = c.get(format!("{base}/?code=the-code&state=good-state")).send().await.unwrap();
+    assert_eq!(good.status(), 200);
+    assert_eq!(wait.await.unwrap().unwrap().code, "the-code");
+    // The listener closed after the one accepted redirect.
+    assert!(c.get(format!("{base}/?state=good-state&code=y")).send().await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn prv_04_loopback_times_out_after_five_minutes() {
+    let l = LoopbackListener::bind().await.unwrap();
+    let r = l.wait("s", oauth::LOOPBACK_TIMEOUT).await;
+    assert_eq!(r.unwrap_err(), AuthFlowError::TimedOut);
+}
+
+// ---------------- REQ-PRV-03 ----------------
+
+#[test]
+fn prv_03_no_embedded_client_id_and_empty_client_id_cannot_pass() {
+    // The Add Google Account client step cannot complete with the ID field empty.
+    let step = ClientStep { in_production_confirmed: true, client_id: "  ".into(), client_secret: "s".into() };
+    assert!(matches!(step.submit(), Err(onboarding::OnboardingError::Client(oauth::ClientError::EmptyClientId))));
+    // No Google client ID value (`*.apps.` + Google's user-content domain) in this binary (which links the Gmail
+    // provider) or in any workspace source file.
+    // Built at run time (reversed) so the needle itself is not a literal in the binary.
+    let needle: String = "moc.tnetnocresuelgoog.sppa.".chars().rev().collect();
+    let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    assert!(!exe.windows(needle.len()).any(|w| w == needle.as_bytes()), "client id embedded in binary");
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut stack = vec![crates.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "target") {
+                    stack.push(p);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs" || x == "toml" || x == "json") {
+                let text = std::fs::read_to_string(&p).unwrap_or_default();
+                assert!(!text.contains(&needle), "{} embeds a Google client id", p.display());
+            }
+        }
+    }
+}
+
+// ---------------- REQ-PRV-05 (checklist gate) ----------------
+
+#[test]
+fn prv_05_client_step_requires_in_production_with_audience_link() {
+    let mut step = ClientStep { in_production_confirmed: false, client_id: CLIENT_ID.into(), client_secret: SECRET.into() };
+    let items = step.checklist();
+    assert_eq!(items[0].label, "Publishing status: In production");
+    assert_eq!(items[0].link, "https://console.cloud.google.com/auth/audience");
+    assert_eq!(step.submit().unwrap_err(), onboarding::OnboardingError::NotConfirmedInProduction);
+    step.in_production_confirmed = true;
+    assert_eq!(step.submit().unwrap().client_id, CLIENT_ID);
+}
+
+// ---------------- REQ-PRV-32 ----------------
+
+#[test]
+fn prv_32_one_client_serves_every_google_account() {
+    let store = MemorySecretStore::new();
+    let reg = GoogleClientRegistry::new(&store);
+    // First account: the client step is shown and the client stored once.
+    assert!(reg.needs_client_entry());
+    let client = GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap();
+    reg.set_shared(&client);
+    let personal = reg.client_ref_for(&AccountId::new("personal"), None).unwrap();
+    // Workspace and a second Gmail: no client ID field, same SecretStore item.
+    assert!(!reg.needs_client_entry());
+    let workspace = reg.client_ref_for(&AccountId::new("workspace"), None).unwrap();
+    let second = reg.client_ref_for(&AccountId::new("gmail-2"), None).unwrap();
+    assert_eq!(personal, workspace);
+    assert_eq!(workspace, second);
+    assert_eq!(reg.load(&second).unwrap(), client);
+    assert_eq!(store.keys().unwrap().len(), 1, "one SecretStore item for all three accounts");
+    // Optional per-account override for an Internal project.
+    let internal = GoogleOAuthClient::new("111-internal.example", "s2").unwrap();
+    let r = reg.client_ref_for(&AccountId::new("deverge"), Some(&internal)).unwrap();
+    assert_ne!(r, personal);
+    assert_eq!(reg.load(&r).unwrap(), internal);
+}
+
+// ---------------- REQ-PRV-07 (Google case): per-account client override ----------------
+
+#[tokio::test]
+async fn prv_07_override_client_refreshes_with_entered_id_and_old_id_is_rejected() {
+    let mock = MockGmail::start().await;
+    let (p, secrets) = provider(&mock).await;
+    let new_id = "222222222222-override.example";
+    mock.register_client(new_id, "override-secret");
+    let override_client = GoogleOAuthClient::new(new_id, "override-secret").unwrap();
+    // Enter the new client and re-authenticate with it.
+    p.credentials().set_client(override_client.clone());
+    let res = oauth::sign_in(&http_client(), &mock.endpoints(), &override_client, &FollowRedirect, &Default::default(), Duration::from_secs(10))
+        .await
+        .unwrap();
+    p.credentials().install(&res.tokens, 1_765_400_000).await;
+    assert_eq!(p.credentials().client_id(), new_id);
+    // A refresh presenting only the entered client_id and the stored refresh token succeeds.
+    let rt = String::from_utf8(secrets.get(&rt_key()).unwrap().unwrap().expose().to_vec()).unwrap();
+    let ok = oauth::refresh(&http_client(), &mock.endpoints(), &override_client, &rt).await;
+    assert!(ok.is_ok());
+    let last = mock.requests().into_iter().rev().find(|r| r.path == "/token").unwrap();
+    assert_eq!(last.client_id.as_deref(), Some(new_id));
+    // The same refresh token with the old client ID is rejected.
+    let old = GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap();
+    let err = oauth::refresh(&http_client(), &mock.endpoints(), &old, &rt).await.unwrap_err();
+    assert!(matches!(err, oauth::TokenError::Auth(AuthFailure::InvalidGrant { .. })));
+    // And the provider keeps working through the override.
+    assert!(p.list_mailboxes().await.is_ok());
+}
+
+// ---------------- REQ-PRV-19 (Google case) ----------------
+
+#[tokio::test]
+async fn prv_19_gmail_message_with_inbox_and_two_labels_has_three_memberships() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let metas = p.get_messages(&["18c1a0000000a002".to_string()]).await.unwrap();
+    let mb = &metas[0].mailboxes;
+    assert_eq!(mb.shape(), MailboxShape::Label);
+    assert_eq!(mb.rows().len(), 3);
+    assert!(mb.contains("INBOX") && mb.contains("Label_1") && mb.contains("Label_2"));
+    // The schema rule for folder-shaped accounts: at most one membership.
+    assert_eq!(p.mailbox_shape(), MailboxShape::Label);
+    let mut folder = Memberships::new(mailbox_shape(ProviderKind::Microsoft));
+    folder.insert("inbox").unwrap();
+    assert!(folder.insert("archive").is_err());
+    assert_eq!(folder.len(), 1);
+    // Mailboxes come back label-shaped with roles.
+    let boxes = p.list_mailboxes().await.unwrap();
+    assert!(boxes.iter().all(|b| b.shape == MailboxShape::Label));
+    assert_eq!(boxes.iter().find(|b| b.provider_mailbox_id == "INBOX").unwrap().role, Some(MailboxRole::Inbox));
+}
+
+// ---------------- REQ-PRV-20 (Google case) ----------------
+
+#[tokio::test]
+async fn prv_20_done_star_label_translate_to_gmail_label_ops() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let id = "18c1a0000000a001";
+    let label = p.ensure_label("Clients/Acme").await.unwrap();
+    assert_eq!(label, "Label_1", "existing label reused, not duplicated");
+    let ops = [
+        p.translate(id, &TriageVerb::Done),
+        p.translate(id, &TriageVerb::Star),
+        p.translate(id, &TriageVerb::AddLabel(label.clone())),
+    ];
+    assert_eq!(ops[0].remove, ["INBOX"]);
+    assert_eq!(ops[1].add, ["STARRED"]);
+    assert_eq!(ops[2].add, [label.clone()]);
+    let before = mock.with(|s| s.messages.len());
+    p.apply_label_ops(&ops).await.unwrap();
+    let labels = mock.labels_of(id);
+    assert!(!labels.contains("INBOX"), "Done removes INBOX");
+    assert!(labels.contains("STARRED"), "Star adds STARRED");
+    assert!(labels.contains(&label), "Label adds the label");
+    // A label is never a copy of the message.
+    assert_eq!(mock.with(|s| s.messages.len()), before);
+    // Unstar toggles back.
+    p.apply_label_ops(&[p.translate(id, &TriageVerb::Unstar)]).await.unwrap();
+    assert!(!mock.labels_of(id).contains("STARRED"));
+}
+
+// ---------------- REQ-PRV-28 (batching) ----------------
+
+#[tokio::test]
+async fn prv_28_two_thousand_done_use_at_most_two_batch_modify_calls() {
+    let mock = MockGmail::start_empty().await;
+    let (p, _) = provider(&mock).await;
+    let ids = mock.add_synthetic(2000, "example.org");
+    let ops: Vec<LabelOp> = ids.iter().map(|id| p.translate(id, &TriageVerb::Done)).collect();
+    mock.clear_requests();
+    p.apply_label_ops(&ops).await.unwrap();
+    assert_eq!(mock.count("POST", "messages/batchModify"), 2);
+    assert!(ids.iter().all(|id| !mock.labels_of(id).contains("INBOX")));
+}
+
+#[tokio::test]
+async fn prv_28_rate_limit_responses_map_to_rate_limited() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    mock.script(Some("POST"), "batchModify", 429, fixtures::ERROR_429, Some(2), 1);
+    let op = p.translate("18c1a0000000a001", &TriageVerb::Done);
+    assert_eq!(p.apply_label_ops(&[op.clone()]).await, Err(ProviderError::RateLimited { retry_after_ms: Some(2000) }));
+    mock.script(Some("POST"), "batchModify", 403, fixtures::ERROR_403_RATE, None, 1);
+    assert_eq!(p.apply_label_ops(&[op]).await, Err(ProviderError::RateLimited { retry_after_ms: None }));
+}
+
+// ---------------- history.list ----------------
+
+#[tokio::test]
+async fn history_list_reports_label_changes_and_404_means_cursor_expired() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let cur = p.current_cursor().await.unwrap();
+    mock.external_modify("18c1a0000000a005", &["Label_2"], &[]);
+    let cs = p.changes_since(&cur).await.unwrap();
+    assert_eq!(
+        cs.changes,
+        vec![Change::LabelsAdded { provider_message_id: "18c1a0000000a005".into(), mailbox_ids: vec!["Label_2".into()] }]
+    );
+    assert_ne!(cs.new_cursor, cur);
+    mock.expire_history();
+    assert_eq!(p.changes_since(&cur).await, Err(ProviderError::CursorExpired));
+    assert!(mock.requests().iter().any(|r| r.path.ends_with("/history") && r.query.contains("startHistoryId")));
+}
+
+// ---------------- drafts ----------------
+
+#[tokio::test]
+async fn drafts_create_update_list_delete() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let c1 = DraftContent { rfc822: b"To: a@example.org\r\nSubject: d\r\n\r\none".to_vec(), thread_id: None };
+    let d = p.create_draft(&c1).await.unwrap();
+    assert_eq!(p.list_drafts().await.unwrap().len(), 1);
+    let c2 = DraftContent { rfc822: b"To: a@example.org\r\nSubject: d\r\n\r\ntwo".to_vec(), thread_id: None };
+    let d2 = p.update_draft(&d.provider_draft_id, &c2).await.unwrap();
+    assert_eq!(d2.provider_draft_id, d.provider_draft_id);
+    assert!(p.get_raw(&d2.provider_message_id).await.unwrap().ends_with(b"two"));
+    p.delete_draft(&d.provider_draft_id).await.unwrap();
+    assert!(p.list_drafts().await.unwrap().is_empty());
+}
+
+// ---------------- REQ-PRV-23 / REQ-PRV-24 ----------------
+
+#[tokio::test]
+async fn prv_23_send_as_import_includes_verified_aliases_with_signatures() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let a = p.list_send_as().await.unwrap();
+    let emails: Vec<_> = a.iter().map(|x| x.email.as_str()).collect();
+    assert_eq!(emails, ["pat@example.com", "alias@example.com"], "pending alias left out");
+    let alias = &a[1];
+    assert_eq!(alias.display_name.as_deref(), Some("Pat (Alias)"));
+    assert_eq!(alias.signature_html.as_deref(), Some("<div>Pat — alias desk</div>"));
+    assert!(alias.reply_to.is_none());
+}
+
+#[tokio::test]
+async fn prv_24_reply_from_is_the_alias_the_original_was_sent_to() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let aliases = p.list_send_as().await.unwrap();
+    let msgs = p.get_messages(&["18c1a0000000a003".into(), "18c1a0000000a001".into()]).await.unwrap();
+    let to_alias = msgs.iter().find(|m| m.provider_message_id == "18c1a0000000a003").unwrap();
+    let r = default_reply_from(to_alias, &aliases, "pat@example.com");
+    assert_eq!(r.email, "alias@example.com");
+    assert_eq!(r.signature_html.as_deref(), Some("<div>Pat — alias desk</div>"));
+    let to_primary = msgs.iter().find(|m| m.provider_message_id == "18c1a0000000a001").unwrap();
+    let r = default_reply_from(to_primary, &aliases, "pat@example.com");
+    assert_eq!(r.email, "pat@example.com");
+    assert_eq!(r.signature_html.as_deref(), Some("<div>Pat</div>"));
+    // An address that is not a verified alias falls back to the primary.
+    let mut other = to_alias.clone();
+    other.delivered_to = vec!["pending@example.com".into()];
+    other.to = vec![Address { name: None, email: "pending@example.com".into() }];
+    assert_eq!(default_reply_from(&other, &aliases, "pat@example.com").email, "pat@example.com");
+}
+
+// ---------------- REQ-PRV-34 (Google case): riffle/state record ----------------
+
+#[tokio::test]
+async fn prv_34_state_record_restores_snooze_after_local_wipe() {
+    let mock = MockGmail::start().await;
+    let (p, secrets) = provider(&mock).await;
+    let due = "2026-12-12T08:00:00Z";
+    let record = serde_json::json!({"version":1,"snoozes":{"18c1a0000000a001":due},"screener":{}});
+    p.write_state_record(&record).await.unwrap();
+    // Replace once more: exactly one live record remains.
+    let record2 = serde_json::json!({"version":1,"snoozes":{"18c1a0000000a001":due,"18c1a0000000a005":"2026-12-13T08:00:00Z"},"screener":{}});
+    p.write_state_record(&record2).await.unwrap();
+    // "Wipe the local store": a brand-new provider with only the credentials.
+    drop(p);
+    let creds = Arc::new(GoogleCredentials::new(GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap(), secrets, rt_key()));
+    let fresh = GmailProvider::new(http_client(), mock.endpoints(), creds, "pat@example.com");
+    let got = fresh.read_state_record().await.unwrap().unwrap();
+    assert_eq!(got["snoozes"]["18c1a0000000a001"], due);
+    assert_eq!(got, record2);
+    // Hidden label, and the record is not in the mailbox list.
+    let state_label = mock.with(|s| s.labels.iter().find(|l| l.name == "riffle/state").cloned()).unwrap();
+    assert_eq!(state_label.label_list_visibility.as_deref(), Some("labelHide"));
+    assert!(!fresh.list_mailboxes().await.unwrap().iter().any(|m| m.name == "riffle/state"));
+    let live = mock.with(|s| {
+        s.messages.values().filter(|m| m.labels.contains(&state_label.id) && !m.labels.contains("TRASH")).count()
+    });
+    assert_eq!(live, 1);
+}
+
+// ---------------- auth errors from the provider ----------------
+
+#[tokio::test]
+async fn prv_09_revoked_grant_surfaces_as_invalid_grant_not_a_stall() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    p.list_mailboxes().await.unwrap();
+    mock.revoke_grant();
+    let e = p.list_mailboxes().await.unwrap_err();
+    assert!(matches!(e, ProviderError::Auth(AuthFailure::InvalidGrant { .. })), "{e:?}");
+}
+
+#[tokio::test]
+async fn prv_30_deleted_client_on_refresh_is_client_invalid() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    mock.set_client_error(CLIENT_ID, "deleted_client");
+    let e = p.list_mailboxes().await.unwrap_err();
+    assert_eq!(e, ProviderError::Auth(AuthFailure::ClientInvalid { code: "deleted_client".into() }));
+}
+
+#[tokio::test]
+async fn prv_08_admin_policy_on_sign_in_is_blocked_by_admin() {
+    let mock = MockGmail::start().await;
+    mock.register_client(CLIENT_ID, SECRET);
+    mock.set_authorize_error(Some("admin_policy_enforced"));
+    let client = GoogleOAuthClient::new(CLIENT_ID, SECRET).unwrap();
+    let e = oauth::sign_in(&http_client(), &mock.endpoints(), &client, &FollowRedirect, &Default::default(), Duration::from_secs(10))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        e,
+        AuthFlowError::Refused(AuthFailure::BlockedByAdmin { code: "admin_policy_enforced".into(), conditional_access: false })
+    );
+}
+
+/// REQ-TRI-14: the class labels Riffle creates (`riffle/class/*`) are hidden from Gmail's
+/// label list (and message list); a user label it creates stays visible.
+#[tokio::test]
+async fn tri_14_class_labels_created_hidden_from_label_list() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let crit = p.ensure_label("riffle/class/critical").await.unwrap();
+    let acme = p.ensure_label("Clients/Acme").await.unwrap();
+    let labels = mock.with(|s| s.labels.clone());
+    let find = |id: &str| labels.iter().find(|l| l.id == id).cloned().unwrap();
+    let c = find(&crit);
+    assert_eq!(c.name, "riffle/class/critical");
+    assert_eq!(c.label_list_visibility.as_deref(), Some("labelHide"));
+    assert_eq!(c.message_list_visibility.as_deref(), Some("hide"));
+    let a = find(&acme);
+    assert_eq!(a.label_list_visibility.as_deref(), Some("labelShow"));
+    assert_eq!(a.message_list_visibility.as_deref(), Some("show"));
+    // Asking again finds the existing label rather than creating a second one.
+    assert_eq!(p.ensure_label("riffle/class/critical").await.unwrap(), crit);
+    assert_eq!(mock.with(|s| s.labels.iter().filter(|l| l.name == "riffle/class/critical").count()), 1);
+}

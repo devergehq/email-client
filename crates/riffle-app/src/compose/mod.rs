@@ -1,0 +1,974 @@
+//! Compose (CMP): editor, recipients, send, signatures, drafts.
+//! Logic without GPUI lives here; drawing lives in `crate::views::compose`.
+//! Owned by the compose area worker: the shell does not edit this module.
+//!
+//! The shell's compose host holds the body and one header-field buffer
+//! (`Draft::recipients`), and decides where a draft is shown. Everything
+//! else about a message — every recipient field, subject, From, signature,
+//! quote, attachments, threading, the provider draft and the send — is a
+//! [`composer::Composer`] in the [`engine::ComposeEngine`] shared by every
+//! window. [`ComposeArea`] keeps the two in step and handles 05's commands
+//! before the shell does.
+
+pub mod addr;
+pub mod composer;
+pub mod contacts;
+pub mod engine;
+pub mod identity;
+pub mod markdown;
+pub mod mime;
+pub mod original;
+pub mod quote;
+pub mod quote_remote;
+pub mod signature;
+pub mod spell;
+pub mod store;
+
+pub use engine::{install_human, job_futures, pump, Backend, ComposeEngine, EngineRef, JobFuture};
+
+use crate::areas::{Area, Slot};
+use crate::state::compose::{ComposeFocus, Draft as HostDraft, Quote as HostQuote};
+use crate::state::layout::WindowKind;
+use crate::state::mailbox::View;
+use crate::state::text::TextBuffer;
+use crate::views::main::model::{ComposeHost, Pane, Placement, Request, Shared, SharedRef, WindowModel};
+use crate::views::main::MainView;
+use composer::{ComposerId, Field, Kind, SigState};
+use engine::{Picker, PickerKind, QuitState};
+use gpui::{AnyElement, Context};
+use riffle_core::ids::{AccountId, DraftId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::triage::TriageAction;
+use riffle_core::undo::UndoEntry;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+thread_local! {
+    static ENGINES: RefCell<Vec<(Weak<RefCell<Shared>>, EngineRef)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The compose engine for a set of windows (one per `Shared`).
+pub fn engine(shared: &SharedRef) -> EngineRef {
+    ENGINES.with(|e| {
+        let mut v = e.borrow_mut();
+        v.retain(|(w, _)| w.strong_count() > 0);
+        if let Some((_, eng)) = v.iter().find(|(w, _)| w.upgrade().is_some_and(|s| Rc::ptr_eq(&s, shared))) {
+            return eng.clone();
+        }
+        let eng: EngineRef = Rc::new(RefCell::new(ComposeEngine::default()));
+        v.push((Rc::downgrade(shared), eng.clone()));
+        eng
+    })
+}
+
+/// Startup: persist held and queued sends in the app's store file
+/// (riffle-store's outbox once it exists).
+/// App startup for compose: the send permission (D119), the on-disk
+/// Outbox, and the driver that runs provider calls on the app's tokio
+/// executor and applies their results on the UI thread.
+pub fn boot(cx: &mut gpui::App, shared: &SharedRef, human: Option<riffle_core::HumanCaller>) {
+    if let Some(h) = human {
+        install_human(h);
+    }
+    use_file_store(shared, crate::settings::support_dir().join("outbox.json"));
+    let acx = cx.to_async();
+    crate::views::compose::set_driver(Rc::new(move |eng: &EngineRef| {
+        for f in job_futures(eng) {
+            let handle = crate::integration::runtime::spawn(f);
+            let eng = eng.clone();
+            acx.spawn(async move |cx| {
+                if let Ok(Some(done)) = handle.await {
+                    eng.borrow_mut().apply(done);
+                    crate::views::compose::kick(&eng);
+                    cx.update(|cx| cx.refresh_windows());
+                }
+            })
+            .detach();
+        }
+    }));
+}
+
+pub fn use_file_store(shared: &SharedRef, path: std::path::PathBuf) {
+    engine(shared).borrow_mut().set_store(Box::new(store::JsonFileStore { path }));
+}
+
+/// Where a composer is shown in a window.
+#[derive(Default)]
+pub struct ComposeArea {
+    active: Cell<Option<ComposerId>>,
+    was_focused: Cell<bool>,
+}
+
+/// ⌘V with an image on the pasteboard: an inline `cid:` part at the cursor of
+/// the window's active composer (REQ-CMP-22). Returns the cid.
+pub fn paste_image(w: &mut WindowModel, mime: &str, bytes: Vec<u8>) -> Option<String> {
+    let eng = engine(&w.shared);
+    crate::areas::with_area(w, |a: &mut ComposeArea, w| {
+        a.link(w, &eng);
+        let id = a.active.get()?;
+        let cid = eng.borrow_mut().paste_image(id, mime, bytes);
+        a.push(w, &eng);
+        cid
+    })
+    .flatten()
+}
+
+/// Take the composer's request for the system file picker
+/// (`riffle.compose.attach` with no paths).
+pub fn take_file_picker_request(w: &WindowModel) -> bool {
+    std::mem::take(&mut engine(&w.shared).borrow_mut().want_file_picker)
+}
+
+fn host_draft(c: &composer::Composer) -> HostDraft {
+    let mut d = HostDraft::new(c.account.clone(), c.reply_thread.clone());
+    d.body = TextBuffer::new(&c.body);
+    d.body.set_cursor(c.cursor);
+    d.recipients = TextBuffer::new(c.field_text(c.field));
+    d.quote = c.quote.as_ref().filter(|_| !c.quote_removed).map(|q| HostQuote { text: q.attribution.clone(), expanded: q.expanded });
+    d.attachments = c.attachments.iter().filter(|a| a.inline_cid.is_none()).map(|a| a.name.clone()).collect();
+    d.focus = match c.kind {
+        Kind::Forward if c.to.is_empty() => ComposeFocus::Recipients,
+        Kind::New if c.to.is_empty() => ComposeFocus::Recipients,
+        _ => ComposeFocus::Body,
+    };
+    d
+}
+
+fn set_buffer(b: &mut TextBuffer, text: &str, cursor: usize) {
+    if b.text != text {
+        b.clear();
+        b.insert(text);
+    }
+    b.set_cursor(cursor);
+}
+
+fn mime_of(path: &str) -> String {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+    .into()
+}
+
+impl ComposeArea {
+    pub fn active(&self) -> Option<ComposerId> {
+        self.active.get()
+    }
+
+    /// Run a command in the shell only (areas are detached while an area
+    /// runs), without a second audit entry.
+    fn shell(w: &mut WindowModel, cmd: &str, arg: Option<&str>) {
+        w.run_arg(cmd, arg);
+        if w.ran.last().map(String::as_str) == Some(cmd) {
+            w.ran.pop();
+        }
+    }
+
+    /// Tie the window's compose host to its composer and copy the shell's
+    /// buffers into it.
+    fn link(&self, w: &mut WindowModel, eng: &EngineRef) {
+        {
+            let s = w.shared.borrow();
+            eng.borrow_mut().sync_accounts(&s.mailbox.accounts);
+        }
+        let Some(host) = &w.compose else {
+            self.active.set(None);
+            self.was_focused.set(false);
+            return;
+        };
+        let mut e = eng.borrow_mut();
+        let have = self.active.get().filter(|id| e.composers.contains_key(id));
+        let id = match have {
+            Some(id) => id,
+            None => {
+                let claimed = e.hosts.get(&host.draft.id).copied().filter(|id| e.composers.contains_key(id));
+                match claimed {
+                    Some(id) => id,
+                    None => {
+                        // A host the area did not create (session restore): adopt its text.
+                        let id = e.new_message(&host.draft.account);
+                        let c = e.composers.get_mut(&id).unwrap();
+                        c.body = host.draft.body.text.clone();
+                        c.cursor = host.draft.body.cursor;
+                        c.to = host.draft.recipients.text.clone();
+                        c.reply_thread = host.draft.reply_to.clone();
+                        e.hosts.insert(host.draft.id, id);
+                        id
+                    }
+                }
+            }
+        };
+        e.closed.remove(&id);
+        self.active.set(Some(id));
+        let c = e.composers.get_mut(&id).unwrap();
+        let d = &host.draft;
+        let mut changed = false;
+        if c.body != d.body.text {
+            c.body = d.body.text.clone();
+            changed = true;
+        }
+        c.cursor = d.body.cursor;
+        if c.field_text(c.field) != d.recipients.text {
+            let f = c.field;
+            c.set_field(f, d.recipients.text.clone());
+            changed = true;
+        }
+        let removed = d.quote.is_none() && c.quote.is_some();
+        if removed != c.quote_removed {
+            c.quote_removed = removed;
+            changed = true;
+        }
+        if let (Some(q), Some(hq)) = (c.quote.as_mut(), d.quote.as_ref()) {
+            q.expanded = hq.expanded;
+        }
+        if changed {
+            drop(e);
+            eng.borrow_mut().edited(id);
+            e = eng.borrow_mut();
+        }
+        // Blur saves at once (REQ-CMP-09).
+        let focused = w.focus == Pane::Compose;
+        if self.was_focused.get() && !focused {
+            e.save_now(id);
+        }
+        self.was_focused.set(focused);
+    }
+
+    /// Copy the composer back into the shell's buffers after compose changed it.
+    fn push(&self, w: &mut WindowModel, eng: &EngineRef) {
+        let (Some(id), Some(host)) = (self.active.get(), w.compose.as_mut()) else { return };
+        let e = eng.borrow();
+        let Some(c) = e.get(id) else { return };
+        set_buffer(&mut host.draft.body, &c.body, c.cursor);
+        let ft = c.field_text(c.field).to_string();
+        let n = ft.chars().count();
+        set_buffer(&mut host.draft.recipients, &ft, n);
+        host.draft.attachments = c.attachments.iter().filter(|a| a.inline_cid.is_none()).map(|a| a.name.clone()).collect();
+        if c.quote.is_some() && !c.quote_removed && host.draft.quote.is_none() {
+            host.draft.quote = c.quote.as_ref().map(|q| HostQuote { text: q.attribution.clone(), expanded: q.expanded });
+        }
+    }
+
+    /// Show a composer: inline in this window for a reply whose thread this
+    /// window lists, else in a compose window.
+    fn show(&self, w: &mut WindowModel, eng: &EngineRef, id: ComposerId, inline: Option<ThreadId>) {
+        let draft = match eng.borrow().get(id) {
+            Some(c) => host_draft(c),
+            None => return,
+        };
+        let full = w.full_screen && inline.is_none();
+        if (inline.is_some() || full) && w.kind != WindowKind::Compose {
+            if let Some(t) = &inline {
+                if let Some(i) = w.rows().iter().position(|r| &r.thread == t) {
+                    w.cursor = i;
+                }
+                eng.borrow_mut().parked.remove(t);
+            }
+            eng.borrow_mut().hosts.insert(draft.id, id);
+            w.compose = Some(ComposeHost { draft, placement: if full { Placement::Card } else { Placement::Inline } });
+            w.focus = Pane::Compose;
+            self.active.set(Some(id));
+            self.was_focused.set(true);
+        } else {
+            eng.borrow_mut().hosts.insert(draft.id, id);
+            w.requests.push(Request::OpenCompose(Box::new(draft)));
+        }
+    }
+
+    /// Close this window's composer surface (after Send, Discard).
+    fn close_host(&self, w: &mut WindowModel) {
+        w.compose = None;
+        self.active.set(None);
+        self.was_focused.set(false);
+        if w.kind == WindowKind::Compose {
+            w.requests.push(Request::Close);
+        } else {
+            w.focus = if w.focused_thread().is_some() { Pane::Reader } else { Pane::List };
+        }
+    }
+
+    fn clear_marker(w: &WindowModel, thread: &Option<ThreadId>) {
+        let Some(t) = thread else { return };
+        let mut s = w.shared.borrow_mut();
+        let ids = s.mailbox.thread(t).map(|t| t.messages.clone()).unwrap_or_default();
+        for id in ids {
+            if let Some(m) = s.mailbox.messages.get_mut(&id) {
+                m.labels.remove(&Label::Draft);
+            }
+        }
+        s.mailbox.touch();
+    }
+
+    fn reply(&self, w: &mut WindowModel, eng: &EngineRef, kind: Kind, arg: Option<&str>) -> bool {
+        let Some(t) = w.focused_thread() else { return false };
+        let parked = eng.borrow().parked.get(&t).copied();
+        if let Some(id) = parked {
+            self.show(w, eng, id, Some(t));
+            return true;
+        }
+        let msg = w.shared.borrow().mailbox.latest(&t).cloned();
+        let Some(msg) = msg else { return false };
+        // Text selected in this thread's reader becomes the quote (REQ-CMP-21).
+        let picked = crate::reader::states().into_iter().find_map(|s| {
+            let mut s = s.borrow_mut();
+            if s.thread.as_ref() == Some(&t) { s.selection.take() } else { None }
+        });
+        if picked.is_some() {
+            eng.borrow_mut().reader_selection = picked;
+        }
+        let id = {
+            let mut e = eng.borrow_mut();
+            let o = e.original(&msg);
+            let sel = arg.map(str::to_string).or_else(|| e.reader_selection.take());
+            e.respond(kind, &o, sel.as_deref())
+        };
+        self.show(w, eng, id, Some(t));
+        true
+    }
+
+    fn undo(&self, w: &mut WindowModel, eng: &EngineRef, only_send: bool) -> bool {
+        let top = {
+            let s = w.shared.borrow();
+            if only_send {
+                // "Undo Send" in the palette: the most recent held send.
+                let keys = eng.borrow().held_keys();
+                keys.last().map(|k| UndoEntry::SendHold { account: AccountId::new(""), draft: DraftId::new(k.clone()), release_at_ms: 0 })
+            } else {
+                s.mailbox.undo.peek().cloned()
+            }
+        };
+        match top {
+            Some(UndoEntry::SendHold { draft, .. }) => {
+                {
+                    let mut s = w.shared.borrow_mut();
+                    s.mailbox.undo.remove_send_hold(&draft);
+                }
+                let r = eng.borrow_mut().cancel_hold(draft.as_str());
+                if let Some((id, done)) = r {
+                    if let Some(t) = done {
+                        // Send and Done: the Done entry sits right under the hold.
+                        let mut s = w.shared.borrow_mut();
+                        let is_done = matches!(s.mailbox.undo.peek(), Some(UndoEntry::Triage { action: TriageAction::Done, deltas }) if deltas.iter().any(|(_, d)| s.mailbox.messages.get(&d.message).is_some_and(|m| m.thread_id == t)));
+                        if is_done {
+                            s.mailbox.undo();
+                        }
+                    }
+                    let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
+                    self.show(w, eng, id, thread);
+                    w.toast = Some("Send cancelled".into());
+                }
+                true
+            }
+            Some(UndoEntry::DiscardedDraft { draft, .. }) => {
+                w.shared.borrow_mut().mailbox.undo.pop();
+                let id = eng.borrow_mut().restore_discard(draft.as_str());
+                if let Some(id) = id {
+                    let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
+                    self.show(w, eng, id, thread);
+                    w.toast = Some("Draft restored".into());
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Release expired holds, autosave, toast countdown, quit (the periodic tick).
+    fn tick(&self, w: &mut WindowModel, eng: &EngineRef) {
+        let released = {
+            let mut e = eng.borrow_mut();
+            if !e.recovered {
+                let resume = e.recover();
+                let mut s = w.shared.borrow_mut();
+                for (key, account, at) in resume {
+                    s.mailbox.undo.push(UndoEntry::SendHold { account, draft: DraftId::new(key), release_at_ms: at });
+                }
+            }
+            e.autosave();
+            e.release_due(false)
+        };
+        {
+            let mut s = w.shared.borrow_mut();
+            for k in &released {
+                s.mailbox.undo.remove_send_hold(&DraftId::new(k.clone()));
+            }
+        }
+        self.toast(w, eng);
+        let mut e = eng.borrow_mut();
+        let now = e.now();
+        if let Some(QuitState::Sending { until_ms }) = e.quit {
+            let busy = e.sends.iter().any(|s| s.state == store::SendState::Sending);
+            if !busy || now >= until_ms {
+                e.quit = Some(QuitState::Ready);
+            }
+        }
+        if e.quit == Some(QuitState::Ready) {
+            e.quit = None;
+            w.requests.push(Request::Quit);
+        }
+    }
+
+    fn toast(&self, w: &mut WindowModel, eng: &EngineRef) {
+        let e = eng.borrow();
+        let now = e.now();
+        let held = e.sends.iter().filter(|s| s.state == store::SendState::Held).max_by_key(|s| s.release_at_ms);
+        match held {
+            Some(s) => {
+                let secs = ((s.release_at_ms - now).max(0) + 999) / 1000;
+                w.toast = Some(format!("Sending in {secs} s · Undo"));
+            }
+            None if w.toast.as_deref().is_some_and(|t| t.starts_with("Sending in")) => {
+                w.toast = Some(if e.sends.iter().any(|s| matches!(s.state, store::SendState::Queued { .. })) { "Message in Outbox".into() } else { "Message sent".into() });
+            }
+            None => {}
+        }
+    }
+
+    fn send(&self, w: &mut WindowModel, eng: &EngineRef, and_done: bool) -> bool {
+        let Some(id) = self.active.get() else { return false };
+        if w.focus != Pane::Compose {
+            return false;
+        }
+        let pre = eng.borrow_mut().preflight(id);
+        match pre {
+            Err(m) | Ok(Some(m)) => {
+                w.hint = Some(m.clone());
+                w.toast = Some(m);
+                return true;
+            }
+            Ok(None) => {}
+        }
+        let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
+        let done = if and_done { thread.clone() } else { None };
+        if let Some(t) = &done {
+            w.shared.borrow_mut().mailbox.triage(TriageAction::Done, std::slice::from_ref(t));
+        }
+        let held = eng.borrow_mut().hold(id, done.clone());
+        let Some((key, release)) = held else { return true };
+        let account = eng.borrow().sends.iter().find(|s| s.key == key).map(|s| AccountId::new(s.account.clone())).unwrap_or_else(|| AccountId::new(""));
+        if eng.borrow().settings.undo_secs == 0 {
+            eng.borrow_mut().release_due(true);
+        } else {
+            let mut s = w.shared.borrow_mut();
+            s.mailbox.undo.push(UndoEntry::SendHold { account, draft: DraftId::new(key), release_at_ms: release });
+            s.mailbox.redo.clear();
+        }
+        Self::clear_marker(w, &thread);
+        self.close_host(w);
+        self.toast(w, eng);
+        if done.is_some() {
+            let n = w.rows().len();
+            if w.cursor >= n {
+                w.cursor = n.saturating_sub(1);
+            }
+        }
+        true
+    }
+
+    fn picker_items(&self, w: &WindowModel, eng: &EngineRef, p: &Picker) -> Vec<String> {
+        let e = eng.borrow();
+        match p.kind {
+            PickerKind::From => e.identities.picker().into_iter().map(|(_, a)| a.email).collect(),
+            PickerKind::Recipients => {
+                let Some(c) = e.get(p.composer) else { return vec![] };
+                let typed = c.field_text(c.field).rsplit([',', ';']).next().unwrap_or("").trim().to_string();
+                let book = e.contacts(&w.shared.borrow().mailbox);
+                book.suggest(&typed, 8).into_iter().map(|k| addr::display(&k.address)).collect()
+            }
+        }
+    }
+
+    fn picker_cmd(&self, w: &mut WindowModel, eng: &EngineRef, cmd: &str) -> bool {
+        let p = eng.borrow().picker.clone();
+        let p = match p {
+            Some(p) => p,
+            None => {
+                // Suggestions open while typing a recipient.
+                let Some(id) = self.active.get() else { return false };
+                let typing = w.compose.as_ref().is_some_and(|h| h.draft.autocomplete_open) && eng.borrow().get(id).is_some_and(|c| c.field != Field::Subject);
+                if !typing {
+                    return false;
+                }
+                let p = Picker { composer: id, kind: PickerKind::Recipients, index: 0 };
+                eng.borrow_mut().picker = Some(p.clone());
+                p
+            }
+        };
+        let items = self.picker_items(w, eng, &p);
+        match cmd {
+            "autocomplete.next" | "autocomplete.previous" => {
+                let n = items.len().max(1);
+                let i = if cmd.ends_with("next") { (p.index + 1) % n } else { (p.index + n - 1) % n };
+                if let Some(pp) = eng.borrow_mut().picker.as_mut() {
+                    pp.index = i;
+                }
+            }
+            "autocomplete.accept" => {
+                let choice = items.get(p.index).cloned();
+                eng.borrow_mut().picker = None;
+                if let Some(choice) = choice {
+                    match p.kind {
+                        PickerKind::From => {
+                            eng.borrow_mut().set_from(p.composer, &choice);
+                        }
+                        PickerKind::Recipients => {
+                            let mut e = eng.borrow_mut();
+                            let now = e.now();
+                            if let Some(c) = e.get_mut(p.composer) {
+                                let f = c.field;
+                                let t = c.field_text(f).to_string();
+                                let keep = match t.rfind([',', ';']) {
+                                    Some(i) => format!("{}, ", t[..i].trim_end()),
+                                    None => String::new(),
+                                };
+                                c.set_field(f, format!("{keep}{choice}, "));
+                                c.touch(now);
+                            }
+                        }
+                    }
+                }
+                self.close_picker(w);
+                self.push(w, eng);
+            }
+            _ => {
+                eng.borrow_mut().picker = None;
+                self.close_picker(w);
+            }
+        }
+        true
+    }
+
+    fn close_picker(&self, w: &mut WindowModel) {
+        if let Some(h) = w.compose.as_mut() {
+            h.draft.autocomplete_open = false;
+        }
+    }
+
+    fn switch_field(&self, w: &mut WindowModel, eng: &EngineRef, f: Field) {
+        let Some(id) = self.active.get() else { return };
+        eng.borrow_mut().field_focus(id, f);
+        self.push(w, eng);
+        if let Some(h) = w.compose.as_mut() {
+            h.draft.focus = ComposeFocus::Recipients;
+            h.draft.autocomplete_open = false;
+        }
+        w.focus = Pane::Compose;
+    }
+
+    fn with_composer(&self, eng: &EngineRef, f: impl FnOnce(&mut composer::Composer, i64)) -> bool {
+        let Some(id) = self.active.get() else { return false };
+        let mut e = eng.borrow_mut();
+        let now = e.now();
+        let Some(c) = e.get_mut(id) else { return false };
+        f(c, now);
+        c.touch(now);
+        true
+    }
+}
+
+impl Area for ComposeArea {
+    fn name(&self) -> &'static str {
+        "compose"
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn run(&mut self, w: &mut WindowModel, cmd: &str, arg: Option<&str>) -> bool {
+        let eng = engine(&w.shared);
+        let handled = self.run_cmd(w, &eng, cmd, arg);
+        crate::views::compose::kick(&eng);
+        handled
+    }
+
+    fn render(&self, slot: Slot, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
+        crate::views::compose::render(self, slot, w, cx)
+    }
+}
+
+impl ComposeArea {
+    fn run_cmd(&mut self, w: &mut WindowModel, eng: &EngineRef, cmd: &str, arg: Option<&str>) -> bool {
+        let eng = eng.clone();
+        self.link(w, &eng);
+        match cmd {
+            "riffle.compose" => {
+                let account = {
+                    let s = w.shared.borrow();
+                    w.filter.first().cloned().or_else(|| eng.borrow().settings.default_account.clone()).or_else(|| s.mailbox.registry.default_compose_account().map(|a| a.id.clone()))
+                };
+                let Some(a) = account else { return false };
+                let id = eng.borrow_mut().new_message(&a);
+                self.show(w, &eng, id, None);
+                true
+            }
+            "riffle.mailto" => {
+                let account = {
+                    let s = w.shared.borrow();
+                    eng.borrow().settings.default_account.clone().or_else(|| s.mailbox.registry.default_compose_account().map(|a| a.id.clone()))
+                };
+                let (Some(a), Some(url)) = (account, arg) else { return false };
+                let id = eng.borrow_mut().mailto(url, &a);
+                if let Some(id) = id {
+                    let d = host_draft(eng.borrow().get(id).unwrap());
+                    eng.borrow_mut().hosts.insert(d.id, id);
+                    w.requests.push(Request::OpenCompose(Box::new(d)));
+                }
+                true
+            }
+            "riffle.reply" => self.reply(w, &eng, Kind::Reply, arg),
+            "riffle.reply_all" => self.reply(w, &eng, Kind::ReplyAll, arg),
+            "riffle.forward" => self.reply(w, &eng, Kind::Forward, arg),
+            "riffle.compose.pop_out" => {
+                let Some(id) = self.active.get() else { return false };
+                let Some(host) = w.compose.take_if(|c| c.placement != Placement::Window) else { return false };
+                {
+                    let mut e = eng.borrow_mut();
+                    if let Some(c) = e.get_mut(id) {
+                        c.cursor = host.draft.body.cursor;
+                    }
+                    if let Some(t) = &host.draft.reply_to {
+                        e.parked.remove(t);
+                    }
+                    e.hosts.insert(host.draft.id, id);
+                }
+                self.active.set(None);
+                self.was_focused.set(false);
+                w.requests.push(Request::OpenCompose(Box::new(host.draft)));
+                w.focus = Pane::Reader;
+                true
+            }
+            "riffle.compose.close" | "window.close" | "riffle.compose.save" => {
+                if eng.borrow().picker.is_some() {
+                    eng.borrow_mut().picker = None;
+                    self.close_picker(w);
+                    return true;
+                }
+                // Esc first dismisses suggestions; closing a window always saves.
+                if cmd == "riffle.compose.close" && w.compose.as_ref().is_some_and(|h| h.draft.autocomplete_open) {
+                    return false;
+                }
+                let Some(id) = self.active.get() else { return false };
+                let placement = w.compose.as_ref().map(|h| h.placement);
+                let closes = match cmd {
+                    "riffle.compose.save" => false,
+                    "riffle.compose.close" => placement != Some(Placement::Window),
+                    _ => placement != Some(Placement::Inline) || w.kind == WindowKind::Compose,
+                };
+                let mut e = eng.borrow_mut();
+                e.save_now(id);
+                if closes {
+                    let thread = e.get(id).and_then(|c| c.reply_thread.clone());
+                    let has = e.get(id).is_some_and(|c| c.has_content());
+                    if let (Some(t), true) = (thread, has && placement == Some(Placement::Inline)) {
+                        e.parked.insert(t, id);
+                    }
+                    e.closed.insert(id);
+                    drop(e);
+                    self.active.set(None);
+                    self.was_focused.set(false);
+                }
+                false
+            }
+            "riffle.compose.discard" => {
+                let Some(id) = self.active.get() else { return false };
+                let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
+                let (key, account) = {
+                    let mut e = eng.borrow_mut();
+                    let account = e.get(id).map(|c| c.account.clone()).unwrap_or_else(|| AccountId::new(""));
+                    (e.discard(id), account)
+                };
+                if let Some(key) = key {
+                    let mut s = w.shared.borrow_mut();
+                    if let Some(UndoEntry::DiscardedDraft { draft, .. }) = s.mailbox.undo.push(UndoEntry::DiscardedDraft { account, draft: DraftId::new(key) }) {
+                        eng.borrow_mut().forget_discard(draft.as_str());
+                    }
+                    s.mailbox.redo.clear();
+                }
+                Self::clear_marker(w, &thread);
+                self.close_host(w);
+                w.toast = Some("Draft discarded · Undo".into());
+                true
+            }
+            "riffle.send" => self.send(w, &eng, false),
+            "riffle.send_and_done" => self.send(w, &eng, true),
+            "riffle.undo" => self.undo(w, &eng, false),
+            "riffle.undo_send" => self.undo(w, &eng, true),
+            "text.undo" => {
+                let Some(id) = self.active.get() else { return false };
+                if w.focus != Pane::Compose {
+                    return false;
+                }
+                let mut e = eng.borrow_mut();
+                let now = e.now();
+                match e.get_mut(id) {
+                    Some(c) if c.sig_undo => {
+                        c.sig = SigState::Block;
+                        c.sig_undo = false;
+                        c.touch(now);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+            "riffle.compose.tick" => {
+                self.tick(w, &eng);
+                true
+            }
+            "riffle.compose.cc" => {
+                self.switch_field(w, &eng, Field::Cc);
+                true
+            }
+            "riffle.compose.bcc" => {
+                self.switch_field(w, &eng, Field::Bcc);
+                true
+            }
+            "riffle.compose.field" => {
+                let f = match arg {
+                    Some("cc") => Field::Cc,
+                    Some("bcc") => Field::Bcc,
+                    Some("subject") => Field::Subject,
+                    _ => Field::To,
+                };
+                self.switch_field(w, &eng, f);
+                true
+            }
+            "riffle.compose.from" => {
+                let Some(id) = self.active.get() else { return false };
+                let index = {
+                    let e = eng.borrow();
+                    let from = e.get(id).map(|c| c.from.clone()).unwrap_or_default();
+                    e.identities.picker().iter().position(|(_, a)| addr::same(&a.email, &from)).unwrap_or(0)
+                };
+                eng.borrow_mut().picker = Some(Picker { composer: id, kind: PickerKind::From, index });
+                if let Some(h) = w.compose.as_mut() {
+                    // The picker list uses the Autocomplete context's keys.
+                    h.draft.focus = ComposeFocus::Recipients;
+                    h.draft.autocomplete_open = true;
+                }
+                w.focus = Pane::Compose;
+                true
+            }
+            "riffle.compose.from.choose" => {
+                let (Some(id), Some(email)) = (self.active.get(), arg) else { return false };
+                eng.borrow_mut().set_from(id, email);
+                true
+            }
+            "autocomplete.next" | "autocomplete.previous" | "autocomplete.accept" | "autocomplete.dismiss" => self.picker_cmd(w, &eng, cmd),
+            "riffle.compose.bold" | "riffle.compose.italic" | "riffle.compose.link" => {
+                let how = match cmd {
+                    "riffle.compose.bold" => markdown::Wrap::Bold,
+                    "riffle.compose.italic" => markdown::Wrap::Italic,
+                    _ => markdown::Wrap::Link,
+                };
+                let arg_sel = arg.and_then(|a| a.split_once("..")).and_then(|(a, b)| Some(a.parse().ok()?..b.parse().ok()?));
+                // The body field's own selection (shift+arrows), when the host shows it.
+                let host_sel = w.compose.as_ref().filter(|h| h.draft.focus == ComposeFocus::Body).and_then(|h| h.draft.body.selection());
+                let ok = self.with_composer(&eng, |c, _| {
+                    let sel = arg_sel.or(host_sel).or(c.selection.take()).unwrap_or(c.cursor..c.cursor);
+                    let (t, cur) = markdown::wrap(&c.body, sel, how);
+                    c.body = t;
+                    c.cursor = cur;
+                });
+                self.push(w, &eng);
+                ok
+            }
+            "riffle.compose.preview" => self.with_composer(&eng, |c, _| c.preview = !c.preview),
+            "riffle.compose.plain_text" => self.with_composer(&eng, |c, _| c.plain_only = !c.plain_only),
+            "riffle.signature.remove" => self.with_composer(&eng, |c, _| {
+                if c.sig == SigState::Block {
+                    c.sig = SigState::Removed;
+                    c.sig_undo = true;
+                }
+            }),
+            "riffle.signature.to_text" => {
+                let ok = self.with_composer(&eng, |c, _| {
+                    if let (SigState::Block, Some(sig)) = (c.sig, c.signature_html.clone()) {
+                        let text = signature::html_to_text(&sig);
+                        if !text.is_empty() {
+                            c.body = format!("{}\n\n{text}", c.body.trim_end());
+                        }
+                        c.sig = SigState::Converted;
+                    }
+                });
+                self.push(w, &eng);
+                ok
+            }
+            "riffle.signatures.refresh" => {
+                eng.borrow_mut().refresh_signatures();
+                true
+            }
+            "riffle.quote.remove" => {
+                self.with_composer(&eng, |c, _| c.quote_removed = true);
+                false
+            }
+            "riffle.compose.attach" => {
+                let Some(id) = self.active.get() else { return false };
+                match arg {
+                    None => eng.borrow_mut().want_file_picker = true,
+                    Some(paths) => {
+                        for p in paths.lines().filter(|l| !l.trim().is_empty()) {
+                            match std::fs::read(p.trim()) {
+                                Ok(bytes) => {
+                                    let name = std::path::Path::new(p.trim()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+                                    eng.borrow_mut().attach(id, original::Attachment { name, mime: mime_of(p), bytes, inline_cid: None });
+                                }
+                                Err(e) => w.toast = Some(format!("Could not attach {p}: {e}")),
+                            }
+                        }
+                        self.push(w, &eng);
+                    }
+                }
+                true
+            }
+            "riffle.compose.remove_attachment" => {
+                let i: usize = arg.and_then(|a| a.parse().ok()).unwrap_or(usize::MAX);
+                let ok = self.with_composer(&eng, |c, _| {
+                    let files: Vec<usize> = c.attachments.iter().enumerate().filter(|(_, a)| a.inline_cid.is_none()).map(|(i, _)| i).collect();
+                    if let Some(&j) = files.get(i) {
+                        c.attachments.remove(j);
+                    }
+                });
+                self.push(w, &eng);
+                ok
+            }
+            "riffle.compose.keep_this" | "riffle.compose.use_other" => {
+                let Some(id) = self.active.get() else { return false };
+                eng.borrow_mut().resolve_conflict(id, cmd.ends_with("keep_this"));
+                self.push(w, &eng);
+                true
+            }
+            "riffle.compose.spelling" => {
+                // arg: "start:end:replacement" (byte offsets in the body).
+                let Some((r, word)) = arg.and_then(|a| {
+                    let mut it = a.splitn(3, ':');
+                    let s: usize = it.next()?.parse().ok()?;
+                    let e: usize = it.next()?.parse().ok()?;
+                    Some((s..e, it.next()?.to_string()))
+                }) else {
+                    return false;
+                };
+                let ok = self.with_composer(&eng, |c, _| {
+                    if r.end <= c.body.len() && c.body.is_char_boundary(r.start) && c.body.is_char_boundary(r.end) {
+                        c.body = spell::replace(&c.body, r.clone(), &word);
+                        c.cursor = c.body[..r.start].chars().count() + word.chars().count();
+                    }
+                });
+                self.push(w, &eng);
+                ok
+            }
+            "riffle.compose.spellcheck_toggle" => {
+                let mut e = eng.borrow_mut();
+                e.settings.spellcheck = !e.settings.spellcheck;
+                false
+            }
+            "riffle.open" => {
+                if w.view == View::Drafts {
+                    if let Some(t) = w.focused_thread() {
+                        let draft = eng.borrow().known_drafts.iter().find(|k| k.thread.as_deref() == Some(t.as_str())).map(|k| k.draft.clone());
+                        if let Some(d) = draft {
+                            return self.run_cmd(w, &eng, "riffle.draft.open", Some(&d));
+                        }
+                    }
+                    return false;
+                }
+                let parked = w.focused_thread().and_then(|t| eng.borrow().parked.get(&t).copied().map(|id| (t, id)));
+                match parked {
+                    Some((t, id)) => {
+                        Self::shell(w, cmd, arg);
+                        self.show(w, &eng, id, Some(t));
+                        true
+                    }
+                    None => false,
+                }
+            }
+            "riffle.draft.open" => {
+                let Some(d) = arg else { return false };
+                let r = {
+                    let s = w.shared.borrow();
+                    let mb = &s.mailbox;
+                    eng.borrow_mut().open_draft(d, |thread, irt| {
+                        // A reply into a synced thread: same provider thread with other
+                        // messages, or In-Reply-To matching a synced message.
+                        let by_thread = mb.thread(&ThreadId::new(thread)).filter(|t| t.messages.iter().any(|m| mb.messages.get(m).is_some_and(|m| !m.labels.contains(&Label::Draft))));
+                        if let Some(t) = by_thread {
+                            return Some(t.id.clone());
+                        }
+                        let irt = irt?.trim().trim_matches(['<', '>']).to_string();
+                        mb.messages.values().find(|m| m.rfc822_id.as_deref().map(|i| i.trim_matches(['<', '>'])) == Some(irt.as_str())).map(|m| m.thread_id.clone())
+                    })
+                };
+                match r {
+                    Some(Ok((id, thread))) => self.show(w, &eng, id, thread),
+                    Some(Err(id)) => {
+                        if self.active.get() == Some(id) {
+                            w.focus = Pane::Compose;
+                        } else {
+                            eng.borrow_mut().focus_requests.push(id);
+                        }
+                    }
+                    None => w.toast = Some("Draft not found".into()),
+                }
+                true
+            }
+            "riffle.toggle_offline" => {
+                Self::shell(w, cmd, arg);
+                let online = w.shared.borrow().mailbox.online;
+                eng.borrow_mut().set_online(online);
+                true
+            }
+            "app.quit" => {
+                let held = !eng.borrow().held_keys().is_empty();
+                if held {
+                    eng.borrow_mut().quit = Some(QuitState::Asking);
+                    return true;
+                }
+                false
+            }
+            "riffle.quit.send_now" => {
+                let released = {
+                    let mut e = eng.borrow_mut();
+                    let until = e.now() + engine::QUIT_WAIT_MS;
+                    e.quit = Some(QuitState::Sending { until_ms: until });
+                    e.release_due(true)
+                };
+                let mut s = w.shared.borrow_mut();
+                for k in released {
+                    s.mailbox.undo.remove_send_hold(&DraftId::new(k));
+                }
+                true
+            }
+            "riffle.quit.later" => {
+                eng.borrow_mut().quit = None;
+                w.requests.push(Request::Quit);
+                true
+            }
+            "riffle.quit.cancel" => {
+                eng.borrow_mut().quit = None;
+                true
+            }
+            "riffle.outbox.send_now" | "riffle.outbox.edit" | "riffle.outbox.discard" => {
+                let Some(key) = arg else { return false };
+                let choice = cmd.trim_start_matches("riffle.outbox.");
+                let id = eng.borrow_mut().overdue(key, choice);
+                if let Some(id) = id {
+                    let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
+                    self.show(w, &eng, id, thread);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}

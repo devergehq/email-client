@@ -1,0 +1,309 @@
+//! App-level glue: the shared state global, keystroke interception, the
+//! menu bar and Dock menu, and opening windows.
+//!
+//! Every key reaches Riffle's own keymap engine through a keystroke
+//! interceptor ([`crate::keymap`] owns resolution, chords and the text-context
+//! rule). GPUI key bindings are registered only so the macOS menu bar can show
+//! modifier shortcuts as key equivalents (REQ-MNU-19): their context never
+//! matches, so they never dispatch on their own.
+
+use crate::keymap::{Keymap, Stroke};
+use crate::menus::{self, BuiltItem, Node};
+use crate::state::compose::Draft;
+use crate::state::layout::{Frame, WindowKind};
+use crate::state::session::Session;
+use crate::keymap::user::KeymapFile;
+use crate::views::main::model::{Request, SharedRef, WindowModel};
+use crate::views::main::MainView;
+use gpui::{
+    point, px, size, Action, App, AppContext, Bounds, Global, KeyBinding, Menu, MenuItem, SystemMenuType, TaskExt, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions,
+};
+use std::time::Instant;
+
+/// Runs a Riffle command from a menu item. The same dispatcher as keys and the palette.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = riffle, no_json)]
+pub struct RunCommand {
+    pub id: String,
+    pub arg: Option<String>,
+}
+
+/// A menu item whose "Enabled when" rule is false: no listener is ever
+/// registered for it, so AppKit's validation greys it out.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = riffle, no_json)]
+pub struct DisabledCommand {
+    pub id: String,
+    pub arg: Option<String>,
+}
+
+/// A context no element ever declares: bindings in it only label menus.
+pub const MENU_ONLY_CONTEXT: &str = "RiffleMenuOnly";
+
+/// The traffic lights' origin: 14 pt buttons centred 26 pt from the top of the
+/// 52 pt band (REQ-WIN-01).
+pub const TRAFFIC_LIGHTS: (f32, f32) = (20.0, 19.0);
+pub const TRAFFIC_LIGHT_SIZE: f32 = 14.0;
+
+pub struct RiffleGlobal {
+    pub shared: SharedRef,
+    pub last_menus: Option<Vec<menus::BuiltMenu>>,
+    pub menu_keys: Vec<(String, String)>,
+}
+
+impl Global for RiffleGlobal {}
+
+pub fn shared(cx: &App) -> SharedRef {
+    cx.global::<RiffleGlobal>().shared.clone()
+}
+
+/// Install the global, the keystroke interceptor and the menus.
+pub fn init(cx: &mut App, shared: SharedRef) {
+    cx.set_global(RiffleGlobal { shared, last_menus: None, menu_keys: vec![] });
+    cx.intercept_keystrokes(|ev, window, cx| {
+        let Some(Some(view)) = window.root::<MainView>() else { return };
+        let stroke = Stroke::from_gpui(&ev.keystroke);
+        let handled = view.update(cx, |v, cx| {
+            let h = paste(v, &stroke, cx) || v.model.key(stroke, Instant::now());
+            v.after_change(window, cx);
+            h
+        });
+        if handled {
+            cx.stop_propagation();
+        }
+    })
+    .detach();
+}
+
+/// ⌘V in a text field: an image on the pasteboard becomes an inline part of
+/// the composer (REQ-CMP-22); text is typed into the field.
+fn paste(v: &mut MainView, s: &Stroke, cx: &mut gpui::Context<MainView>) -> bool {
+    if s.key != "v" || !(s.cmd || s.ctrl) || s.shift || s.alt {
+        return false;
+    }
+    let ctx = v.model.context();
+    if !crate::keymap::Contexts::get().in_text(&ctx) {
+        return false;
+    }
+    let Some(item) = cx.read_from_clipboard() else { return false };
+    for e in item.entries() {
+        match e {
+            gpui::ClipboardEntry::Image(img) if ctx == "ComposeText" => {
+                return crate::compose::paste_image(&mut v.model, img.format.mime_type(), img.bytes.clone()).is_some();
+            }
+            gpui::ClipboardEntry::String(t) => {
+                v.model.edit(Some(t.text()));
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Options for a window of `kind` (REQ-WIN-01, REQ-WIN-07, REQ-WIN-11).
+pub fn window_options(kind: WindowKind, bounds: Bounds<gpui::Pixels>) -> WindowOptions {
+    let (mw, mh) = kind.min_size();
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Riffle".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(TRAFFIC_LIGHTS.0), px(TRAFFIC_LIGHTS.1))),
+        }),
+        window_min_size: Some(size(px(mw), px(mh))),
+        // Native window tabbing off: no tab bar, no Merge All Windows.
+        tabbing_identifier: None,
+        ..Default::default()
+    }
+}
+
+pub fn open(cx: &mut App, model: impl FnOnce(SharedRef) -> WindowModel + 'static, origin: Option<gpui::AnyWindowHandle>) {
+    let shared = shared(cx);
+    let m = model(shared);
+    let (w, h) = m.kind.default_size();
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    let opts = window_options(m.kind, bounds);
+    cx.open_window(opts, move |window, cx| cx.new(|cx| MainView::new(m, origin, window, cx))).detach_and_log_err(cx);
+}
+
+/// Carry out what a window asked for.
+pub fn handle_requests(view: &mut MainView, window: &mut Window, cx: &mut gpui::Context<MainView>) {
+    let reqs = std::mem::take(&mut view.model.requests);
+    let me = window.window_handle();
+    for r in reqs {
+        match r {
+            Request::OpenCompose(d) => {
+                let d: Draft = *d;
+                cx.defer(move |cx| open(cx, move |s| WindowModel::compose_window(s, d), Some(me)));
+            }
+            Request::OpenViewer => cx.defer(move |cx| open(cx, |s| WindowModel::new(s, WindowKind::Viewer), Some(me))),
+            Request::OpenThread(t) => cx.defer(move |cx| open(cx, move |s| WindowModel::thread_window(s, t), Some(me))),
+            Request::Close => window.remove_window(),
+            Request::FocusOrigin => {
+                if let Some(o) = view.origin {
+                    cx.defer(move |cx| {
+                        let _ = o.update(cx, |_, w, _| w.activate_window());
+                    });
+                }
+            }
+            Request::ToggleFullScreen => window.toggle_fullscreen(),
+            Request::Minimize => window.minimize_window(),
+            Request::Quit => cx.quit(),
+            // OAuth runs through riffle-sync's AccountSync::reauthenticate once
+            // sync is wired in; the request is recorded on the provider meanwhile.
+            Request::Settings => cx.defer(|cx| crate::views::settings::open(cx)),
+            Request::OAuth(_) | Request::AgentActivity => {}
+        }
+    }
+}
+
+fn gpui_item(i: &BuiltItem) -> MenuItem {
+    if i.system && i.command.is_none() {
+        return MenuItem::separator();
+    }
+    let id = i.command.clone().unwrap_or_default();
+    let arg = i.arg.clone();
+    let title = i.display_title();
+    let item = if i.enabled {
+        MenuItem::action(title, RunCommand { id, arg })
+    } else {
+        MenuItem::action(title, DisabledCommand { id, arg }).disabled(true)
+    };
+    item.checked(i.checked)
+}
+
+fn gpui_nodes(nodes: &[Node]) -> Vec<MenuItem> {
+    nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Separator => Some(MenuItem::separator()),
+            Node::Item(i) if i.system && i.command.is_none() => None,
+            Node::Item(i) => Some(gpui_item(i)),
+            Node::Submenu { title, items } if title == "Services" => Some(MenuItem::os_submenu(title.clone(), SystemMenuType::Services)),
+            Node::Submenu { title, items } => Some(MenuItem::submenu(Menu::new(title.clone()).items(gpui_nodes(items)))),
+        })
+        .collect()
+}
+
+/// Register menu-only key bindings for every modifier shortcut, so menu items
+/// show the live keymap's key equivalents (REQ-MNU-02, REQ-MNU-05).
+fn sync_menu_keys(cx: &mut App, keymap: &Keymap, built: &[menus::BuiltMenu]) {
+    let mut keys: Vec<(String, String, Option<String>)> = Vec::new();
+    for m in built {
+        for i in m.flat() {
+            if let (Some(k), Some(c)) = (&i.key_equivalent, &i.command) {
+                keys.push((k.first().gpui_source(), c.clone(), i.arg.clone()));
+            }
+        }
+    }
+    let sig: Vec<(String, String)> = keys.iter().map(|(k, c, a)| (k.clone(), format!("{c}:{a:?}"))).collect();
+    if cx.global::<RiffleGlobal>().menu_keys == sig {
+        return;
+    }
+    let _ = keymap;
+    cx.clear_key_bindings();
+    cx.bind_keys(keys.into_iter().map(|(k, id, arg)| {
+        let k: &'static str = Box::leak(k.into_boxed_str());
+        KeyBinding::new(k, RunCommand { id, arg }, Some(MENU_ONLY_CONTEXT))
+    }));
+    cx.global_mut::<RiffleGlobal>().menu_keys = sig;
+}
+
+/// Rebuild the menu bar and Dock menu from a window's state, if changed.
+pub fn refresh_menus(cx: &mut App, model: &WindowModel) {
+    let state = model.menu_state();
+    let dynamic = model.dynamic();
+    let shared = shared(cx);
+    let built = {
+        let s = shared.borrow();
+        menus::build(&state, &dynamic, &s.keymap)
+    };
+    if cx.global::<RiffleGlobal>().last_menus.as_ref() == Some(&built) {
+        return;
+    }
+    {
+        let s = shared.borrow();
+        sync_menu_keys(cx, &s.keymap, &built);
+    }
+    let gm: Vec<Menu> = built.iter().map(|m| Menu::new(m.title.clone()).items(gpui_nodes(&m.items))).collect();
+    cx.set_menus(gm);
+    let dock: Vec<MenuItem> = menus::dock(&state, &dynamic).iter().map(gpui_item).collect();
+    cx.set_dock_menu(dock);
+    cx.global_mut::<RiffleGlobal>().last_menus = Some(built);
+}
+
+pub fn open_main(cx: &mut App, model: WindowModel) -> gpui::Task<gpui::Result<WindowHandle<MainView>>> {
+    let (w, h) = model.kind.default_size();
+    let mut bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    if let Some(f) = model.frame {
+        // A frame less than half on a connected screen moves to the main one.
+        let screens: Vec<Frame> = cx.displays().iter().map(|d| to_frame(d.bounds())).collect();
+        let main = cx.primary_display().map(|d| to_frame(d.bounds())).unwrap_or(Frame { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 });
+        let r = f.rescue(&screens, main, model.kind);
+        bounds = Bounds::new(point(px(r.x), px(r.y)), size(px(r.w), px(r.h)));
+    }
+    let opts = window_options(model.kind, bounds);
+    cx.open_window(opts, move |window, cx| cx.new(|cx| MainView::new(model, None, window, cx)))
+}
+
+fn to_frame(b: Bounds<gpui::Pixels>) -> Frame {
+    Frame { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) }
+}
+
+/// Save every open window for relaunch (REQ-WIN-20).
+pub fn save_session(cx: &mut App) {
+    let mut session = Session::default();
+    for w in cx.windows() {
+        if let Some(h) = w.downcast::<MainView>() {
+            let _ = h.update(cx, |v, window, _| session.windows.push(v.model.saved(to_frame(window.bounds()))));
+        }
+    }
+    let _ = session.save(&crate::settings::support_dir());
+}
+
+/// `keyboard.preset` as a [`crate::keymap::Preset`].
+pub fn preset_of(name: &str) -> crate::keymap::Preset {
+    if name.eq_ignore_ascii_case("superhuman") {
+        crate::keymap::Preset::Superhuman
+    } else {
+        crate::keymap::Preset::Riffle
+    }
+}
+
+/// Apply the user keymap within 1 s of a save (REQ-KEY-16): poll its mtime
+/// every 250 ms; a malformed file keeps the previous keymap and shows a banner.
+pub fn watch_keymap(cx: &mut App, mut file: KeymapFile) {
+    cx.on_app_quit(|cx| {
+        save_session(cx);
+        async {}
+    })
+    .detach();
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+        // Settings › Keyboard › Preset rebuilds the keymap under the user file.
+        let want = Some(cx.update(|cx| preset_of(&shared(cx).borrow().settings.keyboard_preset)));
+        let preset_changed = match want {
+            Some(p) if p != file.preset => {
+                file.set_preset(p);
+                true
+            }
+            _ => false,
+        };
+        if file.poll() || preset_changed {
+            let (keymap, issues) = (file.keymap.clone(), file.issues.clone());
+            let _ = cx.update(|cx| {
+                let shared = shared(cx);
+                {
+                    let mut s = shared.borrow_mut();
+                    s.keymap = keymap;
+                    s.keymap_issues = issues;
+                }
+                cx.global_mut::<RiffleGlobal>().last_menus = None;
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+}

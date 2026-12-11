@@ -1,0 +1,427 @@
+//! Settings (12, SET): the one settings model every control of the ten
+//! panes reads and writes, persisted as `settings.json` in the store
+//! directory ([`support_dir`]).
+//!
+//! The shell reads a few values as plain fields (`theme`, `accent`,
+//! `density`, `font_size`, `dark_html`, `keyboard_preset`, `footer`); they
+//! stay fields on [`Settings`] and are nested in the file under 12's keys
+//! (`appearance.density`, `keyboard.preset`, `view.footer`, …). Everything
+//! else lives in one section struct per pane ([`model`]).
+//!
+//! - [`schema`]: the ten panes and every control, with its key (search, Restore Defaults).
+//! - [`store`]: the file: instant save, live reload, the invalid-file banner.
+//! - [`accounts`]: the Accounts pane over `riffle_provider::accounts::AccountRegistry`.
+//! - [`apply`]: what other crates read from settings (triage, notifications, remote content).
+//! - [`keys`]: the Keyboard pane's recorder and `keymap.json` overrides.
+//! - [`rules`]: the Rules editor's Preview over `riffle_rules::Pipeline::dry_run`.
+
+pub mod accounts;
+pub mod apply;
+pub mod keys;
+pub mod model;
+pub mod rules;
+pub mod schema;
+pub mod store;
+
+use crate::keymap::Preset;
+use crate::theme::{dark_html::DarkHtmlSetting, AccentChoice, Density, ThemeMode};
+use model::*;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+/// `~/Library/Application Support/Riffle` (macOS) or `%APPDATA%\Riffle`.
+/// `RIFFLE_SUPPORT_DIR` overrides it (tests, multiple profiles).
+pub fn support_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("RIFFLE_SUPPORT_DIR") {
+        return PathBuf::from(d);
+    }
+    if cfg!(target_os = "windows") {
+        if let Ok(a) = std::env::var("APPDATA") {
+            return PathBuf::from(a).join("Riffle");
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    PathBuf::from(home).join("Library/Application Support/Riffle")
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Settings {
+    // Read by the shell as fields.
+    /// `appearance.theme`
+    pub theme: ThemeMode,
+    /// `appearance.accent`
+    pub accent: AccentChoice,
+    /// `appearance.density`
+    pub density: Density,
+    /// `appearance.font_size`
+    pub font_size: f32,
+    /// `appearance.dark_html`
+    pub dark_html: DarkHtmlSetting,
+    /// `keyboard.preset`: "riffle" or "superhuman".
+    pub keyboard_preset: String,
+    /// `view.footer`
+    pub footer: bool,
+
+    // One section per pane.
+    pub general: General,
+    /// `accounts[]`, in account position order.
+    pub accounts: Vec<AccountSettings>,
+    pub inbox: Inbox,
+    pub mcp: Mcp,
+    pub agent: Agent,
+    pub keyboard: Keyboard,
+    pub appearance: AppearanceMore,
+    pub compose: Compose,
+    pub notify: Notify,
+    pub privacy: Privacy,
+    pub advanced: Advanced,
+    /// Top-level keys this version does not know; preserved, ignored.
+    pub extra: Extra,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: ThemeMode::System,
+            accent: AccentChoice::default(),
+            density: Density::Comfortable,
+            font_size: 13.0,
+            dark_html: DarkHtmlSetting::Adapt,
+            keyboard_preset: "riffle".into(),
+            footer: true,
+            general: General::default(),
+            accounts: vec![],
+            inbox: Inbox::default(),
+            mcp: Mcp::default(),
+            agent: Agent::default(),
+            keyboard: Keyboard::default(),
+            appearance: AppearanceMore::default(),
+            compose: Compose::default(),
+            notify: Notify::default(),
+            privacy: Privacy::default(),
+            advanced: Advanced::default(),
+            extra: Extra::new(),
+        }
+    }
+}
+
+impl Settings {
+    pub fn preset(&self) -> Preset {
+        if self.keyboard_preset == "superhuman" { Preset::Superhuman } else { Preset::Riffle }
+    }
+
+    pub fn path_in(dir: &Path) -> PathBuf {
+        dir.join("settings.json")
+    }
+
+    /// Settings from `dir`, or the defaults when the file is missing or invalid.
+    pub fn load(dir: &Path) -> Settings {
+        std::fs::read_to_string(Self::path_in(dir)).ok().and_then(|s| Settings::parse(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn parse(src: &str) -> Result<Settings, serde_json::Error> {
+        serde_json::from_str(src)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("settings serialise")
+    }
+
+    /// Write `settings.json` atomically (a reader never sees half a file).
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(".settings.json.tmp");
+        std::fs::write(&tmp, self.to_json())?;
+        std::fs::rename(tmp, Self::path_in(dir))
+    }
+
+    /// The settings as their JSON tree.
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).expect("settings serialise")
+    }
+
+    /// The value at a dotted key (`inbox.undo_depth`), if any.
+    pub fn get(&self, key: &str) -> Option<Value> {
+        let v = self.to_value();
+        let mut cur = &v;
+        for part in key.split('.') {
+            cur = cur.get(part)?;
+        }
+        Some(cur.clone())
+    }
+
+    /// Set the value at a dotted key. The result must still be valid
+    /// settings; otherwise nothing changes and the error is returned.
+    pub fn set(&mut self, key: &str, value: Value) -> Result<(), String> {
+        let mut tree = self.to_value();
+        let mut cur = &mut tree;
+        let parts: Vec<&str> = key.split('.').collect();
+        for (i, part) in parts.iter().enumerate() {
+            let obj = cur.as_object_mut().ok_or_else(|| format!("{key}: not an object at {part}"))?;
+            if i + 1 == parts.len() {
+                obj.insert(part.to_string(), value);
+                break;
+            }
+            cur = obj.entry(part.to_string()).or_insert_with(|| Value::Object(Default::default()));
+        }
+        let next: Settings = serde_json::from_value(tree).map_err(|e| format!("{key}: {e}"))?;
+        *self = next.normalised();
+        Ok(())
+    }
+
+    /// Rules that tie controls together, applied after every change.
+    pub fn normalised(mut self) -> Settings {
+        // Undo history and toast never go below 03's minimums.
+        self.inbox.undo_depth = self.inbox.undo_depth.clamp(UNDO_DEPTH_RANGE.0 as u32, UNDO_DEPTH_RANGE.1 as u32);
+        self.inbox.undo_toast_secs = self.inbox.undo_toast_secs.max(5);
+        // Inbox can never be unticked.
+        if !self.inbox.views.iter().any(|v| v == "inbox") {
+            self.inbox.views.insert(0, "inbox".into());
+        }
+        // The menu bar extra is off while Keep running is off (12 General).
+        if !self.general.keep_running {
+            self.general.menu_bar_extra = false;
+        }
+        // Tracking pixels stay blocked while remote content is blocked.
+        if self.privacy.remote_content == "block" {
+            self.privacy.block_trackers = true;
+        }
+        // 08's hard ceiling for a tool call.
+        self.mcp.max_batch = self.mcp.max_batch.clamp(1, 100);
+        self.keyboard.chord_timeout_ms = self.keyboard.chord_timeout_ms.clamp(CHORD_TIMEOUT_RANGE.0 as u32, CHORD_TIMEOUT_RANGE.1 as u32);
+        let (lo, hi) = crate::theme::FONT_SIZE_RANGE;
+        self.font_size = self.font_size.clamp(lo, hi);
+        if !UNDO_SEND_CHOICES.contains(&self.compose.undo_send_secs) {
+            self.compose.undo_send_secs = 10;
+        }
+        // Debug carries the time it was chosen, so it can revert in 24 h.
+        if self.advanced.log_level != "debug" {
+            self.advanced.log_level_debug_since_ms = None;
+        }
+        self
+    }
+
+    /// Debug logging reverts to Info 24 hours after it was chosen (REQ-SET-18).
+    /// Returns true when it reverted.
+    pub fn tick(&mut self, now_ms: i64) -> bool {
+        if self.advanced.log_level != "debug" {
+            return false;
+        }
+        match self.advanced.log_level_debug_since_ms {
+            None => {
+                self.advanced.log_level_debug_since_ms = Some(now_ms);
+                false
+            }
+            Some(t) if now_ms - t >= DEBUG_REVERT_MS => {
+                self.advanced.log_level = "info".into();
+                self.advanced.log_level_debug_since_ms = None;
+                true
+            }
+            Some(_) => false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the file's shape
+
+fn theme_str(t: ThemeMode) -> &'static str {
+    match t {
+        ThemeMode::System => "system",
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+    }
+}
+
+fn theme_parse(s: &str) -> Option<ThemeMode> {
+    Some(match s {
+        "system" => ThemeMode::System,
+        "light" => ThemeMode::Light,
+        "dark" => ThemeMode::Dark,
+        _ => return None,
+    })
+}
+
+pub fn density_str(d: Density) -> &'static str {
+    match d {
+        Density::Compact => "compact",
+        Density::Comfortable => "comfortable",
+        Density::Roomy => "roomy",
+    }
+}
+
+fn density_parse(s: &str) -> Option<Density> {
+    Density::ALL.into_iter().find(|d| density_str(*d) == s)
+}
+
+fn dark_html_str(d: DarkHtmlSetting) -> &'static str {
+    match d {
+        DarkHtmlSetting::Adapt => "adapt",
+        DarkHtmlSetting::OriginalOnCard => "original_on_card",
+        DarkHtmlSetting::AlwaysOriginal => "always_original",
+    }
+}
+
+fn dark_html_parse(s: &str) -> Option<DarkHtmlSetting> {
+    [DarkHtmlSetting::Adapt, DarkHtmlSetting::OriginalOnCard, DarkHtmlSetting::AlwaysOriginal].into_iter().find(|d| dark_html_str(*d) == s)
+}
+
+/// Accent in the file: the set's name ("Riffle Blue") or `follow_system`.
+fn accent_str(a: &AccentChoice) -> String {
+    match a {
+        AccentChoice::Set(n) => n.clone(),
+        AccentChoice::FollowSystem => "follow_system".into(),
+    }
+}
+
+fn accent_parse(s: &str) -> Option<AccentChoice> {
+    if s == "follow_system" {
+        return Some(AccentChoice::FollowSystem);
+    }
+    crate::theme::accent_set(s).map(|_| AccentChoice::Set(s.into()))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct AppearanceFile {
+    theme: String,
+    accent: String,
+    density: String,
+    font_size: f32,
+    dark_html: String,
+    #[serde(flatten)]
+    more: AppearanceMore,
+}
+
+impl Default for AppearanceFile {
+    fn default() -> Self {
+        AppearanceFile::from(&Settings::default())
+    }
+}
+
+impl From<&Settings> for AppearanceFile {
+    fn from(s: &Settings) -> Self {
+        AppearanceFile {
+            theme: theme_str(s.theme).into(),
+            accent: accent_str(&s.accent),
+            density: density_str(s.density).into(),
+            font_size: s.font_size,
+            dark_html: dark_html_str(s.dark_html).into(),
+            more: s.appearance.clone(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct KeyboardFile {
+    preset: String,
+    #[serde(flatten)]
+    rest: Keyboard,
+}
+
+impl Default for KeyboardFile {
+    fn default() -> Self {
+        KeyboardFile { preset: "riffle".into(), rest: Keyboard::default() }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct ViewFile {
+    footer: bool,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+impl Default for ViewFile {
+    fn default() -> Self {
+        ViewFile { footer: true, extra: Extra::new() }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct SettingsFile {
+    general: General,
+    accounts: Vec<AccountSettings>,
+    inbox: Inbox,
+    mcp: Mcp,
+    agent: Agent,
+    keyboard: KeyboardFile,
+    view: ViewFile,
+    appearance: AppearanceFile,
+    compose: Compose,
+    notify: Notify,
+    privacy: Privacy,
+    advanced: Advanced,
+    #[serde(flatten)]
+    extra: Extra,
+}
+
+impl Serialize for Settings {
+    fn serialize<S: Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        let f = SettingsFile {
+            general: self.general.clone(),
+            accounts: self.accounts.clone(),
+            inbox: self.inbox.clone(),
+            mcp: self.mcp.clone(),
+            agent: self.agent.clone(),
+            keyboard: KeyboardFile { preset: self.keyboard_preset.clone(), rest: self.keyboard.clone() },
+            view: ViewFile { footer: self.footer, extra: Extra::new() },
+            appearance: AppearanceFile::from(self),
+            compose: self.compose.clone(),
+            notify: self.notify.clone(),
+            privacy: self.privacy.clone(),
+            advanced: self.advanced.clone(),
+            extra: self.extra.clone(),
+        };
+        f.serialize(ser)
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let f = SettingsFile::deserialize(de)?;
+        let a = &f.appearance;
+        let bad = |k: &str, v: &str| D::Error::custom(format!("appearance.{k}: unknown value \"{v}\""));
+        let s = Settings {
+            theme: theme_parse(&a.theme).ok_or_else(|| bad("theme", &a.theme))?,
+            accent: accent_parse(&a.accent).ok_or_else(|| bad("accent", &a.accent))?,
+            density: density_parse(&a.density).ok_or_else(|| bad("density", &a.density))?,
+            font_size: a.font_size,
+            dark_html: dark_html_parse(&a.dark_html).ok_or_else(|| bad("dark_html", &a.dark_html))?,
+            keyboard_preset: match f.keyboard.preset.as_str() {
+                "riffle" | "superhuman" => f.keyboard.preset.clone(),
+                other => return Err(D::Error::custom(format!("keyboard.preset: unknown value \"{other}\""))),
+            },
+            footer: f.view.footer,
+            general: f.general,
+            accounts: f.accounts,
+            inbox: f.inbox,
+            mcp: f.mcp,
+            agent: f.agent,
+            keyboard: f.keyboard.rest,
+            appearance: f.appearance.more,
+            compose: f.compose,
+            notify: f.notify,
+            privacy: f.privacy,
+            advanced: f.advanced,
+            extra: f.extra,
+        };
+        Ok(s)
+    }
+}
+
+/// The settings area (SET). The Settings window is a separate GPUI window
+/// (`views::settings`); in a mail window the area contributes the Rules
+/// Preview command only through the window itself.
+#[derive(Default)]
+pub struct SettingsArea {}
+
+impl crate::areas::Area for SettingsArea {
+    fn name(&self) -> &'static str {
+        "settings"
+    }
+}

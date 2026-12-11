@@ -1,0 +1,600 @@
+//! Settings (12, SET) model, file and wiring tests: each runs a requirement's
+//! Acceptance line against the settings model and the crate that consumes it.
+
+use riffle_app::settings::model::UNDO_SEND_CHOICES;
+use riffle_app::settings::rules::{self, Field, RuleDraft};
+use riffle_app::settings::schema::{self, Kind, Pane};
+use riffle_app::settings::store::SettingsStore;
+use riffle_app::settings::{keys, Settings};
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::theme::{Density, ThemeMode};
+use riffle_core::{AccountId, Address, Label, MailClass, Message, MessageId, Ownership, ProviderKind, ThreadId};
+use riffle_provider::model::SendAsAlias;
+use riffle_rules::{AuthResults, MailItem, Pipeline};
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+const NOW: i64 = 1_800_000_000_000;
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("riffle-settings-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&d).ok();
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn msg(account: &str, id: &str, from: &str, subject: &str, labels: &[Label], date_ms: i64) -> Message {
+    Message {
+        id: MessageId::new(id),
+        thread_id: ThreadId::new(format!("t-{id}")),
+        account_id: AccountId::new(account),
+        rfc822_id: None,
+        from: Address::new(None, from),
+        reply_to: vec![],
+        to: vec![Address::new(None, "pat@example.com")],
+        cc: vec![],
+        subject: subject.into(),
+        snippet: String::new(),
+        date_ms,
+        labels: labels.iter().cloned().collect::<BTreeSet<_>>(),
+        history_id: None,
+    }
+}
+
+fn two_accounts() -> Settings {
+    let mut s = Settings::default();
+    s.add_account("a", ProviderKind::Gmail, "pat@gmail.com", "Patrick", Ownership::Mine);
+    s.add_account("b", ProviderKind::Gmail, "pat@deverge.com.au", "Patrick (Deverge)", Ownership::Administered);
+    s
+}
+
+// ---------------------------------------------------------------- SET-01
+
+#[test]
+fn set_01_ten_panes_in_order() {
+    let titles: Vec<&str> = Pane::ALL.iter().map(|p| p.title()).collect();
+    assert_eq!(
+        titles,
+        ["General", "Accounts", "Inbox & Triage", "Agents & MCP", "Keyboard", "Appearance", "Signatures & Compose", "Notifications", "Privacy & Security", "Advanced"]
+    );
+    for p in Pane::ALL {
+        assert!(schema::controls(p).count() > 0, "{p:?} has controls");
+    }
+}
+
+// ---------------------------------------------------------------- SET-02, SET-04
+
+#[test]
+fn set_02_density_compact_persists_under_appearance_key() {
+    let dir = tmp("set02");
+    let (mut st, mut s) = SettingsStore::open(&dir);
+    st.set(&mut s, "appearance.density", json!("compact"), NOW).unwrap();
+    assert_eq!(s.density, Density::Compact, "the shell's field changed at once");
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(file["appearance"]["density"], json!("compact"));
+    // A change the shell makes itself (View › Density) is written on the next sync.
+    s.density = Density::Roomy;
+    assert!(st.sync(&mut s, NOW).wrote);
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(file["appearance"]["density"], json!("roomy"));
+}
+
+#[test]
+fn set_04_outside_edit_applies_and_invalid_file_keeps_last_valid() {
+    let dir = tmp("set04");
+    let (mut st, mut s) = SettingsStore::open(&dir);
+    st.save(&s).unwrap();
+    let path = dir.join("settings.json");
+    // Writing "theme": "dark" by hand flips the theme on the next poll.
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    v["appearance"]["theme"] = json!("dark");
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    assert!(st.sync(&mut s, NOW).reloaded);
+    assert_eq!(s.theme, ThemeMode::Dark);
+    // A trailing comma: line 12 is the brace after it.
+    let bad = "{\n  \"appearance\": {\n    \"theme\": \"light\",\n    \"density\": \"compact\"\n  },\n  \"general\": {\n    \"open_at_login\": false\n  },\n  \"inbox\": {\n    \"undo_depth\": 60\n  },\n}\n";
+    assert_eq!(bad.lines().nth(11), Some("}"));
+    std::fs::write(&path, bad).unwrap();
+    st.sync(&mut s, NOW);
+    let banner = st.banner.clone().expect("banner shown");
+    assert!(banner.starts_with("settings.json line 12: "), "{banner}");
+    assert!(banner.contains("trailing comma"), "{banner}");
+    assert_eq!(s.theme, ThemeMode::Dark, "the last valid settings stay");
+    // The broken file is not overwritten while the banner shows.
+    s.density = Density::Roomy;
+    st.sync(&mut s, NOW);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+}
+
+#[test]
+fn set_04_unknown_keys_are_preserved() {
+    let src = r#"{"appearance": {"theme": "dark", "future_knob": 3}, "future_section": {"x": 1}, "inbox": {"undo_depth": 70, "later": true}}"#;
+    let s = Settings::parse(src).unwrap();
+    let back: Value = serde_json::from_str(&s.to_json()).unwrap();
+    assert_eq!(back["future_section"]["x"], json!(1));
+    assert_eq!(back["appearance"]["future_knob"], json!(3));
+    assert_eq!(back["inbox"]["later"], json!(true));
+    assert_eq!(back["inbox"]["undo_depth"], json!(70));
+}
+
+// ---------------------------------------------------------------- SET-03
+
+#[test]
+fn set_03_first_launch_shows_every_default() {
+    let dir = tmp("set03");
+    let (_st, s) = SettingsStore::open(&dir);
+    assert!(!dir.join("settings.json").exists());
+    let shown = |key: &str| schema::control(key).unwrap().value_title(&s).unwrap_or_else(|| panic!("{key} has a title"));
+    // 12's defaults tables, pane by pane.
+    let expected = [
+        ("general.badge", "Critical + Important unread"),
+        ("general.sync_interval_secs", "Every 30 s"),
+        ("general.body_cache_days", "90 days"),
+        ("general.attachment_autodownload_mb", "10 MB"),
+        ("general.attachment_cache_gb", "5 GB"),
+        ("general.update_channel", "Stable"),
+        ("inbox.done_action", "Archive (remove from Inbox)"),
+        ("inbox.after_done", "Next older thread"),
+        ("inbox.undo_toast_secs", "5 s"),
+        ("inbox.mark_read", "When opened"),
+        ("inbox.thread_order", "Oldest first"),
+        ("inbox.classifier", "Rules + connected agents"),
+        ("mcp.audit_retention_days", "90 days"),
+        ("agent.endpoint", "Ollama"),
+        ("keyboard.preset", "Riffle"),
+        ("appearance.theme", "System"),
+        ("appearance.accent", "Riffle Blue"),
+        ("appearance.density", "Comfortable"),
+        ("appearance.dark_html", "Adapt colours"),
+        ("appearance.reader_width", "Readable (720 pt)"),
+        ("compose.format", "Markdown"),
+        ("compose.undo_send_secs", "10 s"),
+        ("compose.default_reply", "Reply"),
+        ("compose.large_file_mb", "25 MB"),
+        ("notify.critical", "Banner + sound"),
+        ("notify.important", "Banner"),
+        ("notify.notifications", "None"),
+        ("notify.marketing", "None"),
+        ("notify.screener", "Badge only"),
+        ("notify.preview", "When unlocked"),
+        ("privacy.remote_content", "Block"),
+        ("privacy.lock_after", "Never"),
+        ("advanced.log_level", "Info"),
+        ("advanced.sync_page_size", "500"),
+        ("advanced.proxy", "Use system settings"),
+    ];
+    for (k, t) in expected {
+        assert_eq!(shown(k), t, "{k}");
+    }
+    let b = |k: &str| s.get(k).unwrap().as_bool().unwrap();
+    assert!(!b("mcp.enabled"), "MCP off");
+    assert!(!b("mcp.http.enabled"));
+    assert!(!b("agent.enabled"));
+    assert!(!b("privacy.crash_reports"));
+    assert!(!b("privacy.read_receipt_prompt"));
+    assert!(b("privacy.block_trackers"));
+    assert!(b("general.keep_running") && b("general.menu_bar_extra") && b("general.restore_windows"));
+    assert!(!b("general.open_at_login"));
+    assert_eq!(s.get("inbox.undo_depth"), Some(json!(50)));
+    assert_eq!(s.get("inbox.bulk_confirm_threshold"), Some(json!(25)));
+    assert_eq!(s.get("mcp.max_batch"), Some(json!(50)));
+    assert_eq!(s.get("keyboard.chord_timeout_ms"), Some(json!(1500)));
+    assert_eq!(s.get("appearance.font_size"), Some(json!(13.0)));
+    assert_eq!(s.get("advanced.sync_concurrency"), Some(json!(4)));
+    // Every choice control's default is one of its own options.
+    for c in schema::CONTROLS.iter().filter(|c| matches!(c.kind, Kind::Popup(o) | Kind::Segmented(o) | Kind::Radio(o) if !o.is_empty())) {
+        if let Some(k) = c.key {
+            if k == "general.browser" || k == "inbox.launch_view" {
+                continue;
+            }
+            assert!(c.value_title(&s).is_some(), "{k}'s default is not one of its options");
+        }
+    }
+    assert!(c_title(&s, "inbox.launch_view") == "Inbox");
+}
+
+fn c_title(s: &Settings, k: &str) -> &'static str {
+    schema::control(k).unwrap().value_title(s).unwrap()
+}
+
+// ---------------------------------------------------------------- SET-05, SET-06
+
+#[test]
+fn set_05_search_undo_finds_three_controls_in_two_panes() {
+    let hits = schema::search("undo");
+    let labels: Vec<(&str, Pane)> = hits.iter().map(|m| (m.control.label, m.control.pane)).collect();
+    assert_eq!(labels, [("Undo history", Pane::InboxTriage), ("Undo toast stays for", Pane::InboxTriage), ("Undo send delay", Pane::SignaturesCompose)]);
+    assert_eq!(schema::panes_matching("UNDO"), [Pane::InboxTriage, Pane::SignaturesCompose]);
+    for m in &hits {
+        assert_eq!(m.ranges, vec![0..4], "{} highlights 'Undo'", m.control.label);
+    }
+}
+
+#[test]
+fn set_06_restore_defaults_resets_only_that_pane() {
+    let mut s = Settings::default();
+    s.set("appearance.density", json!("compact")).unwrap();
+    s.set("compose.undo_send_secs", json!(30)).unwrap();
+    schema::restore_pane(&mut s, Pane::Appearance);
+    assert_eq!(s.density, Density::Comfortable);
+    assert_eq!(s.compose.undo_send_secs, 30, "Signatures & Compose untouched");
+}
+
+// ---------------------------------------------------------------- SET-07, SET-13 (Gmail send-as)
+
+/// The recorded `users.settings.sendAs` response riffle-gmail's mock serves,
+/// mapped as riffle-gmail's provider maps it.
+fn gmail_send_as(signature_override: Option<&str>) -> Vec<SendAsAlias> {
+    let v: Value = serde_json::from_str(include_str!("../../riffle-gmail/fixtures/send_as.json")).unwrap();
+    v["sendAs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| SendAsAlias {
+            email: a["sendAsEmail"].as_str().unwrap().into(),
+            display_name: a["displayName"].as_str().map(str::to_string),
+            reply_to: None,
+            signature_html: match (signature_override, a["sendAsEmail"].as_str()) {
+                (Some(sig), Some("alias@example.com")) => Some(sig.into()),
+                _ => a["signature"].as_str().map(str::to_string),
+            },
+            is_primary: a["isPrimary"].as_bool().unwrap_or(false),
+            is_default: a["isDefault"].as_bool().unwrap_or(false),
+            verified: a["isPrimary"].as_bool().unwrap_or(false) || a["verificationStatus"] == "accepted",
+        })
+        .collect()
+}
+
+#[test]
+fn set_07_send_as_orchid_and_imap_alias() {
+    let mut s = Settings::default();
+    s.add_account("g", ProviderKind::Gmail, "pat@example.com", "Pat", Ownership::Mine);
+    s.add_account("i", ProviderKind::Imap, "pat@imap.example", "Pat IMAP", Ownership::Mine);
+    // The Send-as table lists the two verified Gmail addresses, read-only.
+    s.apply_send_as("g", &gmail_send_as(None));
+    let listed: Vec<&str> = s.account("g").unwrap().send_as.iter().map(|a| a.address.as_str()).collect();
+    assert_eq!(listed, ["pat@example.com", "alias@example.com"]);
+    assert!(s.add_alias("g", "x@example.com", "").is_err(), "Gmail aliases come from Gmail");
+    // Colour → Orchid: the marker token changes at once.
+    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Orchid").unwrap() as u8 + 1;
+    s.set_account_colour("g", orchid).unwrap();
+    assert_eq!(s.account_colour_token("g"), Some(riffle_provider::accounts::ACCOUNT_PALETTE[orchid as usize - 1]));
+    // IMAP: an alias added by hand is selectable in From.
+    s.add_alias("i", "billing@imap.example", "Billing").unwrap();
+    assert!(s.account("i").unwrap().from_addresses().contains(&"billing@imap.example".to_string()));
+    // Position, description, short label, ownership, unified, sync, Screener, default From.
+    s.move_account("i", 1).unwrap();
+    assert_eq!(s.accounts[0].id, "i");
+    s.account_mut("i").unwrap().default_from = Some("billing@imap.example".into());
+    assert_eq!(s.account("i").unwrap().default_from(), "billing@imap.example");
+    assert_eq!(s.account("g").unwrap().label, "EXA");
+    s.set_screener("g", false);
+    assert!(!s.screener_on("g"));
+}
+
+#[test]
+fn set_13_gmail_signature_refreshes_on_sync() {
+    let mut s = Settings::default();
+    s.add_account("g", ProviderKind::Gmail, "pat@example.com", "Pat", Ownership::Mine);
+    s.apply_send_as("g", &gmail_send_as(None));
+    let rows: Vec<(&str, &str)> = s.compose.signatures.iter().map(|r| (r.address.as_str(), r.source.as_str())).collect();
+    assert_eq!(rows, [("pat@example.com", "gmail"), ("alias@example.com", "gmail")], "one row per send-as address, Gmail by default");
+    assert_eq!(s.signature_for("alias@example.com").as_deref(), Some("<div>Pat \u{2014} alias desk</div>"));
+    // The signature changed in Gmail web; the next sync's sendAs carries it.
+    assert!(s.apply_send_as("g", &gmail_send_as(Some("<div>New desk</div>"))));
+    assert_eq!(s.signature_for("alias@example.com").as_deref(), Some("<div>New desk</div>"), "row preview and new compose");
+}
+
+// ---------------------------------------------------------------- SET-09
+
+#[test]
+fn set_09_done_action_changes_the_label_operation() {
+    let s = Settings::default();
+    let m = msg("a", "m1", "x@example.com", "hi", &[Label::Inbox, Label::Unread], NOW);
+    let plan = s.done_plan(std::slice::from_ref(&m));
+    assert_eq!(plan.len(), 1);
+    assert!(plan[0].remove.contains(&Label::Inbox), "default E removes INBOX");
+    assert!(plan[0].add.is_empty());
+    let mut s = s;
+    s.set("inbox.done_action", json!("label")).unwrap();
+    let plan = s.done_plan(std::slice::from_ref(&m));
+    assert_eq!(plan[0].add.iter().map(Label::name).collect::<Vec<_>>(), ["riffle/done"]);
+    assert!(!plan[0].remove.contains(&Label::Inbox));
+    let mut labels = m.labels.clone();
+    plan[0].apply(&mut labels);
+    assert!(labels.contains(&Label::Inbox), "INBOX stays present");
+}
+
+// ---------------------------------------------------------------- SET-12
+
+#[test]
+fn set_12_recording_cmd_space_for_star_names_spotlight_and_saves_one_override() {
+    let dir = tmp("set12");
+    let path = dir.join("keymap.json");
+    let km = Keymap::defaults(Platform::Mac, Preset::Riffle);
+    let r = keys::record(&path, &km, "riffle.star", "cmd-space").unwrap();
+    let markers: Vec<String> = r.conflicts.iter().map(|c| c.marker()).collect();
+    assert!(markers.iter().any(|m| m.contains("Spotlight")), "{markers:?}");
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let groups = file.as_array().unwrap();
+    let n: usize = groups.iter().map(|g| g["bindings"].as_object().unwrap().len()).sum();
+    assert_eq!(n, 1, "only the changed binding: {file}");
+    assert_eq!(groups[0]["bindings"]["cmd-space"], json!("riffle.star"));
+    // The file loads back through the shell's keymap reader.
+    let (km2, _) = riffle_app::keymap::user::build(Platform::Mac, Preset::Riffle, Some(&std::fs::read_to_string(&path).unwrap())).unwrap();
+    assert!(km2.bindings_for("riffle.star").iter().any(|b| b.keys.norm() == "cmd-space"));
+    // A duplicate in the same context is flagged too.
+    let dup = keys::conflicts(&km, "riffle.star", "e").unwrap();
+    assert!(dup.iter().any(|c| matches!(c, keys::Conflict::Duplicate { .. })), "{dup:?}");
+}
+
+// ---------------------------------------------------------------- SET-14
+
+#[test]
+fn set_14_undo_send_default_10s_and_message_waits() {
+    let s = Settings::default();
+    assert_eq!(UNDO_SEND_CHOICES, [0, 5, 10, 20, 30]);
+    let titles: Vec<&str> = schema::control("compose.undo_send_secs").unwrap().options().into_iter().map(|(_, t)| t).collect();
+    assert_eq!(titles, ["Off", "5 s", "10 s", "20 s", "30 s"]);
+    assert_eq!(s.undo_send_ms(), 10_000);
+    let mut q = riffle_app::settings::apply::UndoSendQueue::default();
+    let mut sent: Vec<&str> = vec![];
+    let id = q.push("reply", NOW);
+    sent.extend(q.due(&s, NOW + 9_999));
+    assert!(sent.is_empty() && q.toast_visible(id), "toast showing, nothing sent before 10 s");
+    sent.extend(q.due(&s, NOW + 10_000));
+    assert_eq!(sent, ["reply"]);
+    assert!(!q.toast_visible(id));
+    // Undo inside the window: never sent.
+    let id = q.push("oops", NOW);
+    assert_eq!(q.undo(id), Some("oops"));
+    assert!(q.due(&s, NOW + 60_000).is_empty());
+}
+
+// ---------------------------------------------------------------- SET-15
+
+#[test]
+fn set_15_one_row_per_class_and_quiet_hours() {
+    let rows: Vec<&str> = schema::controls(Pane::Notifications).filter(|c| matches!(c.kind, Kind::Popup(_)) && c.key.is_some_and(|k| ["notify.critical", "notify.important", "notify.notifications", "notify.marketing"].contains(&k))).map(|c| c.label).collect();
+    assert_eq!(rows, ["Critical", "Important", "Notifications", "Marketing"]);
+    assert!(schema::controls(Pane::Notifications).all(|c| c.label != "Other mail" && c.label != "Feed"));
+    let mut s = two_accounts();
+    let noon = 12 * 60;
+    assert_eq!(s.notification("a", MailClass::Important, false, false, noon), Some(false), "banner, no sound");
+    assert_eq!(s.notification("a", MailClass::Marketing, false, false, noon), None);
+    s.set("notify.quiet_hours.enabled", json!(true)).unwrap();
+    let late = 23 * 60;
+    assert_eq!(s.notification("a", MailClass::Critical, false, false, late), Some(true), "Critical banner with sound in quiet hours");
+    assert_eq!(s.notification("a", MailClass::Notification, false, false, late), None);
+    assert_eq!(s.notification("a", MailClass::Important, false, false, late), None);
+    // The policy the triage engine runs is the same one.
+    let p = s.triage_settings().notify;
+    assert_eq!(p.decide(&AccountId::new("a"), MailClass::Critical, false, false, false), Some(true));
+}
+
+// ---------------------------------------------------------------- SET-16
+
+#[test]
+fn set_16_tracking_pixel_not_fetched_on_fresh_install() {
+    use riffle_render::remote::{decide, Decision, TrackerList};
+    use riffle_render::resources::{RemoteResource, ResourceKind};
+    let s = Settings::default();
+    let pixel = RemoteResource { id: 0, url: "https://img.news.example/open.gif".into(), kind: ResourceKind::Image, hidden: false, declared_width: Some(1.0), declared_height: Some(1.0) };
+    let hero = RemoteResource { id: 1, url: "https://img.news.example/hero.png".into(), kind: ResourceKind::Image, hidden: false, declared_width: None, declared_height: None };
+    let allowed = s.remote_allowed("a", "news@news.example", false);
+    assert!(!allowed);
+    assert!(s.blocks_trackers());
+    let d = decide(&[pixel, hero], allowed, &TrackerList::bundled());
+    assert!(d.iter().all(|x| *x != Decision::Fetch), "no request to the image host: {d:?}");
+    // Trackers stay blocked while remote content is blocked, even if switched off by hand.
+    let mut s = s;
+    s.set("privacy.block_trackers", json!(false)).unwrap();
+    assert!(s.privacy.block_trackers);
+}
+
+// ---------------------------------------------------------------- SET-17
+
+#[test]
+fn set_17_crash_reports_off_and_scrubbed() {
+    let mut s = Settings::default();
+    let raw = "panic in reader: thread 'main' at src/reader.rs:10 while showing \"Invoice 4411 overdue\" from jane.doe@client.example to pat@deverge.com.au";
+    let subjects = vec!["Invoice 4411 overdue".to_string()];
+    assert_eq!(s.crash_report(raw, &subjects), None, "off by default: nothing is sent");
+    assert!(schema::controls(Pane::PrivacySecurity).any(|c| c.label == "Usage analytics"));
+    s.set("privacy.crash_reports", json!(true)).unwrap();
+    let r = s.crash_report(raw, &subjects).unwrap();
+    assert!(!r.contains('@'), "{r}");
+    assert!(!r.contains("Invoice 4411 overdue"), "{r}");
+    assert!(r.contains("src/reader.rs"), "the useful part stays: {r}");
+}
+
+// ---------------------------------------------------------------- SET-18
+
+#[test]
+fn set_18_debug_reverts_to_info_after_24h() {
+    let dir = tmp("set18");
+    let (mut st, mut s) = SettingsStore::open(&dir);
+    st.set(&mut s, "advanced.log_level", json!("debug"), NOW).unwrap();
+    assert_eq!(c_title(&s, "advanced.log_level"), "Debug");
+    st.sync(&mut s, NOW + DAY - 1);
+    assert_eq!(s.advanced.log_level, "debug");
+    assert!(st.sync(&mut s, NOW + DAY).wrote);
+    assert_eq!(c_title(&s, "advanced.log_level"), "Info", "the pane shows Info");
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(file["advanced"]["log_level"], json!("info"));
+    for l in ["Data folder", "Settings file", "Log level", "Concurrent sync requests per account", "Sync page size", "Provider limits", "HTML rendering engine"] {
+        assert!(schema::controls(Pane::Advanced).any(|c| c.label == l), "{l}");
+    }
+}
+
+// ---------------------------------------------------------------- SET-19
+
+fn item(account: &str, id: &str, from: &str, subject: &str) -> MailItem {
+    MailItem::new(msg(account, id, from, subject, &[Label::Inbox, Label::Unread], NOW))
+}
+
+#[test]
+fn set_19_screener_follows_ownership_and_machine_mail_bypasses() {
+    let mut s = Settings::default();
+    s.add_account("mine", ProviderKind::Gmail, "pat@gmail.com", "Pat", Ownership::Mine);
+    s.add_account("acme", ProviderKind::Gmail, "pat@acme.example", "Acme", Ownership::Client);
+    s.add_account("dev", ProviderKind::Gmail, "pat@deverge.com.au", "Deverge", Ownership::Administered);
+    assert!(s.screener_on("mine") && !s.screener_on("acme") && !s.screener_on("dev"), "D35");
+    let mut t = riffle_triage::Triage::new(Pipeline::shipped(), s.keyword_list(), s.triage_settings());
+    for id in ["mine", "acme", "dev"] {
+        let a = s.account(id).unwrap();
+        t.add_account(riffle_triage::AccountInfo::new(s.core_account(id).unwrap(), &a.label, s.account_colour_token(id).unwrap()));
+    }
+    let to_client = t.ingest(item("acme", "c1", "stranger@new.example", "hello"), NOW);
+    assert!(!to_client.screened && !to_client.delta.add.contains(&Label::Screener));
+    assert!(matches!(to_client.class, MailClass::Important | MailClass::Notification | MailClass::Marketing));
+    let to_mine = t.ingest(item("mine", "m1", "stranger@new.example", "hello"), NOW);
+    assert!(to_mine.screened, "same message to Mine waits in the Screener");
+    let mut gh = item("mine", "g1", "notifications@github.com", "[acme/api] Review requested #812")
+        .with_header("X-GitHub-Reason", "review_requested")
+        .with_header("List-Id", "acme/api <api.acme.github.com>");
+    gh.auth = AuthResults::dkim_pass("github.com");
+    let o = t.ingest(gh, NOW);
+    assert!(!o.screened);
+    assert_eq!(o.class, MailClass::Important);
+    // Changing the account's row in Inbox & Triage › Screener changes it.
+    s.set_screener("acme", true);
+    assert!(s.core_account("acme").unwrap().screener_on);
+}
+
+// ---------------------------------------------------------------- SET-21
+
+#[test]
+fn set_21_interval_ignores_visibility_and_prompt_once_after_first_account() {
+    let mut s = Settings::default();
+    assert_eq!(s.general.poll_interval_ms(), Some(30_000), "the interval is the setting itself, shown or hidden");
+    assert!(s.general.poll_interval_ms().unwrap() <= 60_000);
+    s.set("general.sync_interval_secs", json!(300)).unwrap();
+    assert!(s.general.poll_help().is_some());
+    let fake = riffle_platform::fake::FakePlatform::default();
+    assert!(!s.account_connected(&fake), "no prompt with no accounts");
+    assert_eq!(fake.state.lock().unwrap().authorization_requests, 0);
+    s.add_account("a", ProviderKind::Gmail, "pat@gmail.com", "Pat", Ownership::Mine);
+    assert!(s.account_connected(&fake));
+    s.add_account("b", ProviderKind::Gmail, "pat@deverge.com.au", "Pat", Ownership::Administered);
+    assert!(!s.account_connected(&fake), "never again");
+    assert_eq!(fake.state.lock().unwrap().authorization_requests, 1);
+    // It survives a relaunch.
+    let back = Settings::parse(&s.to_json()).unwrap();
+    assert!(back.notify.permission_requested);
+}
+
+// ---------------------------------------------------------------- SET-22
+
+#[test]
+fn set_22_exception_rows_remove_and_read_receipts() {
+    use riffle_render::remote::RemoteChoice;
+    let mut s = two_accounts();
+    assert!(!s.remote_allowed("a", "news@shop.example", false));
+    s.add_remote_exception(RemoteChoice::AlwaysFromDomain, "News@Shop.example", "a", "2026-12-11");
+    let row = &s.privacy.remote_content_exceptions[0];
+    assert_eq!((row.kind.as_str(), row.value.as_str(), row.account.as_str()), ("domain", "shop.example", "a"));
+    assert!(s.remote_allowed("a", "other@shop.example", false));
+    assert!(!s.remote_allowed("b", "other@shop.example", false), "the row is for its account");
+    s.remove_remote_exception(0);
+    assert!(!s.remote_allowed("a", "news@shop.example", false), "blocked again on the next open");
+    // Per-account "Also load for people I have written to", off by default.
+    assert!(!s.account("a").unwrap().remote_content_sent_to);
+    assert!(!s.remote_allowed("a", "friend@x.example", true));
+    s.account_mut("a").unwrap().remote_content_sent_to = true;
+    assert!(s.remote_allowed("a", "friend@x.example", true));
+    // Read receipts: no prompt under the defaults.
+    assert!(!s.read_receipt_prompt(true));
+}
+
+// ---------------------------------------------------------------- SET-23, SET-24
+
+#[test]
+fn set_23_menu_bar_extra_follows_keep_running_and_cache_is_5gb() {
+    let mut s = Settings::default();
+    assert!(s.general.menu_bar_extra_shown());
+    assert_eq!(c_title(&s, "general.attachment_cache_gb"), "5 GB");
+    assert_eq!(s.general.attachment_cache_bytes(), Some(5 * 1024 * 1024 * 1024));
+    s.set("general.keep_running", json!(false)).unwrap();
+    assert!(!s.general.menu_bar_extra_shown(), "status item removed");
+    assert!(!s.general.menu_bar_extra_enabled(), "its toggle disabled");
+}
+
+#[test]
+fn set_24_undo_history_bounds_and_five_second_toast() {
+    let dir = tmp("set24");
+    let (mut st, mut s) = SettingsStore::open(&dir);
+    st.set(&mut s, "inbox.undo_depth", json!(10), NOW).unwrap();
+    assert_eq!(s.inbox.undo_depth, 50);
+    st.set(&mut s, "inbox.undo_depth", json!(9999), NOW).unwrap();
+    assert_eq!(s.inbox.undo_depth, 500);
+    assert_eq!(schema::control("inbox.undo_depth").unwrap().kind, Kind::Stepper { min: 50, max: 500, step: 10 });
+    let s = Settings::default();
+    let mut t = riffle_triage::Triage::new(Pipeline::shipped(), s.keyword_list(), s.triage_settings());
+    let mut d = Settings::default();
+    d.add_account("a", ProviderKind::Gmail, "pat@gmail.com", "Pat", Ownership::Mine);
+    t.add_account(riffle_triage::AccountInfo::new(d.core_account("a").unwrap(), "ME", "account.1"));
+    let o = t.ingest(item("a", "x1", "boss@work.example", "status"), NOW);
+    let toast = t.act(riffle_core::TriageAction::Done, &[o.key], NOW);
+    assert_eq!(toast.visible_ms, 5_000, "Done's toast stays 5 s");
+}
+
+// ---------------------------------------------------------------- PRV-26, PRV-27
+
+#[test]
+fn prv_26_third_account_gets_colour_3_and_change_survives_relaunch() {
+    let dir = tmp("prv26");
+    let (mut st, mut s) = SettingsStore::open(&dir);
+    s.add_account("a", ProviderKind::Gmail, "a@gmail.com", "A", Ownership::Mine);
+    s.add_account("b", ProviderKind::Gmail, "b@b.example", "B", Ownership::Mine);
+    let c = s.add_account("c", ProviderKind::Gmail, "c@c.example", "C", Ownership::Mine).color;
+    assert_eq!(c, 3);
+    s.set_account_colour("c", 6).unwrap();
+    assert_eq!(s.account_colour_token("c"), Some("account.6"), "row marker and sidebar dot read this token");
+    st.save(&s).unwrap();
+    let (_st2, back) = SettingsStore::open(&dir);
+    assert_eq!(back.account("c").unwrap().color, 6);
+    assert_eq!(back.registry().get(&AccountId::new("c")).unwrap().colour.number(), 6);
+}
+
+#[test]
+fn prv_27_dragging_b_above_a_makes_b_cmd1_and_default_from() {
+    let mut s = Settings::default();
+    s.add_account("a", ProviderKind::Gmail, "a@gmail.com", "A", Ownership::Mine);
+    s.add_account("b", ProviderKind::Gmail, "b@b.example", "B", Ownership::Mine);
+    assert_eq!(s.shortcut_account(1).as_deref(), Some("a"));
+    s.move_account("b", 1).unwrap();
+    assert_eq!(s.accounts.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+    assert_eq!(s.shortcut_account(1).as_deref(), Some("b"), "⌘1 filters to B");
+    assert_eq!(s.new_message_from().as_deref(), Some("b@b.example"), "new compose defaults to B");
+    assert_eq!(s.registry().default_from_address(), Some("b@b.example"));
+}
+
+// ---------------------------------------------------------------- AGT-25
+
+fn vercel(id: &str, days_ago: i64, class: MailClass) -> MailItem {
+    MailItem::new(msg("a", id, "notifications@vercel.com", &format!("Deployment {id}"), &[Label::Inbox, Label::Class(class)], NOW - days_ago * DAY))
+        .with_header("List-Id", "deployments <deploys.vercel.com>")
+}
+
+#[test]
+fn agt_25_preview_lists_matching_cached_mail_and_changes_nothing() {
+    let s = two_accounts();
+    let cached = vec![
+        vercel("v1", 1, MailClass::Important),
+        vercel("v2", 3, MailClass::Notification),
+        vercel("old", 40, MailClass::Important),
+        MailItem::new(msg("a", "n1", "jane@client.example", "Lunch", &[Label::Inbox, Label::Class(MailClass::Important)], NOW - DAY)),
+    ];
+    let before: Vec<_> = cached.iter().map(|i| i.message.labels.clone()).collect();
+    let draft = RuleDraft { field: Field::Header, header: "List-Id".into(), value: "vercel".into(), class: MailClass::Notification };
+    let p = rules::preview(&s, &Pipeline::shipped(), &draft, &cached, NOW).unwrap();
+    let rows: Vec<(&str, &str, &str)> = p.rows.iter().map(|r| (r.subject.as_str(), r.current.as_str(), r.new.as_str())).collect();
+    assert_eq!(rows, [("Deployment v1", "Important", "Notifications"), ("Deployment v2", "Notifications", "Notifications")]);
+    assert!(p.rows[0].changes && !p.rows[1].changes);
+    assert!(p.summary.starts_with("2 of 3 messages"), "{}", p.summary);
+    let after: Vec<_> = cached.iter().map(|i| i.message.labels.clone()).collect();
+    assert_eq!(before, after, "saving nothing leaves every label unchanged");
+}

@@ -1,0 +1,15 @@
+[package]
+name = "riffle-rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic classification pipeline (03 stages 1-8), shipped detector and notification packs as data, possibly-critical scan, rule dry-run. No network, no model."
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+regex = "1.11"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"

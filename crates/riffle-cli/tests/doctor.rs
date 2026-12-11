@@ -1,0 +1,84 @@
+//! REQ-PLT-23: `riffle doctor` exits 0, prints `gpui 0.3.x`, and one status line per account,
+//! read from the running app over its socket (a stand-in server here).
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::Command;
+
+use riffle_mcp::status::{self, AccountStatus, StatusReport};
+
+fn doctor(dir: &std::path::Path, socket: &std::path::Path) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_riffle"))
+        .arg("doctor")
+        .env("RIFFLE_STORE_DIR", dir)
+        .env("RIFFLE_SOCKET", socket)
+        .output()
+        .unwrap();
+    (out.status.success(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn plt_23_doctor_prints_gpui_version_and_one_line_per_account() {
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    std::fs::write(dir.path().join("riffle.db"), vec![0u8; 3 * 1024 * 1024]).unwrap();
+    let socket = dir.path().join("mcp.sock");
+    let platform = riffle_platform::host();
+    let listener = riffle_mcp::listen(platform.as_ref(), &socket).unwrap();
+    let app = std::thread::spawn(move || {
+        let mut s = listener.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut s).read_line(&mut line).unwrap();
+        assert!(status::is_status_request(&line));
+        let report = StatusReport {
+            version: "0.1.0".into(),
+            accounts: vec![
+                AccountStatus { id: "acct-1".into(), provider: "gmail".into(), state: "up to date".into(), last_sync: Some("2026-12-11T03:00:00Z".into()) },
+                AccountStatus { id: "acct-2".into(), provider: "gmail".into(), state: "auth expired".into(), last_sync: None },
+            ],
+        };
+        s.write_all(status::response_line(&report).as_bytes()).unwrap();
+    });
+    let (ok, out) = doctor(dir.path(), &socket);
+    app.join().unwrap();
+    assert!(ok, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("gpui 0.3.")), "{out}");
+    let accounts: Vec<_> = out.lines().filter(|l| l.starts_with("account ")).collect();
+    assert_eq!(accounts, [
+        "account acct-1 [gmail]: up to date (last sync 2026-12-11T03:00:00Z)",
+        "account acct-2 [gmail]: auth expired (last sync never)",
+    ]);
+    assert!(out.contains("(3.0 MB)"), "{out}");
+    assert!(out.contains("answering"), "{out}");
+}
+
+#[test]
+fn plt_23_doctor_exits_0_when_riffle_is_not_running() {
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let (ok, out) = doctor(dir.path(), &dir.path().join("mcp.sock"));
+    assert!(ok, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("gpui 0.3.")), "{out}");
+    assert!(out.contains("not answering"), "{out}");
+    assert!(out.contains("(absent)"), "{out}");
+}
+
+/// A socket that accepts but never answers must not hang `riffle doctor` (REQ-PLT-23's
+/// "exits 0"): doctor gives up after its read timeout and reports "not answering".
+#[cfg(target_os = "macos")]
+#[test]
+fn plt_23_doctor_exits_0_when_the_app_never_answers() {
+    let dir = tempfile::Builder::new().prefix("rd").tempdir_in("/tmp").unwrap();
+    let socket = dir.path().join("mcp.sock");
+    let platform = riffle_platform::host();
+    let listener = riffle_mcp::listen(platform.as_ref(), &socket).unwrap();
+    let silent = std::thread::spawn(move || {
+        let s = listener.accept().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        drop(s);
+    });
+    let started = std::time::Instant::now();
+    let (ok, out) = doctor(dir.path(), &socket);
+    assert!(ok, "{out}");
+    assert!(out.contains("not answering"), "{out}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "doctor took {:?}", started.elapsed());
+    silent.join().unwrap();
+}

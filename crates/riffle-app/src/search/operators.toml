@@ -1,0 +1,70 @@
+# The search operators Riffle offers (07 "Query language").
+# Gmail operators are checked against https://support.google.com/mail/answer/7190
+# Both the parser's warnings and autocomplete read this file, so autocomplete
+# never offers an operator the server ignores. There is no `has:pdf` in Gmail.
+
+[[operator]]
+name = "from"
+kind = "address"
+[[operator]]
+name = "to"
+kind = "address"
+[[operator]]
+name = "cc"
+kind = "address"
+[[operator]]
+name = "bcc"
+kind = "address"
+[[operator]]
+name = "subject"
+[[operator]]
+name = "label"
+kind = "label"
+[[operator]]
+name = "in"
+values = ["inbox", "sent", "drafts", "anywhere", "trash", "spam"]
+[[operator]]
+name = "is"
+values = ["unread", "read", "starred", "important"]
+[[operator]]
+name = "has"
+values = ["attachment", "drive", "document", "spreadsheet", "presentation", "youtube"]
+[[operator]]
+name = "filename"
+[[operator]]
+name = "larger"
+[[operator]]
+name = "smaller"
+[[operator]]
+name = "after"
+kind = "date"
+[[operator]]
+name = "before"
+kind = "date"
+[[operator]]
+name = "older_than"
+[[operator]]
+name = "newer_than"
+[[operator]]
+name = "list"
+[[operator]]
+name = "deliveredto"
+kind = "address"
+[[operator]]
+name = "rfc822msgid"
+[[operator]]
+name = "category"
+values = ["primary", "social", "promotions", "updates", "forums", "reservations", "purchases"]
+
+# Riffle extensions, stripped or translated before a provider sees them.
+[[operator]]
+name = "account"
+kind = "account"
+riffle = true
+[[operator]]
+name = "class"
+values = ["critical", "important", "notifications", "marketing"]
+riffle = true
+[[operator]]
+name = "agent"
+riffle = true

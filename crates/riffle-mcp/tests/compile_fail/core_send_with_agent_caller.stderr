@@ -1,0 +1,31 @@
+error[E0308]: mismatched types
+ --> tests/compile_fail/core_send_with_agent_caller.rs:6:31
+  |
+6 |     let _ = riffle_core::send(&agent, provider, msg.clone());
+  |             ----------------- ^^^^^^ expected `&HumanCaller`, found `&AgentCaller`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&HumanCaller`
+             found reference `&AgentCaller`
+note: function defined here
+ --> $WORKSPACE/crates/riffle-core/src/send.rs
+  |
+  | pub fn send<'a>(
+  |        ^^^^
+
+error[E0308]: mismatched types
+ --> tests/compile_fail/core_send_with_agent_caller.rs:7:31
+  |
+7 |     let _ = riffle_core::send(&Caller::System, provider, msg);
+  |             ----------------- ^^^^^^^^^^^^^^^ expected `&HumanCaller`, found `&Caller<'_>`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&HumanCaller`
+             found reference `&Caller<'_>`
+note: function defined here
+ --> $WORKSPACE/crates/riffle-core/src/send.rs
+  |
+  | pub fn send<'a>(
+  |        ^^^^

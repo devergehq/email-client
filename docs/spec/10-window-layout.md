@@ -1,0 +1,252 @@
+# 10 — Window and layout (WIN)
+
+Status: revised after review 1, 2026-12-10. Prefix `WIN`. Related: `11-menus.md` (MNU), `13-appearance.md` (APP tokens and density), `03-inbox-triage.md` (TRI, which owns every view and view name, D36), `05-compose.md` (CMP), `07-search.md` (SRC, saved searches), `09-keyboard-commands.md` (KEY, which owns every key binding, D29).
+
+This file names commands and quotes their keys from 09's tables. Where 09 has no binding yet, the command is listed under "Cross-file dependencies" and no key is invented here. Design frames: `Window — Unified Inbox`, `Window — Thread Reading`, `Window — Empty, Loading, Offline States`, `Compose — New Message`, `Compose — Reply Inline`.
+
+## Context
+
+The window is where *keyboard first, calm, fail visibly* (VISION.md) become pixels. Patrick's references pull two ways:
+
+- **Superhuman** has a single list that becomes a full-width thread on `Enter`. Focus stays on one thing, and the keyboard always knows where it is.
+- **Mimestream and Apple Mail** use a classic three-pane layout (sidebar, list, reader), which feels native on a wide Mac display and suits machine mail you skim rather than read.
+
+Riffle ships **three-pane by default, and the reader can be hidden** (`View › Reader › Off`) for the Superhuman mode. In that mode `Enter` opens the thread full-width and `Esc` returns to the list. The same window serves both, so nothing about triage changes between them.
+
+### Anatomy (Comfortable density, 1440 × 900 window)
+
+The sidebar lists 03's views in 03's order and with 03's names; 10 adds no view of its own (D36).
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ ● ● ●   [✎]        │ Inbox · 12  DEV ×  [⌕ Search mail  /]  ▲ 2 │ ✓ ☆ ⏰ ↩ ↩↩ ↪ ⋯ ⓘ │ 52 pt unified toolbar
+├────────────────────┼─────────────────────────────────────────┼───────────────────┤
+│ Inbox           12 │ ▲ CRITICAL (2)                           │ Contract for sig… │
+│   Important      7 │ ▍● DEV  DocuSign   Contract to sign      │ Acme Legal <…>    │
+│   Other         41 │ ▍● ME   Google     New sign-in, Windows  │ to me · 09:14     │
+│     Notifications 33│  1 possibly critical in Screener and Other│                   │
+│     Marketing    8 │ ─────────────────────────────────────── │  body…            │
+│ Screener         3 │ Important (7)                            │                   │
+│ Starred            │   ● DEV  GitHub   Review requested #812  │                   │
+│ Snoozed            │   ● DEV  Vercel   Production deploy fail │                   │
+│ Muted              │                                          │                   │
+│ Screened Out       │                                          │                   │
+│ Agent Drafts     1 │                                          │                   │
+│ SEARCHES           │                                          │                   │
+│   Invoices this mo…│                                          │                   │
+│ ACCOUNTS           │                                          │                   │
+│ ▸ ● ME      ✓      │                                          │                   │
+│ ▾ ● DEV     ⟳      │                                          │                   │
+│     Drafts · Sent · All Mail · Labels ▸                       │                   │
+│ ▸ ● ACME    ⚠ auth │                                          │                   │
+├────────────────────┴─────────────────────────────────────────┴───────────────────┤
+│ E Done  S Star  R Reply  J/K Move  H Headers  ⌘K Commands   │ ⟳ 30 s · Bob: 3 labelled │ 28 pt footer
+└──────────────────────────────────────────────────────────────────────────────────┘
+   sidebar 232 pt          list 400 pt                         reader flexible
+```
+
+### Sidebar contents
+
+| Section | Rows | Owner |
+|---|---|---|
+| Views | Inbox (unified: the Critical band, then Important), Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed (hidden until snooze ships), Muted, Screened Out | 03 (names, order, counts per REQ-TRI-28) |
+| Agent Drafts | The review queue for agent drafts, shown when the MCP server is on | 05 (UI name, D34) |
+| Searches | Saved searches, in the order set in 07; hidden when there are none | 07 |
+| Accounts | One row per account in account-position order (colour dot, short label, health). A disclosure triangle on each row reveals that account's provider folders and labels: Drafts, Sent, All Mail (Gmail) or Archive (Graph, IMAP), Spam, Trash, then user labels or folders as a tree | 02 (order and position), 03 (filter behaviour) |
+
+Clicking an account row's name applies the account filter (REQ-TRI-03); clicking an item under its disclosure opens that label or folder for that account. "Possibly critical" is not a sidebar row: it opens from the Critical band's count line (03, REQ-TRI-39).
+
+## Window chrome
+
+- **Unified titlebar and toolbar.** A single 52 pt band in every density (13 keeps `toolbar.height` at 52 pt in Compact, Comfortable and Roomy, D96); there is no separate title strip. In GPUI this is `TitlebarOptions { appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }`, which centres the traffic lights in the band (as Mimestream and Apple Mail do on macOS 14 and later). GPUI reads `traffic_light_position` only when a window is created, which is why the band height never changes with density or text size.
+- **The toolbar is segmented by pane.** Each segment sits over the column it acts on (Apple's guidance for split views):
+  - **Sidebar segment:** traffic lights, then the Compose button (`✎`, ⌘N).
+  - **List segment:** view title with count, the account filter token when a filter is active, the search field (`riffle.search`, `/` in 09), and the Critical chip.
+    - **Account filter token.** When the view is filtered to one account it shows that account's short label in a `bg.badge` token with its colour dot and a `×` button, beside the view title (for example `Inbox · 12  ● DEV ×`). A filter to a subset of accounts shows the labels joined by `+` (`● DEV + ● ME ×`). Clicking `×` clears the filter, as `riffle.account.all` (`Cmd-0` in 09) does. Hovering the token shows the full addresses.
+    - **Critical chip** (`chip.critical` in 13: `critical.text` count on `bg.critical.tint`, not a solid red fill). It shows the number of unhandled Critical threads across every view and account, and is hidden when the number is zero. Clicking it shows the Critical band (03): in an inbox view (Inbox, Important, Other and its sub-views, Screener) the list scrolls to the top and focus moves to the band's first row; in any other view (Starred, Snoozed, Muted, Screened Out, a label or a search) Riffle switches to Inbox, keeping the account filter, and focuses the band's first row. There is no separate Critical view (03 rejects a Critical tab).
+  - **Reader segment:** Done, Star, Snooze (hidden until snooze ships), Reply, Reply All, Forward, More (`⋯`), and Metadata (`ⓘ`, `H`).
+- **The window title** (VoiceOver, Window menu, Mission Control) is `<View> — Riffle`, for example `Inbox — Riffle`. With an account filter it is `<View> · <labels> — Riffle`, for example `Inbox · DEV — Riffle` or `Inbox · DEV + ME — Riffle`. A thread window uses the subject.
+- **Dragging:** every empty toolbar region drags the window; double-click follows the system "double-click title bar to" setting (zoom or minimise).
+
+## Columns and resizing
+
+| Column | Default | Min | Max | Collapsible | Notes |
+|---|---|---|---|---|---|
+| Sidebar | 232 pt | 180 pt | 320 pt | Yes (`riffle.view.sidebar`, `Ctrl-Cmd-S` in 09) | Views, Agent Drafts, Searches, then accounts with per-account folders/labels on disclosure |
+| List | 400 pt | 300 pt | 600 pt | No | Virtualised; row height from APP density |
+| Reader | flexible | 420 pt | none | Yes (`View › Reader › Off`) | Message body capped at 720 pt readable width, centred |
+
+- Dividers are 1 pt `border.subtle` hairlines with an 8 pt invisible hit area. The pointer becomes a resize cursor. Double-clicking a divider restores that column's default width.
+- Column widths persist per window and are restored at launch.
+- **Narrowing the window** is handled in order:
+  1. Below 232 + 400 + 420 + 2 = 1054 pt, the sidebar auto-collapses into a 52 pt icon rail (view icons with counts as badges).
+  2. Below 52 + 300 + 420 = 772 pt, the layout switches to **stacked mode**: one pane at a time, as in Superhuman's list → thread. `Enter` opens and `Esc` goes back.
+  3. Widening the window reverses each step. The person's explicit collapse choices are remembered separately from the automatic ones.
+- **Reader position:** Right (default), Below (list on top at 40 %, reader below, for portrait or narrow displays), or Off (stacked mode at any width).
+
+## Minimum sizes
+
+| Window | Minimum | Default | Rationale |
+|---|---|---|---|
+| Main (viewer) | 640 × 480 pt | 1280 × 800 pt, centred on the active screen | 640 pt fits stacked mode with a 300 pt list and 340 pt of margins and toolbar |
+| Thread window | 480 × 400 pt | 820 × 760 pt | Reader-only, 720 pt body plus padding |
+| Compose window | 520 × 400 pt | 720 × 640 pt | Recipient fields plus 8 body lines at 14 pt |
+| Settings | 680 × 480 pt (fixed width) | 680 × content height | macOS settings convention: fixed width, height per pane |
+
+## Compose: window and inline
+
+- **New message (`riffle.compose`, `Cmd-N` in 09)** opens a separate compose window, cascading 24 pt from the last. Any number may be open. This matches Apple Mail and Mimestream, and it lets Patrick look things up in the main window while writing.
+- **Reply, Reply All and Forward** open **inline** at the bottom of the reader, under the message being replied to, as Superhuman and Gmail do. `riffle.compose.pop_out` (`Cmd-Shift-O` in 09, File › Open in Window) pops an inline draft out into a compose window with its content, cursor and attachments intact. Popping back in is not offered, to keep the draft-ownership rules simple.
+- **Stacked mode:** an inline reply takes the full width of the stacked reader.
+- **Full screen:** compose windows do not open a new Space. They appear as a centred 720 pt card over a 48 % scrim inside the full-screen window (`Compose — New Message` frame, card style), dismissed with `riffle.compose.close` (`Esc` in 09). The card is not a window, so `⌘W` (`window.close`) does not dismiss it.
+- **Closing:** closing a compose window or inline reply with content saves it as a Gmail draft, with no prompt (Mimestream behaviour). An empty draft is discarded silently. `riffle.compose.discard` (`Cmd-Shift-Delete` in 09) discards a draft, with an undo toast that stays for the Settings value (default 5 s, matching REQ-TRI-26).
+- Send, undo-send and signature rules are in CMP; the window only hosts them.
+
+## Multiple windows
+
+- **File › New Viewer Window** (`riffle.window.new_viewer`, `Cmd-Alt-N` in 09) opens another main window with its own view, selection and column widths. It shares the account and sync state.
+- **Open Thread in New Window** (`riffle.open_in_window`, `Alt-Enter` in 09's List context, or double-click a row) opens a reader-only thread window. Triage keys work in it. After `E` (Done) the thread window closes, and focus returns to the window it came from.
+- **No in-app tabs, and native window tabbing is disabled** (`NSWindow.allowsAutomaticWindowTabbing = false`). See Decisions.
+- **State restoration:** on relaunch Riffle restores every open viewer window, thread window and compose window: frame, view, selection and draft content (compose state comes from the local draft store, so this works even offline).
+
+## Full screen
+
+- Native full screen (system, `Ctrl-Cmd-F` in 09's View table, or the green traffic light) uses the system animation and its own Space.
+- In full screen the toolbar stays visible; it does not auto-hide, because the search field and the Critical chip must stay reachable. The footer stays as well.
+- Thread windows opened in full screen appear as a card overlay (as compose does), not as a new Space.
+- macOS 15 window tiling (Fill, Centre, halves) works because Riffle uses standard NSWindow frames. Thread windows tile beside the main window for side-by-side reading.
+
+## Footer: shortcut and status bar
+
+The footer is 28 pt, coloured `bg.sidebar`, and on by default (View › Show Shortcut Bar, command `riffle.view.shortcut_bar`, `Cmd-Alt-/` in 09). It has two halves:
+
+- **Left, context shortcuts:** 4–7 key hints for the focused pane, read from the live keymap (KEY), so a rebound key shows its new binding. Sidebar, list, reader, compose and palette each have their own set. Hints are clickable and run the action.
+- **Right, status:**
+  - Sync state for all accounts (`⟳ 30 s` when healthy, `✓ synced 09:14`, `⚠ 1 account needs attention`).
+  - The offline badge.
+  - The last agent action from the MCP audit log ("Bob via MCP: labelled 3"), which opens Agent Activity when clicked.
+
+## States
+
+Every state has a frame in `Window — Empty, Loading, Offline States`. States never block the keyboard: triage keys stay live wherever a list is visible.
+
+| State | Where | What the person sees | Keys |
+|---|---|---|---|
+| **No accounts** | Whole window | Centred onboarding card: "Add your first account", with Google, Microsoft and Other provider buttons (`Onboarding — Add Account` frame) | `⏎` adds Google |
+| **Inbox zero** (an inbox view with no threads) | List | 03's empty state (REQ-TRI-30): the view name, "Nothing here", one line per account in view with its last successful sync time ("ME synced 09:14 · DEV synced 09:14"), and a line for any unhealthy account ("ACME: sign-in expired"). Below them, a pointer to the next inbox view that has mail, with its go-to key from 09 ("Other has 48 · G O"). No illustration, no celebration. An empty Critical band collapses to "No critical mail" (REQ-TRI-31) | the pointer's go-to key |
+| **Empty view** (Starred, Snoozed, Muted, Screened Out, a label, a saved search) | List | The same 03 content (view name, "Nothing here", per-account sync lines, unhealthy accounts), with no next-view pointer | none |
+| **Nothing selected** | Reader | Neutral `bg.window` with the view's count, plus a hint built from the live keymap for `riffle.next`/`riffle.previous` and `riffle.open` ("J/K to move · ⏎ to open" with 09's defaults) in `text.tertiary` | none |
+| **First sync** | List | Skeleton rows (static, no shimmer, as *calm* requires) plus a per-account progress line: "Deverge: 1,240 of 8,000 threads". Rows appear as they arrive, newest first | Triage works on loaded rows |
+| **Loading more** | List bottom | A 24 pt spinner row, shown only after 300 ms | none |
+| **Loading thread** | Reader | The header (from the list cache) renders at once; the body area shows a spinner after 300 ms | `Esc` |
+| **Provider error** | Banner at top of list | `banner.warning` (13: `text.primary` and a `warning.text` icon on `bg.warning.tint`): "Gmail returned an error for Deverge (503). Retrying in 20 s." with Retry and Details buttons | `riffle.sync_now` (`Cmd-Shift-N` in 09) retries now |
+| **Rate limited** | Same `banner.warning` | "Gmail rate limit for Deverge: sync paused 60 s" | none |
+| **Offline** | Footer badge plus a one-line list banner | "Offline: actions are queued and will sync when you're back." Cached mail stays readable; Done, Star and label changes apply locally and queue; Send queues to the outbox with a visible count | All triage keys |
+| **Auth expired** | Account row in the sidebar (`⚠ auth`), plus a banner when that account's mail is in view | `banner.critical` (13: `text.primary` and a `critical.text` icon on `bg.critical.tint`): "Acme's sign-in expired. Press ⏎ to re-authenticate." The rest of the accounts keep syncing | `riffle.reauth_account`: `R` or `⏎` on the focused banner (reached with `Ctrl-Tab`), `Shift-R` from the list or reader (09), or Mailbox › Account › Re-authenticate |
+| **Account sync disabled** | Sidebar | Account row dimmed with the label "paused" | none |
+
+## Focus and keyboard
+
+- One pane has focus at a time, shown by the selected row using `bg.row.selected` (focused) or `bg.row.selected.inactive` (unfocused) from APP.
+- `Ctrl-Tab` and `Ctrl-Shift-Tab` (`riffle.focus_next_pane` / `riffle.focus_previous_pane` in 09; Windows `F6` / `Shift+F6`) cycle focus between the visible panes: sidebar → list → reader → account banner when one is showing. `Esc` (`riffle.back`) in the reader returns focus to the list.
+- `Tab` / `Shift-Tab` in the list are 09's next/previous split (Important ↔ Other), and everywhere else `Tab` keeps its Full Keyboard Access meaning (09's conflict table). 10 binds neither.
+- Focus never sits on an invisible pane; collapsing a pane moves its focus to the list.
+- An HTML body rendered by an embedded web view (if the RDR spike chooses WKWebView) must hand single-key shortcuts back to GPUI. See Limitations.
+
+## Decisions
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| Default layout | Three-pane, with the reader collapsible to Superhuman stacked mode | Superhuman stacked only (wastes a wide display for skim-reading machine mail); three-pane only (loses the focused mode Patrick is used to) |
+| Titlebar | Unified 52 pt toolbar with inset traffic lights, the same height in every density (D96) | Standard titlebar plus a separate toolbar (costs 28 pt and looks dated); fully custom chrome with drawn traffic lights (non-native, and breaks window tiling and full-screen behaviour) |
+| Tabs | None; multiple windows instead | Native NSWindow tabs (GPUI does not expose a tab bar API, a tab per mailbox duplicates the sidebar, and threads are short-lived); in-app browser-style tabs (Superhuman has none, and it adds a second navigation model next to views) |
+| Compose for new mail | Separate window | Inline-only like Superhuman (you cannot read and write at once on a large display); a sheet (modal, blocks triage) |
+| Compose for replies | Inline, with pop-out | Always a window (loses thread context, more windows to manage) |
+| Footer | Always-on shortcut and status bar | Shortcuts only in a `?` overlay (VISION requires "the footer always shows them"); status in the toolbar (crowds the toolbar) |
+| Loading visuals | Static skeleton rows | Shimmer animation (motion with no information, against *calm*); a blocking full-window spinner (VISION: never a silent stall, and triage stays available) |
+| Narrow windows | Auto-collapse in order (sidebar, then stacked) | A fixed large minimum size (breaks half-screen tiling on a 13" laptop) |
+| Sidebar views | 03's views only, in 03's order (D36) | A top-level Critical view or "Feed" (03 rejects both: a tab can be ignored, and Feed is 03's Other › Marketing) |
+| Critical chip | Scrolls to and focuses the Critical band; switches to Inbox from a non-inbox view | Opening a Critical view (none exists in 03) |
+| Empty state | 03's content plus a next-view pointer | "All clear" with the time emptied (dropped the per-account sync lines that *fail visibly* depends on) |
+| Account filter display | A token beside the view title and in the window title | Sidebar highlight only (invisible when the sidebar is collapsed, and REQ-TRI-03 asks for the toolbar) |
+
+## Limitations and how they are overcome
+
+- **GPUI accessibility is immature.** VoiceOver support for custom-drawn GPUI views is limited compared with AppKit. Overcome: every interactive element is given an accessible role and label through GPUI's accessibility hooks as they land, and the list exposes the row's sender, subject, account and class as a single label. Until full support lands, the footer and menus (native NSMenu) give a complete keyboard path. This is tracked as a PLT risk.
+- **A WKWebView reader would sit above the GPUI scene.** The command palette and popovers could not draw over it, and it would take keyboard focus. Overcome:
+  - Overlays that intersect the reader temporarily snapshot the web view to an image and hide it.
+  - A key-forwarding script returns unmodified keys to GPUI unless a text field inside the mail has focus.
+  - Blitz avoids the problem entirely if the spike selects it.
+- **Window frame autosave across multiple displays** can restore a window off-screen. Overcome: on restore, any frame not at least 50 % on a connected screen is moved to the main screen at its default size.
+- **Full-screen apps cannot show a second window in the same Space** the way Riffle needs for compose. Overcome: compose and thread views become in-window card overlays in full screen.
+- **Window chrome cannot follow density at runtime.** GPUI fixes `traffic_light_position` at window creation. Overcome: the toolbar band is 52 pt in every density, so nothing needs to move (D96).
+- **Windows has no unified titlebar API.** Overcome: on Windows, GPUI draws the 52 pt band itself, with the caption buttons on the right and the menu button on the left (see MNU Windows mapping). The column layout is identical.
+
+## Requirements
+
+- **REQ-WIN-01** The main window uses a single unified titlebar/toolbar band 52 pt tall in every density, with the traffic lights vertically centred in it.
+  Acceptance: In Compact, Comfortable and Roomy, a screenshot of the main window shows no separate title strip, the band measures 52 pt, and the traffic lights' centre lies 26 ± 1 pt from the top edge; switching density at runtime leaves both unchanged.
+- **REQ-WIN-02** Toolbar controls are grouped over the column they act on: Compose over the sidebar; view title, search field and Critical chip over the list; thread actions over the reader.
+  Acceptance: Resizing the list column moves the search field with the list segment, and the thread action buttons stay aligned to the reader's left edge.
+- **REQ-WIN-03** The Critical chip shows the count of unhandled Critical-class threads across every view and account, and clicking it shows the Critical band: in an inbox view it scrolls to the band and focuses its first row; from any other view it switches to Inbox and does the same.
+  Acceptance: With 2 Critical threads and Other › Marketing scrolled down, the toolbar chip reads "2" in `critical.text` on `bg.critical.tint`; clicking it scrolls Marketing's list to the top with focus on the first Critical row. From Starred, clicking it opens Inbox with focus on the first Critical row.
+- **REQ-WIN-04** Sidebar, list and reader columns use the default, minimum and maximum widths in the column table, resize by dragging the divider, and reset to the default on divider double-click.
+  Acceptance: Dragging the sidebar divider stops at 180 pt and 320 pt; double-clicking it returns the sidebar to 232 pt.
+- **REQ-WIN-05** Column widths, collapse state and reader position persist per window across relaunch.
+  Acceptance: Set the list to 480 pt and the reader to Below, quit, relaunch: the same window reopens with list 480 pt and the reader below.
+- **REQ-WIN-06** Narrowing the window collapses the sidebar to an icon rail below 1054 pt and switches to stacked single-pane mode below 772 pt, reversing as the window widens.
+  Acceptance: Resizing from 1300 to 1000 pt shows the icon rail; resizing to 700 pt shows stacked mode, where `Enter` opens the thread full-width and `Esc` returns to the list.
+- **REQ-WIN-07** The main window cannot be resized below 640 × 480 pt, compose windows below 520 × 400 pt, and thread windows below 480 × 400 pt.
+  Acceptance: Dragging each window's corner inward stops at exactly those dimensions.
+- **REQ-WIN-08** ⌘N opens a new compose window; Reply, Reply All and Forward open an inline composer in the reader; ⇧⌘O moves an inline draft into a compose window, keeping its content, cursor position and attachments.
+  Acceptance: Start an inline reply with text and one attachment, press ⇧⌘O: a compose window opens with identical text, the cursor at the same offset, and the attachment present; the inline composer is gone.
+- **REQ-WIN-09** Closing a compose window or inline reply that has content saves a Gmail draft without a confirmation prompt; closing an empty one discards it.
+  Acceptance: Type one word in a new compose window and press ⌘W: no dialog appears, and the draft is visible in Gmail web's Drafts within one sync interval.
+- **REQ-WIN-10** File › New Viewer Window opens an independent main window, and Open Thread in New Window (`riffle.open_in_window`, `⌥⏎` in 09, or double-click a row) opens a reader-only thread window in which triage keys work.
+  Acceptance: Open a thread window, press `E`: the thread is Done in Gmail, the thread window closes, and the originating window regains focus.
+- **REQ-WIN-11** Riffle disables native window tabbing and offers no in-app tabs.
+  Acceptance: View › Show Tab Bar does not appear, and the Window menu has no Merge All Windows item.
+- **REQ-WIN-12** In native full screen the toolbar and footer stay visible, and compose and thread windows open as centred card overlays inside the full-screen window rather than in new Spaces.
+  Acceptance: In full screen, ⌘N shows a 720 pt compose card over a scrim in the same Space, and Mission Control shows no additional Space.
+- **REQ-WIN-13** The footer shows 4–7 shortcut hints for the focused pane, read from the live keymap, and the hints update when focus moves or a binding changes.
+  Acceptance: Rebind Done from `E` to `Y` in Settings › Keyboard: the list footer immediately shows "Y Done"; focusing compose replaces the hints with compose ones.
+- **REQ-WIN-14** The footer's right side shows aggregate sync state, the offline badge, and the most recent agent audit-log entry, which opens Agent Activity when clicked.
+  Acceptance: After an MCP client labels 3 messages, the footer reads "<client> via MCP: labelled 3" within 2 s, and clicking it opens the Agents — Activity & Audit Log view.
+- **REQ-WIN-15** First sync shows static skeleton rows and per-account progress counts, and loaded rows are triageable before sync completes.
+  Acceptance: During a fresh sync of an 8,000-thread account, the progress line updates at least every 2 s, and pressing `E` on a loaded row marks it Done.
+- **REQ-WIN-16** When the network is unavailable, an offline badge and banner appear within 5 s, cached mail stays readable, and triage actions apply locally and are queued.
+  Acceptance: Turn Wi-Fi off, press `E` on three threads: they leave the list, the footer shows "Offline · 3 queued", and after reconnecting all three are archived in Gmail within one sync interval.
+- **REQ-WIN-17** An account whose token has expired shows `⚠ auth` on its sidebar row and a banner over its mail that re-authenticates on `⏎`, while other accounts keep syncing.
+  Acceptance: Revoke the Acme token at myaccount.google.com: within one sync interval the Acme row shows `⚠ auth`, other accounts' last-sync times keep advancing, and `⏎` on the banner opens the OAuth flow.
+- **REQ-WIN-18** Provider errors and rate limits show a non-blocking banner with the account, the HTTP status or reason, and an automatic retry countdown.
+  Acceptance: Injecting a 503 from the Gmail mock shows "Gmail returned an error for <account> (503). Retrying in N s", and the list stays scrollable and triageable.
+- **REQ-WIN-19** An empty inbox view shows 03's empty state (view name, "Nothing here", the last successful sync time for each account in view, and any unhealthy account) plus a pointer to the next inbox view with mail and its go-to key from the live keymap; other empty views show the same without the pointer.
+  Acceptance: With accounts ME and DEV in view and ACME's token revoked, clearing Important while Other has 48 threads shows "Important", "Nothing here", "ME synced <time>", "DEV synced <time>", "ACME: sign-in expired" and "Other has 48 · G O", and no illustration; pressing `G O` opens Other. Clearing Starred shows the same lines without the pointer.
+- **REQ-WIN-20** On relaunch Riffle restores every open viewer, thread and compose window with its frame, view, selection and draft content, and moves any window frame that is less than 50 % on-screen onto the main display.
+  Acceptance: With two viewers and one compose window open, quit, relaunch: all three reappear with the same content; after unplugging the external display, the windows that were on it open on the built-in display.
+- **REQ-WIN-21** `Ctrl-Tab` and `Ctrl-Shift-Tab` (Windows `F6` / `Shift+F6`; commands `riffle.focus_next_pane` and `riffle.focus_previous_pane` in 09) cycle focus between the visible panes, and the focused pane's selection uses the focused selection colour while the others use the inactive colour; `Tab` in the list remains 09's next split.
+  Acceptance: Pressing `Ctrl-Tab` from the list moves focus to the reader (on Windows, `F6` does the same), and the list row's background changes from `bg.row.selected` to `bg.row.selected.inactive`; pressing `Tab` in the list moves from Important to Other and leaves focus in the list.
+- **REQ-WIN-22** The sidebar lists exactly 03's views in 03's order (Inbox, Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed when shipped, Muted, Screened Out), then Agent Drafts when the MCP server is on, then a Searches section, then accounts, each with a disclosure that reveals its provider folders and labels.
+  Acceptance: With one saved search and three accounts, the sidebar rows read in that order with no "Critical", "Notifications" (top-level) or "Feed" row; expanding DEV shows Drafts, Sent, All Mail, Spam, Trash and its labels, and clicking DEV's Sent opens DEV's Sent mail.
+- **REQ-WIN-23** When the current view is filtered to one or more accounts, the list segment of the toolbar shows each account's short label and colour dot in a token with a `×` button beside the view title, the window title includes the labels, and clicking `×` clears the filter.
+  Acceptance: With three accounts and DEV at position 2, pressing `⌘2` (`riffle.account.n` in 09) in Inbox shows `● DEV ×` beside "Inbox" and the window title "Inbox · DEV — Riffle"; clicking `×` shows all three accounts' threads, removes the token, and the title returns to "Inbox — Riffle".
+
+## Cross-file dependencies
+
+| File | What 10 needs |
+|---|---|
+| 09 | Done in 09's final table: `riffle.open_in_window` (`Alt-Enter`), `riffle.window.new_viewer` (`Cmd-Alt-N`), `riffle.view.shortcut_bar` (`Cmd-Alt-/`), pane focus on `Ctrl-Tab` / `Ctrl-Shift-Tab`, and a go-to chord for every inbox view. Still open: 09 has no command for Screened Out (`riffle.go_to.screened_out`), so that view opens from the sidebar and the palette only. |
+| 13 | Done in this revision: `toolbar.height` 52 pt in every density (D96); `chip.critical`, `banner.critical`, `banner.warning`. |
+
+## References
+
+- Apple HIG, Windows: https://developer.apple.com/design/human-interface-guidelines/windows
+- Apple HIG, Toolbars: https://developer.apple.com/design/human-interface-guidelines/toolbars
+- Apple HIG, Sidebars: https://developer.apple.com/design/human-interface-guidelines/sidebars
+- Apple HIG, Split views: https://developer.apple.com/design/human-interface-guidelines/split-views
+- Apple HIG, Going full screen: https://developer.apple.com/design/human-interface-guidelines/going-full-screen
+- GPUI `TitlebarOptions` and `WindowOptions` (Zed repository): https://github.com/zed-industries/zed/tree/main/crates/gpui
+- Mimestream (unified toolbar, three-pane, compose windows): https://mimestream.com
+- Superhuman (stacked list → thread, inline reply, footer hints): https://superhuman.com
+- Apple Mail User Guide (viewer windows, reader positions): https://support.apple.com/guide/mail/welcome/mac
+- Linear (single-key navigation feel, calm empty states): https://linear.app

@@ -1,0 +1,19 @@
+service = "Australian Taxation Office"
+version = 1
+
+[[detector]]
+name = "ATO notice"
+sender_domains = ["ato.gov.au"]
+claims = ["ATO", "Australian Taxation Office", "Taxation Office"]
+subject = "."
+
+[[detector]]
+name = "myGov inbox message"
+sender_domains = ["my.gov.au"]
+claims = ["myGov"]
+subject = "(?i)(new message|inbox|ato|tax)"
+
+[[notification]]
+name = "myGov notice"
+from_domains = ["my.gov.au"]
+class = "notification"

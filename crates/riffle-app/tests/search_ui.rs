@@ -1,0 +1,141 @@
+//! Search in a rendered window through GPUI's VisualTestContext (SRC).
+
+use gpui::{px, size, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use riffle_app::app;
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::search::{self, merge::Merge, source::{ErrorKind, Hit, Page, SearchError}};
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::{Mailbox, View};
+use riffle_app::views::main::model::{Pane, Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_core::class::MailClass;
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn open(cx: &mut TestAppContext, mb: Mailbox) -> (gpui::Entity<MainView>, &mut VisualTestContext) {
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(shared, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+fn inbox(n: usize) -> Mailbox {
+    let mut b = Builder::default().account("a", "A", "pat@a.example").account("b", "B", "pat@b.example");
+    for i in 0..n {
+        b = b.thread(if i % 2 == 0 { "a" } else { "b" }, &format!("t{i}"), "sender", &format!("Subject {i}"), MailClass::Important, &[]);
+    }
+    b.build()
+}
+
+#[gpui::test]
+fn src_01_slash_then_escape_restores_view_and_selection(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(8));
+    vcx.simulate_keystrokes("j j j j");
+    let fifth = view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.cursor, 4, "the fifth row");
+        v.model.focused_thread().unwrap()
+    });
+    vcx.simulate_keystrokes("/");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.focus, Pane::Search));
+    assert!(vcx.debug_bounds("search-dropdown").is_some(), "the search box is open");
+    vcx.simulate_keystrokes("escape");
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Inbox);
+        assert_eq!(v.model.focused_thread(), Some(fifth.clone()), "the fifth row is still selected");
+        assert_eq!(v.model.focus, Pane::List);
+    });
+    assert!(vcx.debug_bounds("search-dropdown").is_none());
+
+    // From a run search, Esc returns to the inbox with its selection.
+    vcx.simulate_keystrokes("/");
+    view.update(vcx, |v, _| v.model.search.insert("Subject"));
+    vcx.simulate_keystrokes("enter");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Search("Subject".into())));
+    vcx.simulate_keystrokes("/ escape");
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Search("Subject".into()), "Esc leaves the box, back to where / was pressed");
+    });
+
+    // From the reader too.
+    view.update(vcx, |v, _| v.model.go(View::Inbox));
+    vcx.simulate_keystrokes("j j enter");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.focus, Pane::Reader));
+    vcx.simulate_keystrokes("/ escape");
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.focus, Pane::Reader, "the reader keeps focus");
+        assert_eq!(v.model.cursor, 2);
+    });
+}
+
+#[gpui::test]
+fn src_07_parse_error_is_underlined_in_the_box(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(3));
+    vcx.simulate_keystrokes("/");
+    view.update(vcx, |v, _| v.model.search.insert("from:(alice"));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let u = vcx.debug_bounds("search-error-underline").expect("underline drawn");
+    let row = vcx.debug_bounds("search-error").expect("error row");
+    assert!(u.origin.x > row.origin.x, "the underline sits at the parenthesis, after `from:`");
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Inbox, "not run");
+        assert_eq!(v.model.focus, Pane::Search);
+    });
+}
+
+#[gpui::test]
+fn src_10_recent_searches_drawn_with_the_arrow_selection(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(3));
+    for q in ["alpha", "beta", "gamma"] {
+        view.update(vcx, |v, _| v.model.search.clear());
+        vcx.simulate_keystrokes("/");
+        view.update(vcx, |v, _| v.model.search.insert(q));
+        vcx.simulate_keystrokes("enter");
+    }
+    view.update(vcx, |v, _| v.model.search.clear());
+    vcx.simulate_keystrokes("/");
+    vcx.run_until_parked();
+    for id in ["search-recent-0", "search-recent-1", "search-recent-2"] {
+        assert!(vcx.debug_bounds(id).is_some(), "{id}");
+    }
+    let (a, b) = (vcx.debug_bounds("search-recent-0").unwrap(), vcx.debug_bounds("search-recent-1").unwrap());
+    assert!(a.origin.y < b.origin.y, "newest first");
+    vcx.simulate_keystrokes("down enter");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Search("beta".into())));
+}
+
+#[gpui::test]
+fn src_05_error_chip_drawn_and_retry_clickable(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(3));
+    vcx.simulate_keystrokes("/");
+    view.update(vcx, |v, _| v.model.search.insert("hello"));
+    vcx.simulate_keystrokes("enter");
+    let mut m = Merge::new([AccountId::new("a"), AccountId::new("b")]);
+    let h = Hit { account: AccountId::new("a"), thread: ThreadId::new("t0"), message: MessageId::new("t0-m1"), date_ms: 5, subject: "hello".into(), from: "x".into(), snippet: "hello".into() };
+    m.page(&AccountId::new("a"), Page { hits: vec![h], next: None });
+    m.fail(&AccountId::new("b"), SearchError { kind: ErrorKind::Auth, reason: "invalid_grant".into() });
+    view.update(vcx, |v, cx| {
+        search::area(&mut v.model, |s, _| {
+            s.account_names.insert("a".into(), "A".into());
+            s.account_names.insert("b".into(), "B".into());
+        });
+        search::deliver(&mut v.model, "hello", &m);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert_eq!(v.model.rows().len(), 1, "account A's result displays"));
+    assert!(vcx.debug_bounds("search-chip-0").is_some());
+    let chip = vcx.debug_bounds("search-chip-1").expect("error chip for B");
+    vcx.simulate_click(chip.center(), Modifiers::default());
+    let _ = MouseButton::Left;
+    view.update(vcx, |v, _| {
+        let r = search::area(&mut v.model, |s, _| (s.chips("hello"), s.retries.clone())).unwrap();
+        assert!(r.0[1].text.contains("Sign-in failed"), "{}", r.0[1].text);
+        assert_eq!(r.1, vec![("hello".to_string(), "b".to_string())], "retry requested");
+    });
+}

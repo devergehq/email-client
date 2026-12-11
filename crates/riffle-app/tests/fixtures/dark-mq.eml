@@ -1,0 +1,4 @@
+<html><head><style>
+body { background: #FFFFFF; color: #222222; }
+@media (prefers-color-scheme: dark) { body { background: #101010; color: #EEEEEE; } }
+</style></head><body><img src="cid:logo"><p>Your statement is ready.</p></body></html>

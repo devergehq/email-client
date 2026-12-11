@@ -1,0 +1,27 @@
+# The dangerous attachment types (06 "Safety", REQ-ATT-34), versioned with
+# the app. Every extension listed here is classified dangerous. `.webloc` is
+# dangerous only when it points to a `file:` URL, so it is listed separately.
+
+macos = [
+  "app", "pkg", "mpkg", "dmg", "img", "iso", "command", "tool", "terminal",
+  "sh", "zsh", "csh", "scpt", "scptd", "applescript", "workflow", "action",
+  "prefpane", "kext", "dylib", "jar", "inetloc", "fileloc",
+]
+
+windows = [
+  "exe", "com", "scr", "pif", "msi", "msp", "bat", "cmd", "ps1", "psm1",
+  "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "cpl", "msc", "lnk", "url",
+  "reg", "inf", "dll", "appx", "msix", "vhd", "vhdx",
+]
+
+# Dangerous only when the content points at a local file.
+webloc_file_url = ["webloc"]
+
+# Caution: Office files with macros.
+macro_office = ["docm", "xlsm", "pptm", "dotm", "xltm", "potm", "ppam", "xlam"]
+
+# Caution when their listing holds a dangerous file or cannot be read.
+archives = ["zip", "7z", "rar", "tar", "gz", "tgz"]
+
+# Caution: previewed by Riffle's renderer, never Quick Look.
+markup = ["html", "htm", "xhtml", "svg", "svgz"]

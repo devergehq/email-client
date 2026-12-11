@@ -1,0 +1,616 @@
+//! The running integration: riffle-sync's `AccountSync` per account, the
+//! rules `Pipeline` inside `riffle_triage::Triage`, and the label path back
+//! from triage to sync's outbox.
+//!
+//! Two halves share one [`Hub`]:
+//! - [`Integration`] owns the sync engines and runs on the async executor
+//!   (`tick` does network I/O);
+//! - the UI holds the `Arc<Hub>` and changes `Hub::triage` directly, so a
+//!   triage action is applied in the same frame (REQ-USR-08). The hub's lock
+//!   is only ever held for in-memory work, never across an await.
+
+use super::item::{labels_of, mail_item_verified, NoDns};
+use riffle_core::ids::{AccountId, MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_core::triage::LabelDelta;
+use riffle_mime::localauth::{LocalAuthResult, TxtSource};
+use riffle_platform::badge::{BadgeController, MailClass as BadgeClass, UnreadCounts};
+use riffle_provider::model::LabelOp;
+use riffle_provider::Provider;
+use riffle_sync::auth::{AccountAuth, Clock};
+use riffle_sync::{AccountStatus, AccountSync, ReauthOutcome, RejectedOp, SharedTxtSource, SyncState, SyncStore};
+use riffle_triage::queue::{LabelSink, ProviderError as QueueError, Rejection};
+use riffle_triage::{AccountFilter, AccountHealth, AccountInfo, BadgeSource, NotificationRequest, ThreadKey, Triage, View};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Posts a system notification (REQ-TRI-42).
+pub trait Notifier: Send {
+    fn post(&mut self, n: &NotificationRequest);
+}
+
+/// The notification's id: the thread it opens when clicked.
+pub fn notification_id(k: &ThreadKey) -> String {
+    format!("{}\u{1f}{}", k.account.as_str(), k.thread.as_str())
+}
+
+/// The thread a notification id names.
+pub fn thread_of_notification(id: &str) -> Option<ThreadKey> {
+    let (a, t) = id.split_once('\u{1f}')?;
+    Some(ThreadKey { account: AccountId::new(a), thread: ThreadId::new(t) })
+}
+
+/// Posts through `riffle_platform::PlatformServices::post_notification`:
+/// sender as title, account as subtitle, subject as body; the id names the
+/// thread so a click opens it (REQ-TRI-42).
+pub struct PlatformNotifier(pub Arc<dyn riffle_platform::PlatformServices>);
+
+impl Notifier for PlatformNotifier {
+    fn post(&mut self, n: &NotificationRequest) {
+        let u = riffle_platform::UserNotification {
+            id: notification_id(&n.thread),
+            title: n.sender.clone(),
+            subtitle: Some(n.account.clone()),
+            body: n.subject.clone(),
+            sound: n.sound,
+        };
+        // Refused (permission off, Focus) is not an error to surface here:
+        // Settings › Notifications shows `notification_status`.
+        let _ = self.0.post_notification(&u);
+    }
+}
+
+/// Route notification clicks to `hub`: the clicked thread is queued in
+/// `Hub::open_requests` for the UI to open (REQ-TRI-42).
+pub fn route_notification_clicks(platform: &dyn riffle_platform::PlatformServices, hub: &Arc<Hub>) {
+    let weak = Arc::downgrade(hub);
+    let _ = platform.set_notification_click_handler(Arc::new(move |id: &str| {
+        if let (Some(hub), Some(k)) = (weak.upgrade(), thread_of_notification(id)) {
+            hub.open_requests.lock().unwrap().push(k);
+            hub.bump();
+        }
+    }));
+}
+
+/// Records notifications (tests, and the app until the platform call exists).
+#[derive(Default, Clone)]
+pub struct RecordingNotifier(pub Arc<Mutex<Vec<NotificationRequest>>>);
+
+impl Notifier for RecordingNotifier {
+    fn post(&mut self, n: &NotificationRequest) {
+        self.0.lock().unwrap().push(n.clone());
+    }
+}
+
+/// Requests from the UI to the sync side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    /// `riffle.reauth_account` (REQ-PRV-10).
+    Reauth(AccountId),
+    /// Refresh: poll every account now.
+    PollNow,
+    /// Settings › General › Check for new mail: the poll interval, the same
+    /// focused or not (REQ-SET-21); `None` is Manually.
+    PollInterval(Option<u64>),
+    /// Settings › Accounts › Full Resync…: forget the sync cursor and fetch
+    /// the whole mailbox again (`riffle.account.resync`).
+    FullResync(AccountId),
+    /// Settings › Accounts › Send-as › Refresh: read `users.settings.sendAs` now.
+    RefreshSendAs(AccountId),
+}
+
+/// An account the UI connected, waiting for the sync side to take it
+/// (Settings › Accounts › +, REQ-PRV-29). `Integration::tick` adds it.
+pub struct NewAccount {
+    pub info: AccountInfo,
+    pub provider: Arc<dyn Provider>,
+    pub store: Arc<dyn SyncStore>,
+    pub auth: Arc<dyn AccountAuth>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// State both halves read. Lock order: `triage` before `badge`.
+pub struct Hub {
+    pub triage: Mutex<Triage>,
+    pub badge: Mutex<Option<BadgeController>>,
+    /// Each account's sync status, for the sidebar and banners (REQ-USR-14).
+    pub status: Mutex<BTreeMap<AccountId, AccountStatus>>,
+    /// Local DKIM/DMARC results stored at sync (shown by the metadata panel).
+    pub local_auth: Mutex<HashMap<MessageId, LocalAuthResult>>,
+    /// Called for every message after it first syncs (raw cache, attachment
+    /// metadata); installed by the app once the store is open.
+    pub sync_hook: Mutex<Option<SyncHook>>,
+    pub cmds: Mutex<Vec<Cmd>>,
+    /// The outcome of each re-authentication, for the UI and tests.
+    pub reauth_log: Mutex<Vec<(AccountId, ReauthOutcome)>>,
+    /// Threads to open, from notification clicks (REQ-TRI-42).
+    pub open_requests: Mutex<Vec<ThreadKey>>,
+    /// Accounts the UI connected, for the next tick to add.
+    pub adds: Mutex<Vec<NewAccount>>,
+    /// Accounts the UI removed, for the next tick to drop.
+    pub removes: Mutex<Vec<AccountId>>,
+    /// The UI has mirrored this hub at least once.
+    pub mirrored: std::sync::atomic::AtomicBool,
+    /// Accounts removed since launch: the mirror drops them from the shell.
+    pub removed: Mutex<BTreeSet<AccountId>>,
+    /// Bumped whenever the model changes; the UI mirrors on change.
+    pub generation: AtomicU64,
+    /// Each connected account's provider, for live search (`search::live`).
+    pub providers: Mutex<BTreeMap<AccountId, Arc<dyn Provider>>>,
+    /// Each account's send-as aliases, primary excluded, once fetched (REQ-SRC-22).
+    pub aliases: Mutex<BTreeMap<AccountId, Vec<String>>>,
+}
+
+impl Hub {
+    pub fn new(triage: Triage) -> Arc<Hub> {
+        Arc::new(Hub {
+            triage: Mutex::new(triage),
+            badge: Mutex::new(None),
+            status: Mutex::default(),
+            local_auth: Mutex::default(),
+            sync_hook: Mutex::default(),
+            cmds: Mutex::default(),
+            reauth_log: Mutex::default(),
+            open_requests: Mutex::default(),
+            adds: Mutex::default(),
+            removes: Mutex::default(),
+            mirrored: Default::default(),
+            removed: Mutex::default(),
+            generation: AtomicU64::new(1),
+            providers: Mutex::default(),
+            aliases: Mutex::default(),
+        })
+    }
+
+    pub fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn request(&self, c: Cmd) {
+        self.cmds.lock().unwrap().push(c);
+    }
+
+    /// Hand a connected account to the sync side (the next `tick` adds it).
+    pub fn connect(&self, a: NewAccount) {
+        self.adds.lock().unwrap().push(a);
+    }
+
+    /// Ask the sync side to drop an account.
+    pub fn disconnect(&self, id: AccountId) {
+        self.removes.lock().unwrap().push(id);
+    }
+
+    /// Push the Dock badge for the current model (REQ-TRI-29).
+    pub fn update_badge(&self) {
+        let t = self.triage.lock().unwrap();
+        let mut b = self.badge.lock().unwrap();
+        if let Some(b) = b.as_mut() {
+            let (classes, counts) = badge_inputs(&t);
+            let _ = b.set_classes(&classes, counts);
+        }
+    }
+}
+
+/// The badge classes for `general.badge` and the counts to feed them, so the
+/// controller's label equals `Inbox::badge(source)` (REQ-TRI-29, REQ-TRI-40).
+pub fn badge_inputs(t: &Triage) -> (Vec<BadgeClass>, UnreadCounts) {
+    let c = t.inbox.sidebar_counts(&AccountFilter::All);
+    let classes = match t.settings.badge {
+        BadgeSource::None => vec![],
+        BadgeSource::CriticalOnly => vec![BadgeClass::Critical],
+        BadgeSource::CriticalAndImportant => vec![BadgeClass::Critical, BadgeClass::Important],
+        BadgeSource::AllInbox => vec![BadgeClass::Critical, BadgeClass::Important, BadgeClass::Notification, BadgeClass::Marketing],
+    };
+    let counts = UnreadCounts {
+        critical: (c.critical + t.inbox.screener_possibly_critical()) as u32,
+        important: c.view(&View::Important) as u32,
+        notification: c.view(&View::OtherNotifications) as u32,
+        marketing: c.view(&View::OtherMarketing) as u32,
+    };
+    (classes, counts)
+}
+
+/// One local change sent to the outbox, kept until sync acknowledges it so a
+/// refusal can be reverted.
+#[derive(Clone, Debug)]
+struct Pending {
+    message: MessageId,
+    add: BTreeSet<Label>,
+    remove: BTreeSet<Label>,
+}
+
+/// One account: its sync engine and what the integration remembers about it.
+pub struct Linked {
+    pub sync: AccountSync,
+    provider: Arc<dyn Provider>,
+    store: Arc<dyn SyncStore>,
+    /// Provider labels last mirrored into triage, per provider message id.
+    seen: HashMap<String, BTreeSet<Label>>,
+    pending: Vec<Pending>,
+    connected: bool,
+    own: Vec<String>,
+}
+
+impl Linked {
+    fn names(&self) -> HashMap<String, String> {
+        self.store.label_names(&self.sync.account)
+    }
+
+    fn refresh_seen(&mut self, ids: &[String]) {
+        let names = self.names();
+        for id in ids {
+            if let Some(m) = self.store.message(&self.sync.account, id) {
+                self.seen.insert(id.clone(), labels_of(&m, &names));
+            }
+        }
+    }
+}
+
+/// riffle-triage's queue drains into this: every batch becomes one label
+/// operation in riffle-sync's durable outbox (REQ-PLT-16), applied to the
+/// local cache at once. The provider's answer comes back later through
+/// `AccountSync::take_rejections`; a refusal reverts the change (REQ-TRI-24).
+pub struct OutboxSink<'a> {
+    pub accounts: &'a mut BTreeMap<AccountId, Linked>,
+}
+
+impl LabelSink for OutboxSink<'_> {
+    fn batch_modify(&mut self, account: &AccountId, ids: &[MessageId], add: &BTreeSet<Label>, remove: &BTreeSet<Label>) -> Result<(), QueueError> {
+        let Some(l) = self.accounts.get_mut(account) else {
+            return Err(QueueError::Rejected { status: 404, message: format!("no account {account:?}") });
+        };
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let probe = LabelDelta { message: ids[0].clone(), add: add.clone(), remove: remove.clone() };
+        let mut op = l.sync.op_for_delta(&probe);
+        op.message_ids = ids.iter().map(|m| m.0.clone()).collect();
+        l.sync.apply_local(vec![op]);
+        for m in ids {
+            l.pending.push(Pending { message: m.clone(), add: add.clone(), remove: remove.clone() });
+        }
+        let ids: Vec<String> = ids.iter().map(|m| m.0.clone()).collect();
+        l.refresh_seen(&ids);
+        Ok(())
+    }
+}
+
+/// Map a sync state to the inbox's health line (REQ-TRI-30, REQ-USR-14).
+pub fn health_of(s: &SyncState) -> AccountHealth {
+    match s {
+        SyncState::NeedsReauth { .. } => AccountHealth::AuthNeeded,
+        SyncState::BlockedByAdmin { .. } => AccountHealth::Error("blocked by admin".into()),
+        SyncState::ClientInvalid { .. } => AccountHealth::Error("OAuth client invalid".into()),
+        SyncState::Error { reason } => AccountHealth::Error(reason.clone()),
+        _ => AccountHealth::Healthy,
+    }
+}
+
+/// One message sync has just fetched for the first time.
+pub struct SyncedMessage {
+    pub account: AccountId,
+    pub provider: Arc<dyn Provider>,
+    /// The provider's message id.
+    pub message: String,
+    /// The raw RFC 5322 bytes, when the fetch succeeded.
+    pub raw: Option<Vec<u8>>,
+    pub now_ms: i64,
+}
+
+/// See [`Hub::sync_hook`].
+pub type SyncHook = Arc<dyn Fn(SyncedMessage) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
+
+pub struct Integration {
+    pub hub: Arc<Hub>,
+    pub accounts: BTreeMap<AccountId, Linked>,
+    dns: SharedTxtSource,
+    notifier: Box<dyn Notifier>,
+    /// The poll interval every account syncs at (REQ-SET-21); `None` keeps
+    /// riffle-sync's default.
+    poll_ms: Option<u64>,
+}
+
+impl Integration {
+    pub fn new(triage: Triage) -> Self {
+        Integration { hub: Hub::new(triage), accounts: BTreeMap::new(), dns: Arc::new(NoDns), notifier: Box::new(RecordingNotifier::default()), poll_ms: None }
+    }
+
+    /// The TXT source sync verifies DKIM/DMARC with, at sync time
+    /// (REQ-SEC-14); production passes `riffle_sync::SystemTxtSource`.
+    pub fn with_dns(mut self, dns: Box<dyn TxtSource + Send + Sync>) -> Self {
+        self.dns = Arc::from(dns);
+        self
+    }
+
+    /// The poll interval now in force (REQ-SET-21).
+    pub fn poll_interval_ms(&self) -> Option<u64> {
+        self.poll_ms
+    }
+
+    /// Set every account's poll interval, and the one new accounts get.
+    /// `None` (Manually) stops scheduled polls: only Refresh syncs.
+    pub fn set_poll_interval_ms(&mut self, ms: Option<u64>) {
+        self.poll_ms = ms;
+        for l in self.accounts.values_mut() {
+            l.sync.set_poll_interval_ms(ms.unwrap_or(MANUAL_POLL_MS));
+        }
+    }
+
+    pub fn with_notifier(mut self, n: Box<dyn Notifier>) -> Self {
+        self.notifier = n;
+        self
+    }
+
+    /// Add an account. Its sync verifies DKIM/DMARC at sync time with the
+    /// integration's TXT source (REQ-SEC-14) and reports refused label
+    /// changes through `take_rejections` (REQ-TRI-24).
+    pub fn add_account(&mut self, info: AccountInfo, provider: Arc<dyn Provider>, store: Arc<dyn SyncStore>, auth: Arc<dyn AccountAuth>, clock: Arc<dyn Clock>) {
+        let id = info.account.id.clone();
+        let own = vec![info.account.email.clone()];
+        let mut sync = AccountSync::new(id.clone(), info.account.display_name.clone(), provider.clone(), store.clone(), auth, clock).with_local_auth(self.dns.clone());
+        if let Some(ms) = self.poll_ms {
+            sync.set_poll_interval_ms(ms);
+        }
+        self.hub.status.lock().unwrap().insert(id.clone(), sync.status().clone());
+        self.hub.removed.lock().unwrap().remove(&id);
+        self.hub.triage.lock().unwrap().add_account(info);
+        self.hub.providers.lock().unwrap().insert(id.clone(), provider.clone());
+        self.hub.aliases.lock().unwrap().remove(&id);
+        self.accounts.insert(id, Linked { sync, provider, store, seen: HashMap::new(), pending: vec![], connected: false, own });
+        self.hub.bump();
+    }
+
+    /// Remove an account: its sync engine, status and mail leave the model.
+    pub fn remove_account(&mut self, id: &AccountId) {
+        self.accounts.remove(id);
+        self.hub.providers.lock().unwrap().remove(id);
+        self.hub.removed.lock().unwrap().insert(id.clone());
+        self.hub.status.lock().unwrap().remove(id);
+        self.hub.triage.lock().unwrap().remove_account(id);
+        self.hub.bump();
+    }
+
+    /// Full Resync: the cursor and any half-done full sync are dropped, so the
+    /// next pass lists the mailbox from the start; cached rows are refreshed
+    /// in place as they come back.
+    pub fn full_resync(&mut self, id: &AccountId) {
+        let Some(l) = self.accounts.get_mut(id) else { return };
+        l.store.set_cursor(id, None);
+        l.store.set_full_sync(id, None);
+        l.sync.poll_now();
+        self.hub.bump();
+    }
+
+    /// Take the accounts the UI connected or removed since the last pass.
+    pub fn take_account_changes(&mut self) {
+        let adds = std::mem::take(&mut *self.hub.adds.lock().unwrap());
+        for a in adds {
+            self.add_account(a.info, a.provider, a.store, a.auth, a.clock);
+        }
+        let removes = std::mem::take(&mut *self.hub.removes.lock().unwrap());
+        for id in removes {
+            self.remove_account(&id);
+        }
+    }
+
+    /// One pass: take connected and removed accounts, run UI requests, drain triage's queue into the outboxes,
+    /// tick every account's sync, revert refused changes, mirror remote label
+    /// changes and ingest new mail through the rules pipeline.
+    pub async fn tick(&mut self, now_ms: i64) {
+        self.take_account_changes();
+        let cmds = std::mem::take(&mut *self.hub.cmds.lock().unwrap());
+        for c in cmds {
+            match c {
+                Cmd::Reauth(a) => self.reauthenticate(&a).await,
+                Cmd::PollNow => self.accounts.values_mut().for_each(|l| l.sync.poll_now()),
+                Cmd::PollInterval(ms) => self.set_poll_interval_ms(ms),
+                Cmd::FullResync(a) => self.full_resync(&a),
+                Cmd::RefreshSendAs(a) => {
+                    if let Some(l) = self.accounts.get_mut(&a) {
+                        let _ = l.sync.refresh_send_as().await;
+                    }
+                }
+            }
+        }
+        self.flush(now_ms);
+        let ids: Vec<AccountId> = self.accounts.keys().cloned().collect();
+        for id in ids {
+            let l = self.accounts.get_mut(&id).unwrap();
+            l.sync.tick().await;
+            self.after_sync(&id, now_ms).await;
+        }
+        self.hub.update_badge();
+        self.hub.bump();
+    }
+
+    /// Drain triage's provider queue into sync's outboxes.
+    pub fn flush(&mut self, now_ms: i64) {
+        let mut t = self.hub.triage.lock().unwrap();
+        let mut sink = OutboxSink { accounts: &mut self.accounts };
+        let r = t.sync_queue(now_ms, &mut sink, usize::MAX);
+        if !r.rejections.is_empty() {
+            drop(t);
+            self.hub.bump();
+        }
+    }
+
+    /// `riffle.reauth_account`: the sync engine's interactive sign-in, after
+    /// which queued writes replay at once (REQ-PRV-10).
+    pub async fn reauthenticate(&mut self, account: &AccountId) {
+        let Some(l) = self.accounts.get_mut(account) else { return };
+        let outcome = l.sync.reauthenticate().await;
+        self.hub.reauth_log.lock().unwrap().push((account.clone(), outcome));
+        self.after_sync(account, 0).await;
+    }
+
+    async fn after_sync(&mut self, id: &AccountId, now_ms: i64) {
+        let l = self.accounts.get_mut(id).unwrap();
+        // 1. Refused changes: revert locally and in the cache, raise a banner.
+        let refused: Vec<RejectedOp> = l.sync.take_rejections();
+        if !refused.is_empty() {
+            Self::revert(&self.hub, l, refused);
+        }
+        if l.sync.status().pending == 0 {
+            l.pending.clear();
+        }
+        // 2. Status for the sidebar and the inbox-zero state.
+        let status = l.sync.status().clone();
+        {
+            let mut t = self.hub.triage.lock().unwrap();
+            if let Some(a) = t.inbox.account_mut(id) {
+                a.health = health_of(&status.state);
+                if status.state == SyncState::Ok {
+                    a.last_sync_ms = Some(now_ms);
+                }
+            }
+        }
+        self.hub.status.lock().unwrap().insert(id.clone(), status);
+        // 3. New mail and remote label changes.
+        let names = l.names();
+        let cached = l.store.messages(id);
+        let mut fresh = vec![];
+        let mut changed: Vec<(MessageId, BTreeSet<Label>, BTreeSet<Label>)> = vec![];
+        for m in &cached {
+            let now = labels_of(m, &names);
+            match l.seen.get(&m.provider_message_id) {
+                None => fresh.push(m.clone()),
+                Some(before) if *before != now => {
+                    let add = now.difference(before).cloned().collect();
+                    let remove = before.difference(&now).cloned().collect();
+                    changed.push((MessageId::new(m.provider_message_id.clone()), add, remove));
+                    l.seen.insert(m.provider_message_id.clone(), now);
+                }
+                _ => {}
+            }
+        }
+        let mut items = vec![];
+        let hook = self.hub.sync_hook.lock().unwrap().clone();
+        let mut synced = vec![];
+        for m in &fresh {
+            let raw = l.provider.get_raw(&m.provider_message_id).await.ok();
+            if hook.is_some() {
+                synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: raw.clone(), now_ms });
+            }
+            // Sync verified DKIM/DMARC when it fetched the message and
+            // stored the verdict; ingest reads it rather than looking up again.
+            let local = l.store.local_auth(id, &m.provider_message_id);
+            items.push(mail_item_verified(id, m, &names, raw.as_deref(), local));
+            l.seen.insert(m.provider_message_id.clone(), labels_of(m, &names));
+        }
+        let mut posted: Vec<NotificationRequest> = vec![];
+        {
+            let mut t = self.hub.triage.lock().unwrap();
+            for (message, add, remove) in changed {
+                t.inbox.apply_delta(id, &LabelDelta { message, add, remove });
+            }
+            let mut auth = self.hub.local_auth.lock().unwrap();
+            for it in &items {
+                if let Some(a) = &it.local_auth {
+                    auth.insert(it.item.message.id.clone(), a.clone());
+                }
+            }
+            drop(auth);
+            if !l.connected && !items.is_empty() {
+                // First connection: seed the Screener from history, classify
+                // what is already in the inbox without screening it (REQ-TRI-17).
+                let history: Vec<_> = items.iter().map(|i| i.item.message.clone()).collect();
+                let all: Vec<_> = items.into_iter().map(|i| i.item).collect();
+                t.connect_account(id, &history, all, &l.own, now_ms);
+            } else {
+                for it in items {
+                    let out = t.ingest(it.item, now_ms);
+                    posted.extend(out.notification);
+                }
+            }
+            if !cached.is_empty() {
+                l.connected = true;
+            }
+        }
+        for n in &posted {
+            self.notifier.post(n);
+        }
+        if let Some(h) = hook {
+            for s in synced {
+                h(s).await;
+            }
+        }
+    }
+
+    fn revert(hub: &Hub, l: &mut Linked, refused: Vec<RejectedOp>) {
+        let account = l.sync.account.clone();
+        let mut t = hub.triage.lock().unwrap();
+        for r in refused {
+            let mut threads: BTreeSet<ThreadKey> = BTreeSet::new();
+            let mut revert = vec![];
+            for id in &r.op.message_ids {
+                let mid = MessageId::new(id.clone());
+                let Some(pos) = l.pending.iter().rposition(|p| p.message == mid) else { continue };
+                let p = l.pending.remove(pos);
+                let inverse = LabelDelta { message: mid.clone(), add: p.remove.clone(), remove: p.add.clone() };
+                t.inbox.apply_delta(&account, &inverse);
+                if let Some(m) = t.inbox.message(&riffle_triage::MessageKey { account: account.clone(), message: mid.clone() }) {
+                    threads.insert(ThreadKey { account: account.clone(), thread: m.thread_id.clone() });
+                }
+                // The cache took the change optimistically; put it back.
+                if let Some(mut cached) = l.store.message(&account, id) {
+                    for x in &p.add {
+                        cached.mailboxes.remove(&x.name());
+                        if let Some(lid) = id_for(&l.store.label_names(&account), x) {
+                            cached.mailboxes.remove(&lid);
+                        }
+                    }
+                    for x in &p.remove {
+                        let lid = id_for(&l.store.label_names(&account), x).unwrap_or_else(|| x.name());
+                        let _ = cached.mailboxes.insert(lid);
+                    }
+                    l.store.put_message(&account, cached);
+                }
+                revert.push((account.clone(), inverse));
+            }
+            l.refresh_seen(&r.op.message_ids);
+            if !threads.is_empty() {
+                let rej = Rejection { op: 0, label: "the change".into(), status: r.status, message: r.message.clone(), threads: threads.into_iter().collect(), revert };
+                t.banners.push(rej.banner());
+            }
+        }
+        drop(t);
+        hub.bump();
+    }
+
+    /// Cached provider labels of one message (tests).
+    pub fn cached_labels(&self, account: &AccountId, id: &str) -> BTreeSet<Label> {
+        let Some(l) = self.accounts.get(account) else { return BTreeSet::new() };
+        l.store.message(account, id).map(|m| labels_of(&m, &l.names())).unwrap_or_default()
+    }
+
+    /// Outbox entries still waiting for the provider.
+    pub fn outbox_len(&self, account: &AccountId) -> usize {
+        self.accounts.get(account).map(|l| l.store.outbox(account).len()).unwrap_or(0)
+    }
+}
+
+/// "Manually": no scheduled poll; a day stands in for never, and Refresh
+/// (`Cmd::PollNow`) still syncs at once.
+pub const MANUAL_POLL_MS: u64 = 24 * 60 * 60 * 1000;
+
+fn id_for(names: &HashMap<String, String>, l: &Label) -> Option<String> {
+    let n = l.name();
+    names.iter().find(|(_, v)| **v == n).map(|(k, _)| k.clone())
+}
+
+/// The thread key for a shell thread id, if triage knows it.
+pub fn key_for(t: &Triage, thread: &ThreadId) -> Option<ThreadKey> {
+    t.inbox.thread_keys().find(|k| &k.thread == thread).cloned()
+}
+
+#[allow(dead_code)]
+fn _assert_send() {
+    fn s<T: Send>() {}
+    s::<Integration>();
+    s::<LabelOp>();
+}

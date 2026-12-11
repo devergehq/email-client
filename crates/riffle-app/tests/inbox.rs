@@ -1,0 +1,1244 @@
+//! The inbox area and the integration seam (build-inbox-integration).
+//!
+//! A mock Gmail account runs through riffle-sync (the real `AccountSync`,
+//! outbox and store), riffle-rules (the shipped pipeline, with DKIM/DMARC
+//! verified locally by riffle-mime at sync) and riffle-triage, into the inbox
+//! view, with no network: the mock is an in-memory `Provider` (riffle-app may
+//! not name a provider crate, D120), and the UI runs in GPUI's test context.
+
+use async_trait::async_trait;
+use gpui::{px, size, TestAppContext, VisualTestContext};
+use riffle_app::inbox::present::{lines, Line, NO_CRITICAL};
+use riffle_app::integration::engine::{badge_inputs, Hub};
+use riffle_app::integration::item::{mail_item, NoDns};
+use riffle_app::integration::mirror::mirror;
+use riffle_app::integration::{self, Integration, RecordingNotifier};
+use riffle_app::keymap::{Keymap, Platform, Preset, Stroke};
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::{Mailbox, View};
+use riffle_app::views::main::model::{Pane, Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_core::account::{Account, Ownership, ProviderKind};
+use riffle_core::class::MailClass;
+use riffle_core::ids::AccountId;
+use riffle_core::label::Label;
+use riffle_mime::localauth::TxtSource;
+use riffle_platform::badge::BadgeController;
+use riffle_provider::model::{
+    Address, Change, ChangeSet, Draft, DraftContent, LabelOp, Mailbox as PMailbox, MailboxKind, MailboxShape, Memberships, MessageMeta,
+    MessageRef, Page, SendAsAlias, SyncCursor, TriageVerb,
+};
+use riffle_provider::{AuthFailure, Provider, ProviderError, ProviderResult};
+use riffle_rules::SenderKey;
+use riffle_sync::auth::{AccountAuth, ReauthError};
+use riffle_sync::{ManualClock, MemorySyncStore, SyncState};
+use riffle_triage::{AccountInfo, BadgeSource, Triage};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const T0: u64 = 1_765_400_000_000;
+const ME: &str = "pat@riffle.example";
+
+// ───────────────────────── a mock Gmail account ─────────────────────────
+
+#[derive(Clone)]
+struct FMsg {
+    thread: String,
+    labels: BTreeSet<String>,
+    raw: Vec<u8>,
+    date: i64,
+    from: Address,
+    subject: String,
+}
+
+#[derive(Default)]
+struct GmailState {
+    messages: BTreeMap<String, FMsg>,
+    history: Vec<(u64, Change)>,
+    hid: u64,
+    /// User label id → name.
+    labels: BTreeMap<String, String>,
+    /// Label names Gmail refuses to apply or remove (403).
+    refuse: BTreeSet<String>,
+}
+
+/// An in-memory Gmail: label-shaped, a history log for incremental sync,
+/// raw RFC 5322 sources, optional latency and scripted refusals.
+#[derive(Default)]
+struct FakeGmail {
+    s: Mutex<GmailState>,
+    latency_ms: AtomicUsize,
+    revoked: AtomicBool,
+    gets: AtomicUsize,
+}
+
+impl FakeGmail {
+    fn name_of(&self, id: &str) -> String {
+        self.s.lock().unwrap().labels.get(id).cloned().unwrap_or_else(|| id.to_string())
+    }
+
+    /// Label names on a message, as Gmail's web UI shows them.
+    fn label_names(&self, id: &str) -> BTreeSet<String> {
+        let ids = self.s.lock().unwrap().messages.get(id).map(|m| m.labels.clone()).unwrap_or_default();
+        ids.iter().map(|l| self.name_of(l)).collect()
+    }
+
+    fn deliver(&self, id: &str, from: (&str, &str), subject: &str, extra: &str, raw: Option<String>, date: i64) {
+        let raw = raw.unwrap_or_else(|| {
+            format!("From: {} <{}>\r\nTo: {ME}\r\nSubject: {subject}\r\nMessage-ID: <{id}@mock.example>\r\n{extra}\r\nhello\r\n", from.0, from.1)
+        });
+        let mut s = self.s.lock().unwrap();
+        s.hid += 1;
+        let h = s.hid;
+        s.messages.insert(
+            id.into(),
+            FMsg {
+                thread: format!("th-{id}"),
+                labels: ["INBOX", "UNREAD"].into_iter().map(String::from).collect(),
+                raw: raw.into_bytes(),
+                date,
+                from: Address { name: Some(from.0.into()), email: from.1.into() },
+                subject: subject.into(),
+            },
+        );
+        s.history.push((h, Change::MessageAdded(MessageRef { provider_message_id: id.into(), provider_thread_id: format!("th-{id}") })));
+    }
+
+    fn check(&self) -> ProviderResult<()> {
+        if self.revoked.load(Ordering::SeqCst) {
+            return Err(ProviderError::Auth(AuthFailure::InvalidGrant { code: "invalid_grant".into() }));
+        }
+        Ok(())
+    }
+
+    fn meta(&self, id: &str, m: &FMsg) -> MessageMeta {
+        MessageMeta {
+            provider_message_id: id.into(),
+            provider_thread_id: m.thread.clone(),
+            rfc822_message_id: Some(format!("<{id}@mock.example>")),
+            mailboxes: Memberships::from_ids(MailboxShape::Label, m.labels.iter().cloned()).unwrap(),
+            from: Some(m.from.clone()),
+            to: vec![Address { name: None, email: ME.into() }],
+            cc: vec![],
+            delivered_to: vec![ME.into()],
+            subject: Some(m.subject.clone()),
+            snippet: "hello".into(),
+            internal_date_ms: m.date,
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for FakeGmail {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Gmail
+    }
+    async fn list_mailboxes(&self) -> ProviderResult<Vec<PMailbox>> {
+        self.check()?;
+        let s = self.s.lock().unwrap();
+        Ok(s.labels
+            .iter()
+            .map(|(id, name)| PMailbox { provider_mailbox_id: id.clone(), name: name.clone(), kind: MailboxKind::User, role: None, shape: MailboxShape::Label })
+            .collect())
+    }
+    async fn list_messages(&self, _t: Option<&str>) -> ProviderResult<Page<MessageRef>> {
+        self.check()?;
+        let s = self.s.lock().unwrap();
+        Ok(Page {
+            items: s.messages.iter().map(|(id, m)| MessageRef { provider_message_id: id.clone(), provider_thread_id: m.thread.clone() }).collect(),
+            next_page_token: None,
+        })
+    }
+    async fn get_messages(&self, ids: &[String]) -> ProviderResult<Vec<MessageMeta>> {
+        self.check()?;
+        self.gets.fetch_add(ids.len(), Ordering::SeqCst);
+        let s = self.s.lock().unwrap();
+        Ok(ids.iter().filter_map(|id| s.messages.get(id).map(|m| self.meta(id, m))).collect())
+    }
+    async fn get_raw(&self, id: &str) -> ProviderResult<Vec<u8>> {
+        self.check()?;
+        self.s.lock().unwrap().messages.get(id).map(|m| m.raw.clone()).ok_or(ProviderError::NotFound)
+    }
+    async fn current_cursor(&self) -> ProviderResult<SyncCursor> {
+        self.check()?;
+        Ok(SyncCursor(self.s.lock().unwrap().hid.to_string()))
+    }
+    async fn changes_since(&self, c: &SyncCursor) -> ProviderResult<ChangeSet> {
+        self.check()?;
+        let from: u64 = c.0.parse().unwrap_or(0);
+        let s = self.s.lock().unwrap();
+        Ok(ChangeSet {
+            changes: s.history.iter().filter(|(h, _)| *h > from).map(|(_, ch)| ch.clone()).collect(),
+            new_cursor: SyncCursor(s.hid.to_string()),
+        })
+    }
+    fn translate(&self, message_id: &str, _verb: &TriageVerb) -> LabelOp {
+        LabelOp { message_ids: vec![message_id.into()], add: vec![], remove: vec![] }
+    }
+    async fn apply_label_ops(&self, ops: &[LabelOp]) -> ProviderResult<()> {
+        let ms = self.latency_ms.load(Ordering::SeqCst) as u64;
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        self.check()?;
+        let mut s = self.s.lock().unwrap();
+        for op in ops {
+            let names: Vec<String> = op.add.iter().chain(&op.remove).map(|l| s.labels.get(l).cloned().unwrap_or_else(|| l.clone())).collect();
+            if names.iter().any(|n| s.refuse.contains(n)) {
+                return Err(ProviderError::Http { status: 403, message: "insufficientPermissions".into() });
+            }
+        }
+        for op in ops {
+            for id in &op.message_ids {
+                s.hid += 1;
+                let h = s.hid;
+                if let Some(m) = s.messages.get_mut(id) {
+                    for l in &op.remove {
+                        m.labels.remove(l);
+                    }
+                    for l in &op.add {
+                        m.labels.insert(l.clone());
+                    }
+                }
+                s.history.push((h, Change::LabelsAdded { provider_message_id: id.clone(), mailbox_ids: op.add.clone() }));
+                s.history.push((h, Change::LabelsRemoved { provider_message_id: id.clone(), mailbox_ids: op.remove.clone() }));
+            }
+        }
+        Ok(())
+    }
+    async fn ensure_label(&self, name: &str) -> ProviderResult<String> {
+        self.check()?;
+        let mut s = self.s.lock().unwrap();
+        if let Some((id, _)) = s.labels.iter().find(|(_, n)| *n == name) {
+            return Ok(id.clone());
+        }
+        let id = format!("Label_{}", s.labels.len() + 1);
+        s.labels.insert(id.clone(), name.into());
+        Ok(id)
+    }
+    async fn list_drafts(&self) -> ProviderResult<Vec<Draft>> {
+        Ok(vec![])
+    }
+    async fn create_draft(&self, _c: &DraftContent) -> ProviderResult<Draft> {
+        Err(ProviderError::Protocol("drafts not mocked".into()))
+    }
+    async fn update_draft(&self, _id: &str, _c: &DraftContent) -> ProviderResult<Draft> {
+        Err(ProviderError::Protocol("drafts not mocked".into()))
+    }
+    async fn delete_draft(&self, _id: &str) -> ProviderResult<()> {
+        Ok(())
+    }
+    async fn list_send_as(&self) -> ProviderResult<Vec<SendAsAlias>> {
+        self.check()?;
+        Ok(vec![])
+    }
+    async fn read_state_record(&self) -> ProviderResult<Option<serde_json::Value>> {
+        Ok(None)
+    }
+    async fn write_state_record(&self, _b: &serde_json::Value) -> ProviderResult<()> {
+        Ok(())
+    }
+}
+
+/// The interactive sign-in: counts flows and restores the grant.
+struct FakeAuth {
+    gmail: Arc<FakeGmail>,
+    flows: AtomicUsize,
+}
+
+#[async_trait]
+impl AccountAuth for FakeAuth {
+    fn client_id(&self) -> String {
+        "000-test.example".into()
+    }
+    fn refresh_issued_at(&self) -> Option<u64> {
+        Some(T0 / 1000 - 30 * 86_400)
+    }
+    fn refresh_token_expires_in(&self) -> Option<u64> {
+        None
+    }
+    async fn reauthenticate(&self) -> Result<(), ReauthError> {
+        self.flows.fetch_add(1, Ordering::SeqCst);
+        self.gmail.revoked.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+// ───────────────────────── DKIM-signed fixtures ─────────────────────────
+
+const ED_SEED: &str = "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=";
+const ED_PUB: &str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+
+/// DNS answers for the test signing key (selector `ed1`) at `google.com`.
+#[derive(Clone)]
+struct MapDns(HashMap<String, Vec<String>>, Arc<AtomicUsize>);
+
+impl TxtSource for MapDns {
+    fn txt(&self, name: &str) -> Option<Vec<String>> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.get(name).cloned()
+    }
+}
+
+fn google_dns() -> MapDns {
+    let mut m = HashMap::new();
+    m.insert("ed1._domainkey.google.com".to_string(), vec![format!("v=DKIM1; k=ed25519; p={ED_PUB}")]);
+    m.insert("_dmarc.google.com".to_string(), vec!["v=DMARC1; p=reject".to_string()]);
+    MapDns(m, Arc::default())
+}
+
+/// A Google security alert signed `d=google.com` with the test key.
+fn security_alert(id: &str, subject: &str) -> String {
+    use base64::Engine;
+    use mail_auth::crypto::Ed25519Key;
+    use mail_auth::headers::HeaderWriter;
+    use mail_auth::dkim::DkimSigner;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let key = Ed25519Key::from_seed_and_public_key(&b64.decode(ED_SEED).unwrap(), &b64.decode(ED_PUB).unwrap()).unwrap();
+    let unsigned = format!(
+        "From: Google <no-reply@accounts.google.com>\r\nTo: {ME}\r\nSubject: {subject}\r\nMessage-ID: <{id}@mock.example>\r\n\r\nA new sign-in on Windows\r\n"
+    );
+    let sig = DkimSigner::from_key(key).domain("google.com").selector("ed1").headers(["From", "To", "Subject", "Message-ID"]).sign(unsigned.as_bytes()).unwrap();
+    format!("{}{}", sig.to_header(), unsigned)
+}
+
+// ───────────────────────── the world ─────────────────────────
+
+struct Acct {
+    id: AccountId,
+    gmail: Arc<FakeGmail>,
+    auth: Arc<FakeAuth>,
+}
+
+struct World {
+    rt: tokio::runtime::Runtime,
+    integ: Integration,
+    clock: Arc<ManualClock>,
+    accts: Vec<Acct>,
+    notes: RecordingNotifier,
+    next_date: i64,
+}
+
+fn account(id: &str, short: &str) -> AccountInfo {
+    let mut a = Account::new(AccountId::new(id), format!("{id}@riffle.example"), ProviderKind::Gmail, Ownership::Mine);
+    a.display_name = short.into();
+    a.screener_on = false;
+    AccountInfo::new(a, short, "account.1")
+}
+
+impl World {
+    fn new(accounts: &[(&str, &str)]) -> World {
+        World::with(accounts, |_| {})
+    }
+
+    fn with(accounts: &[(&str, &str)], tweak: impl Fn(&mut AccountInfo)) -> World {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let notes = RecordingNotifier::default();
+        let mut integ = Integration::new(Triage::with_defaults()).with_dns(Box::new(google_dns())).with_notifier(Box::new(notes.clone()));
+        let clock = ManualClock::new(T0);
+        let mut accts = vec![];
+        for (id, short) in accounts {
+            let gmail = Arc::new(FakeGmail::default());
+            let auth = Arc::new(FakeAuth { gmail: gmail.clone(), flows: AtomicUsize::new(0) });
+            let mut info = account(id, short);
+            tweak(&mut info);
+            integ.add_account(info, gmail.clone(), Arc::new(MemorySyncStore::new()), auth.clone(), clock.clone());
+            accts.push(Acct { id: AccountId::new(*id), gmail, auth });
+        }
+        World { rt, integ, clock, accts, notes, next_date: T0 as i64 }
+    }
+
+    fn hub(&self) -> Arc<Hub> {
+        self.integ.hub.clone()
+    }
+
+    fn gmail(&self, account: &str) -> &FakeGmail {
+        &self.accts.iter().find(|a| a.id.as_str() == account).unwrap().gmail
+    }
+
+    /// Deliver a message of a known class. Critical mail is a DKIM-signed
+    /// Google security alert (stage 4, authenticated detector); the other
+    /// classes come from sender memory (stage 3).
+    fn deliver(&mut self, account: &str, id: &str, class: MailClass) {
+        self.next_date += 1000;
+        let d = self.next_date;
+        let acct = AccountId::new(account);
+        match class {
+            MailClass::Critical => {
+                let subject = format!("Security alert {id}");
+                self.gmail(account).deliver(id, ("Google", "no-reply@accounts.google.com"), &subject, "", Some(security_alert(id, &subject)), d)
+            }
+            c => {
+                let email = format!("{}-{id}@senders.example", c.short_name().to_lowercase());
+                self.hub().triage.lock().unwrap().pipeline.memory.remember(&acct, SenderKey::Address(email.clone()), c);
+                self.gmail(account).deliver(id, (c.short_name(), &email), &format!("{} {id}", c.short_name()), "", None, d)
+            }
+        }
+    }
+
+    /// One poll interval passes and the integration ticks.
+    fn tick(&mut self) {
+        self.clock.advance(31_000);
+        let now = self.clock_ms();
+        self.rt.block_on(self.integ.tick(now));
+    }
+
+    fn clock_ms(&self) -> i64 {
+        use riffle_sync::auth::Clock;
+        self.clock.now_ms() as i64
+    }
+}
+
+fn shared() -> SharedRef {
+    Rc::new(RefCell::new(Shared::new(Mailbox::default(), Keymap::defaults(Platform::Mac, Preset::Riffle))))
+}
+
+/// A viewer window model over the hub (no GPUI), with the hub installed.
+fn viewer(hub: &Arc<Hub>) -> WindowModel {
+    integration::install(hub.clone());
+    let s = shared();
+    mirror(hub, &mut s.borrow_mut().mailbox);
+    let mut w = WindowModel::new(s, WindowKind::Viewer);
+    w.width = 1300.0;
+    w
+}
+
+/// A rendered viewer window over the hub.
+fn window<'a>(cx: &'a mut TestAppContext, hub: &Arc<Hub>) -> (gpui::Entity<MainView>, &'a mut VisualTestContext) {
+    integration::install(hub.clone());
+    let s = shared();
+    mirror(hub, &mut s.borrow_mut().mailbox);
+    let s2 = s.clone();
+    cx.update(|cx| riffle_app::app::init(cx, s2));
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(900.)));
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+fn keys(w: &mut WindowModel, seq: &str) {
+    for k in seq.split(' ') {
+        w.key(Stroke::parse(k).unwrap(), Instant::now());
+    }
+}
+
+fn row_ids(w: &WindowModel) -> Vec<String> {
+    w.rows().iter().map(|r| r.thread.to_string()).collect()
+}
+
+fn class_of(w: &WindowModel, thread: &str) -> Option<MailClass> {
+    w.shared.borrow().mailbox.class(&riffle_core::ids::ThreadId::new(thread))
+}
+
+// ───────────────────────── integration ─────────────────────────
+
+/// Sync → rules → triage → the inbox view, end to end, for three accounts.
+#[gpui::test]
+fn integration_tri_02_usr_02_mock_gmail_through_sync_rules_triage_into_the_inbox_view(cx: &mut TestAppContext) {
+    let mut world = World::new(&[("me", "ME"), ("dev", "DEV"), ("acme", "ACME")]);
+    world.deliver("me", "m1", MailClass::Important);
+    world.deliver("dev", "d1", MailClass::Critical);
+    world.deliver("dev", "d2", MailClass::Notification);
+    world.deliver("acme", "a1", MailClass::Important);
+    world.deliver("acme", "a2", MailClass::Marketing);
+    world.tick();
+
+    // Sync cached every message; rules classified each; triage holds them.
+    let hub = world.hub();
+    assert_eq!(hub.triage.lock().unwrap().inbox.message_count(), 5);
+    let (view, vcx) = window(cx, &hub);
+
+    // A fresh launch opens to one list (the unified inbox) with mail from all three accounts.
+    let (rows, ws) = view.update(vcx, |v, _| (lines(&v.model), v.model.clone_rows_and_accounts()));
+    let shown: BTreeSet<String> = rows.iter().filter_map(|l| if let Line::Row(r) = l { Some(r.account_short.clone()) } else { None }).collect();
+    assert_eq!(shown, ["ACME", "DEV", "ME"].into_iter().map(String::from).collect(), "{rows:?}");
+    // Every row: a colour marker and the short name matching Settings › Accounts.
+    for l in &rows {
+        if let Line::Row(r) = l {
+            let reg = ws.iter().find(|(id, _, _)| *id == r.account).expect("account in registry");
+            assert_eq!(r.account_short, reg.1, "short name");
+            assert_eq!(r.account_color, reg.2, "colour");
+            let i = r.index;
+            assert!(vcx.debug_bounds(Box::leak(format!("account-marker-{i}").into_boxed_str())).is_some(), "marker drawn for row {i}");
+            assert!(vcx.debug_bounds(Box::leak(format!("account-short-{i}").into_boxed_str())).is_some(), "short name drawn for row {i}");
+        }
+    }
+    // The registry colours are distinct per account.
+    let colours: BTreeSet<usize> = ws.iter().map(|w| w.2).collect();
+    assert_eq!(colours.len(), 3);
+    integration::runtime::uninstall();
+}
+
+trait RowsAndAccounts {
+    fn clone_rows_and_accounts(&self) -> Vec<(AccountId, String, usize)>;
+}
+
+impl RowsAndAccounts for WindowModel {
+    fn clone_rows_and_accounts(&self) -> Vec<(AccountId, String, usize)> {
+        let s = self.shared.borrow();
+        s.mailbox
+            .registry
+            .ordered()
+            .iter()
+            .map(|r| (r.id.clone(), r.display_name.clone(), (r.colour.number() - 1) as usize))
+            .collect()
+    }
+}
+
+/// The MailItem built at ingest carries riffle-mime's local DKIM/DMARC: the
+/// signed alert reaches the Critical band only because it verified locally,
+/// and the DNS lookups happen at sync.
+#[test]
+fn integration_mail_item_carries_local_dkim_and_dmarc_from_localauth() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "alert", MailClass::Critical);
+    world.tick();
+    let hub = world.hub();
+    let w = viewer(&hub);
+    assert_eq!(class_of(&w, "th-alert"), Some(MailClass::Critical));
+    let auth = hub.local_auth.lock().unwrap();
+    let local = auth.get(&riffle_core::ids::MessageId::new("alert")).expect("local result stored at sync");
+    assert_eq!(local.dkim[0].status, riffle_mime::authres::AuthStatus::Pass);
+    assert_eq!(local.dmarc, Some(riffle_mime::authres::AuthStatus::Pass));
+
+    // The same message with no DNS answers does not verify, so the detector
+    // hit is unauthenticated and the message is not Critical.
+    let raw = security_alert("x", "Security alert x");
+    let meta = MessageMeta {
+        provider_message_id: "x".into(),
+        provider_thread_id: "th-x".into(),
+        rfc822_message_id: None,
+        mailboxes: Memberships::from_ids(MailboxShape::Label, ["INBOX"]).unwrap(),
+        from: Some(Address { name: Some("Google".into()), email: "no-reply@accounts.google.com".into() }),
+        to: vec![],
+        cc: vec![],
+        delivered_to: vec![],
+        subject: Some("Security alert x".into()),
+        snippet: String::new(),
+        internal_date_ms: 0,
+    };
+    let unverified = mail_item(&AccountId::new("dev"), &meta, &HashMap::new(), Some(raw.as_bytes()), &NoDns);
+    assert!(unverified.item.auth.dkim.iter().all(|d| !d.pass));
+    assert_eq!(unverified.item.header("Subject"), Some("Security alert x"));
+    let t = hub.triage.lock().unwrap();
+    let c = t.pipeline.classify(&unverified.item, &Default::default());
+    assert_ne!(c.class, MailClass::Critical, "{c:?}");
+    drop(t);
+    drop(auth);
+    integration::runtime::uninstall();
+}
+
+/// LabelSink over sync's outbox: Done reaches Gmail at the next sync, and a
+/// change Gmail refuses (403) is reverted with a banner.
+#[test]
+fn integration_label_sink_outbox_reaches_gmail_and_a_403_reverts() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    // Done on a: queued to the outbox, applied to the cache at once.
+    let i = row_ids(&w).iter().position(|t| t == "th-a").unwrap();
+    w.cursor = i;
+    w.run("riffle.done");
+    world.integ.flush(world.clock_ms());
+    assert!(world.integ.outbox_len(&AccountId::new("dev")) >= 1, "Done is in sync's outbox");
+    assert!(!world.integ.cached_labels(&AccountId::new("dev"), "a").contains(&Label::Inbox));
+    world.tick();
+    assert_eq!(world.integ.outbox_len(&AccountId::new("dev")), 0);
+    assert!(!world.gmail("dev").label_names("a").contains("INBOX"));
+
+    // Gmail refuses STARRED: the star shows at once, then reverts with a banner.
+    world.gmail("dev").s.lock().unwrap().refuse.insert("STARRED".into());
+    let mut w = viewer(&hub);
+    let i = row_ids(&w).iter().position(|t| t == "th-b").unwrap();
+    w.cursor = i;
+    w.run("riffle.star");
+    assert!(w.shared.borrow().mailbox.is_starred(&riffle_core::ids::ThreadId::new("th-b")));
+    world.tick();
+    let w = viewer(&hub);
+    assert!(!w.shared.borrow().mailbox.is_starred(&riffle_core::ids::ThreadId::new("th-b")), "reverted");
+    assert!(!world.integ.cached_labels(&AccountId::new("dev"), "b").contains(&Label::Starred), "cache reverted");
+    let banners = hub.triage.lock().unwrap().banners.clone();
+    assert!(banners.iter().any(|b| b.contains("refused") && b.contains("403")), "{banners:?}");
+    assert_eq!(world.integ.outbox_len(&AccountId::new("dev")), 0, "the refused op does not block the queue");
+    integration::runtime::uninstall();
+}
+
+/// A label change made in Gmail web reaches the triage model at the next sync.
+#[test]
+fn integration_remote_label_change_is_mirrored() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    {
+        let g = world.gmail("dev");
+        let mut s = g.s.lock().unwrap();
+        s.hid += 1;
+        let h = s.hid;
+        s.messages.get_mut("a").unwrap().labels.remove("INBOX");
+        s.history.push((h, Change::LabelsRemoved { provider_message_id: "a".into(), mailbox_ids: vec!["INBOX".into()] }));
+    }
+    world.tick();
+    let w = viewer(&world.hub());
+    assert!(!row_ids(&w).contains(&"th-a".to_string()));
+    assert!(!w.shared.borrow().mailbox.in_inbox(&riffle_core::ids::ThreadId::new("th-a")));
+    integration::runtime::uninstall();
+}
+
+/// D119: the process's one HumanCaller is claimed once; later claims fail.
+#[test]
+fn integration_human_caller_claimed_once() {
+    let first = integration::claim_human();
+    let second = integration::claim_human();
+    // Another test in this binary may have claimed it first; either way, at most one.
+    assert!(second.is_none());
+    let _ = first;
+}
+
+/// The one async executor: `spawn` runs provider-style work off the UI thread.
+#[test]
+fn integration_spawn_helper_runs_on_the_app_runtime() {
+    let h = integration::spawn(async {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        std::thread::current().name().map(String::from)
+    });
+    let name = integration::runtime::runtime().block_on(h).unwrap();
+    assert_eq!(name.as_deref(), Some("riffle-io"));
+}
+
+// ───────────────────────── USR ─────────────────────────
+
+/// 200 mixed messages: every inbox row has exactly one class marker and the
+/// four class counts add up to the inbox total.
+#[test]
+fn usr_01_two_hundred_mixed_messages_each_one_class_and_counts_sum_to_total() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..200 {
+        world.deliver("dev", &format!("m{i}"), MailClass::ALL[i % 4]);
+    }
+    world.tick();
+    let hub = world.hub();
+    let w = viewer(&hub);
+    let mb_total = {
+        let s = w.shared.borrow();
+        s.mailbox.threads.iter().filter(|t| s.mailbox.in_inbox(&t.id)).count()
+    };
+    assert_eq!(mb_total, 200);
+    let mut counts: BTreeMap<MailClass, usize> = BTreeMap::new();
+    let s = w.shared.borrow();
+    for t in &s.mailbox.threads {
+        let msgs = s.mailbox.thread_messages(&t.id);
+        let markers: BTreeSet<MailClass> = msgs.iter().flat_map(|m| m.labels.iter()).filter_map(|l| if let Label::Class(c) = l { Some(*c) } else { None }).collect();
+        assert_eq!(markers.len(), 1, "{} has {markers:?}", t.id);
+        *counts.entry(s.mailbox.class(&t.id).expect("in inbox")).or_default() += 1;
+    }
+    assert_eq!(counts.len(), 4, "{counts:?}");
+    assert_eq!(counts.values().sum::<usize>(), mb_total);
+    drop(s);
+    integration::runtime::uninstall();
+}
+
+/// A critical message among 300 others is in the top band without
+/// scrolling, and is still there after a restart until it is done.
+#[gpui::test]
+fn usr_03_critical_among_300_is_in_the_top_band_and_survives_restart(cx: &mut TestAppContext) {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..300 {
+        world.deliver("dev", &format!("m{i}"), MailClass::ALL[1 + i % 3]);
+    }
+    world.deliver("dev", "crit", MailClass::Critical);
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    let ls = view.update(vcx, |v, _| lines(&v.model));
+    assert_eq!(ls[0], Line::BandHeader { count: 1 });
+    assert!(matches!(&ls[1], Line::Row(r) if r.thread.as_str() == "th-crit" && r.critical));
+    let list = vcx.debug_bounds("list").unwrap();
+    let row = vcx.debug_bounds("row-0").expect("critical row drawn");
+    assert!(row.origin.y + row.size.height <= list.origin.y + list.size.height, "visible without scrolling");
+
+    // Restart: a new integration over the same Gmail account.
+    let gmail = world.accts[0].gmail.clone();
+    let mut again = World::new(&[]);
+    let auth = Arc::new(FakeAuth { gmail: gmail.clone(), flows: AtomicUsize::new(0) });
+    again.integ.add_account(account("dev", "DEV"), gmail.clone(), Arc::new(MemorySyncStore::new()), auth, again.clock.clone());
+    again.tick();
+    let mut w = viewer(&again.hub());
+    assert_eq!(row_ids(&w)[0], "th-crit");
+    assert!(w.rows()[0].critical_band);
+    // Done removes it from the band.
+    w.cursor = 0;
+    w.run("riffle.done");
+    assert!(!row_ids(&w).contains(&"th-crit".to_string()));
+    integration::runtime::uninstall();
+}
+
+/// Marketing mail is listed in the Marketing view and found by a search for
+/// its subject; no class deletes, trashes or spams anything.
+#[test]
+fn usr_04_marketing_is_in_its_view_and_search_and_no_class_deletes() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for (i, c) in MailClass::ALL.into_iter().enumerate() {
+        world.deliver("dev", &format!("m{i}"), c);
+    }
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    w.go(View::Marketing);
+    let listed: Vec<String> = w.rows().iter().filter(|r| !r.critical_band).map(|r| r.thread.to_string()).collect();
+    assert_eq!(listed, vec!["th-m3".to_string()]);
+    w.go(View::Search("Marketing m3".into()));
+    assert_eq!(row_ids(&w), vec!["th-m3".to_string()]);
+    for i in 0..4 {
+        let names = world.gmail("dev").label_names(&format!("m{i}"));
+        assert!(!names.contains("TRASH") && !names.contains("SPAM"), "{names:?}");
+    }
+    assert_eq!(world.gmail("dev").s.lock().unwrap().messages.len(), 4, "nothing deleted");
+    integration::runtime::uninstall();
+}
+
+/// Done, star and reclassify in Riffle show as INBOX, STARRED and
+/// `riffle/` labels in Gmail within one sync interval (60 s).
+#[test]
+fn usr_05_done_star_and_reclassify_reach_gmail_labels_within_one_sync() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.deliver("dev", "c", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    let at = |w: &WindowModel, t: &str| row_ids(w).iter().position(|x| x == t).unwrap();
+    w.cursor = at(&w, "th-a");
+    w.run("riffle.done");
+    w.cursor = at(&w, "th-b");
+    w.run("riffle.star");
+    w.cursor = at(&w, "th-c");
+    w.run("riffle.classify.marketing");
+    world.tick(); // 31 s later: inside one 60 s interval
+    let g = world.gmail("dev");
+    assert!(!g.label_names("a").contains("INBOX"));
+    assert!(g.label_names("b").contains("STARRED"));
+    let c = g.label_names("c");
+    assert!(c.contains("riffle/class/marketing"), "{c:?}");
+    assert_eq!(c.iter().filter(|l| l.starts_with("riffle/class/")).count(), 1, "{c:?}");
+    integration::runtime::uninstall();
+}
+
+/// With 500 ms of network latency, Done removes the row and selects the
+/// next one within one frame (16.7 ms), before the provider answers.
+#[gpui::test]
+fn usr_08_done_reflects_within_one_frame_with_500ms_latency(cx: &mut TestAppContext) {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..50 {
+        world.deliver("dev", &format!("m{i}"), MailClass::Important);
+    }
+    world.tick();
+    world.gmail("dev").latency_ms.store(500, Ordering::SeqCst);
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    let (before, next) = view.update(vcx, |v, _| {
+        v.model.cursor = 3;
+        let ids = row_ids(&v.model);
+        (ids[3].clone(), ids[4].clone())
+    });
+    // Warm the frame once, then measure the action plus one rendered frame.
+    vcx.run_until_parked();
+    let t0 = Instant::now();
+    view.update(vcx, |v, cx| {
+        v.model.run("riffle.done");
+        cx.notify();
+    });
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let elapsed = t0.elapsed();
+    let (ids, cursor) = view.update(vcx, |v, _| (row_ids(&v.model), v.model.cursor));
+    assert!(!ids.contains(&before), "row removed");
+    assert_eq!(ids[cursor], next, "next row selected");
+    assert!(elapsed < Duration::from_micros(16_700), "{elapsed:?}");
+    // The provider has not been reached yet: nothing was sent.
+    assert!(world.gmail("dev").label_names(&before.replace("th-", "")).contains("INBOX"));
+    integration::runtime::uninstall();
+}
+
+/// No agent, no MCP: a new message is classified into one of the four
+/// classes, and every triage key works on it.
+#[test]
+fn usr_09_classification_and_every_triage_key_without_any_agent() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "x", MailClass::Notification);
+    world.deliver("dev", "y", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    assert!(!w.shared.borrow().mailbox.mcp_enabled);
+    assert!(class_of(&w, "th-x").is_some());
+    let at = |w: &WindowModel, t: &str| row_ids(w).iter().position(|x| x == t).unwrap();
+    w.go(View::Other);
+    w.cursor = at(&w, "th-x");
+    w.focus = Pane::List;
+    keys(&mut w, "s"); // star: Notification → Important view (REQ-TRI-22)
+    assert!(w.shared.borrow().mailbox.is_starred(&riffle_core::ids::ThreadId::new("th-x")));
+    keys(&mut w, "u"); // undo
+    assert!(!w.shared.borrow().mailbox.is_starred(&riffle_core::ids::ThreadId::new("th-x")));
+    w.go(View::Other);
+    w.cursor = at(&w, "th-x");
+    keys(&mut w, "shift-c 4"); // classify as Marketing
+    assert_eq!(class_of(&w, "th-x"), Some(MailClass::Marketing));
+    keys(&mut w, "g i");
+    w.cursor = at(&w, "th-y");
+    keys(&mut w, "shift-u"); // toggle read
+    assert!(!w.shared.borrow().mailbox.is_unread(&riffle_core::ids::ThreadId::new("th-y")));
+    keys(&mut w, "e"); // done
+    assert!(!w.shared.borrow().mailbox.in_inbox(&riffle_core::ids::ThreadId::new("th-y")));
+    world.tick();
+    assert!(!world.gmail("dev").label_names("y").contains("INBOX"));
+    integration::runtime::uninstall();
+}
+
+/// A revoked token shows "auth needed" within one sync interval, and the
+/// shown key starts the OAuth flow (one key).
+#[test]
+fn usr_14_revoked_token_shows_auth_needed_and_one_key_reauthenticates() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    world.gmail("dev").revoked.store(true, Ordering::SeqCst);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    let state = hub.status.lock().unwrap().get(&AccountId::new("dev")).unwrap().state.clone();
+    assert!(matches!(state, SyncState::NeedsReauth { .. }), "{state:?}");
+    assert!(w.shared.borrow().mailbox.accounts[0].needs_reauth());
+    assert!(w.banners().iter().any(|b| b.critical && b.account.as_ref().is_some_and(|a| a.as_str() == "dev")));
+    w.focus = Pane::List;
+    keys(&mut w, "shift-r");
+    world.tick();
+    assert_eq!(world.accts[0].auth.flows.load(Ordering::SeqCst), 1, "one key opened the OAuth flow");
+    let state = hub.status.lock().unwrap().get(&AccountId::new("dev")).unwrap().state.clone();
+    assert_eq!(state, SyncState::Ok);
+    integration::runtime::uninstall();
+}
+
+// ───────────────────────── PRV-10 wiring ─────────────────────────
+
+/// Three triage actions queued in needs_reauth; Ctrl-Tab to the banner and
+/// R re-authenticates, all three reach Gmail, and nothing cached is
+/// downloaded again. Shift-R in the list starts the same flow; R with the
+/// banner not focused is Reply.
+#[test]
+fn prv_10_reauth_from_banner_replays_queued_writes_without_redownload() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for id in ["a", "b", "c", "d"] {
+        world.deliver("dev", id, MailClass::Important);
+    }
+    world.tick();
+    world.gmail("dev").revoked.store(true, Ordering::SeqCst);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    // Three actions while auth is needed: queued, applied locally.
+    let at = |w: &WindowModel, t: &str| row_ids(w).iter().position(|x| x == t).unwrap();
+    w.focus = Pane::List;
+    w.cursor = at(&w, "th-a");
+    w.run("riffle.done");
+    w.cursor = at(&w, "th-b");
+    w.run("riffle.star");
+    w.cursor = at(&w, "th-c");
+    w.run("riffle.classify.marketing");
+    world.tick();
+    assert!(world.integ.outbox_len(&AccountId::new("dev")) >= 3, "queued while needs_reauth");
+    let gets_before = world.gmail("dev").gets.load(Ordering::SeqCst);
+
+    // R with the banner visible but not focused: Reply, no auth flow.
+    w.cursor = at(&w, "th-d");
+    keys(&mut w, "r");
+    assert!(w.ran.contains(&"riffle.reply".to_string()), "{:?}", w.ran);
+    world.tick();
+    assert_eq!(world.accts[0].auth.flows.load(Ordering::SeqCst), 0);
+
+    // Ctrl-Tab focuses the banner; R re-authenticates.
+    w.compose = None;
+    w.focus = Pane::List;
+    for _ in 0..4 {
+        if w.focus == Pane::Banner {
+            break;
+        }
+        keys(&mut w, "ctrl-tab");
+    }
+    assert_eq!(w.focus, Pane::Banner, "banner focused with Ctrl-Tab");
+    keys(&mut w, "r");
+    world.tick();
+    assert_eq!(world.accts[0].auth.flows.load(Ordering::SeqCst), 1);
+    let g = world.gmail("dev");
+    assert!(!g.label_names("a").contains("INBOX"));
+    assert!(g.label_names("b").contains("STARRED"));
+    assert!(g.label_names("c").contains("riffle/class/marketing"));
+    assert_eq!(world.integ.outbox_len(&AccountId::new("dev")), 0);
+    assert_eq!(g.gets.load(Ordering::SeqCst), gets_before, "no cached message re-downloaded");
+
+    // Shift-R in the list starts the same flow.
+    world.gmail("dev").revoked.store(true, Ordering::SeqCst);
+    world.tick();
+    let mut w = viewer(&hub);
+    w.focus = Pane::List;
+    keys(&mut w, "shift-r");
+    world.tick();
+    assert_eq!(world.accts[0].auth.flows.load(Ordering::SeqCst), 2);
+    integration::runtime::uninstall();
+}
+
+// ───────────────────────── TRI view halves ─────────────────────────
+
+/// With one critical thread and 500 others the band shows the count 1 on
+/// top of every inbox view, unfiltered and filtered; Starred and search
+/// show no band.
+#[gpui::test]
+fn tri_04_critical_band_on_every_inbox_view_not_in_starred_or_search(cx: &mut TestAppContext) {
+    let mut world = World::with(&[("dev", "DEV"), ("me", "ME")], |_| {});
+    for i in 0..500 {
+        let acct = if i % 2 == 0 { "dev" } else { "me" };
+        world.deliver(acct, &format!("m{i}"), MailClass::ALL[1 + i % 3]);
+    }
+    world.deliver("dev", "crit", MailClass::Critical);
+    world.tick();
+    // Some first-time senders wait in the Screener.
+    {
+        let hub = world.hub();
+        let mut t = hub.triage.lock().unwrap();
+        let keys: Vec<_> = t.inbox.thread_keys().filter(|k| k.thread.as_str().ends_with('7')).cloned().collect();
+        for k in keys {
+            let ids = t.inbox.thread(&k).unwrap().messages.clone();
+            for m in ids {
+                t.inbox.apply_delta(&k.account, &riffle_core::triage::LabelDelta { message: m, add: [Label::Screener].into(), remove: BTreeSet::new() });
+            }
+        }
+    }
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    let filters: [Vec<AccountId>; 3] = [vec![], vec![AccountId::new("dev")], vec![AccountId::new("dev"), AccountId::new("me")]];
+    for filter in &filters {
+        for v in [View::Inbox, View::Other, View::Notifications, View::Marketing, View::Screener] {
+            view.update(vcx, |m, cx| {
+                m.model.go(v.clone());
+                m.model.filter = filter.clone();
+                cx.notify();
+            });
+            vcx.run_until_parked();
+            let ls = view.update(vcx, |m, _| lines(&m.model));
+            assert_eq!(ls[0], Line::BandHeader { count: 1 }, "{v:?} {filter:?}");
+            assert!(matches!(&ls[1], Line::Row(r) if r.thread.as_str() == "th-crit"), "{v:?}");
+            let band = vcx.debug_bounds("critical-band").expect("band drawn");
+            let row = vcx.debug_bounds("row-0").expect("critical row drawn");
+            let list = vcx.debug_bounds("list").unwrap();
+            assert!(band.origin.y >= list.origin.y && row.origin.y + row.size.height <= list.origin.y + list.size.height, "{v:?}");
+        }
+    }
+    for v in [View::Starred, View::Search("Important".into())] {
+        view.update(vcx, |m, cx| {
+            m.model.go(v.clone());
+            m.model.filter.clear();
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let ls = view.update(vcx, |m, _| lines(&m.model));
+        assert!(ls.iter().all(|l| matches!(l, Line::Row(r) if !r.critical)), "{v:?}: no band");
+        assert!(vcx.debug_bounds("critical-band").is_none(), "{v:?}");
+    }
+    integration::runtime::uninstall();
+}
+
+/// No critical threads: the top of the list is exactly one "No critical
+/// mail" line of row height or less.
+#[gpui::test]
+fn tri_31_empty_band_collapses_to_one_no_critical_mail_line(cx: &mut TestAppContext) {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..10 {
+        world.deliver("dev", &format!("m{i}"), MailClass::Important);
+    }
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    let ls = view.update(vcx, |v, _| lines(&v.model));
+    assert_eq!(ls[0], Line::NoCritical);
+    assert_eq!(ls.iter().filter(|l| **l == Line::NoCritical).count(), 1);
+    assert_eq!(ls[0].text(), NO_CRITICAL);
+    let line = vcx.debug_bounds("no-critical").expect("collapsed line drawn");
+    let row = vcx.debug_bounds("row-0").unwrap();
+    assert!(line.size.height <= row.size.height, "{line:?} vs {row:?}");
+    assert!(vcx.debug_bounds("critical-band").is_none());
+    integration::runtime::uninstall();
+}
+
+/// Every Go to command's key opens its view and the toolbar shows its name;
+/// Go to Other three times from Important ends on Other › Marketing.
+#[test]
+fn tri_44_go_to_keys_open_each_view_and_other_cycles() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    let mut w = viewer(&world.hub());
+    w.focus = Pane::List;
+    let cases = [
+        ("g i", View::Inbox, "riffle.go_to.inbox"),
+        ("g o", View::Other, "riffle.go_to.other"),
+        ("g n", View::Notifications, "riffle.go_to.notifications"),
+        ("g p", View::Marketing, "riffle.go_to.marketing"),
+        ("g y", View::Screener, "riffle.go_to.screener"),
+        ("g s", View::Starred, "riffle.go_to.starred"),
+        ("g m", View::Muted, "riffle.go_to.muted"),
+        ("g e", View::AllMail, "riffle.go_to.all_mail"),
+    ];
+    for (k, v, cmd) in &cases {
+        keys(&mut w, "g i");
+        keys(&mut w, k);
+        assert_eq!(&w.view, v, "{k}");
+        assert!(w.title().contains(&v.title()), "toolbar shows {} for {k}: {}", v.title(), w.title());
+        let km = w.shared.borrow().keymap.clone();
+        assert!(!km.bindings_for(cmd).is_empty(), "{cmd} has a key in 09");
+    }
+    // Snoozed has its 09 key too (the command ships later).
+    assert!(!w.shared.borrow().keymap.bindings_for("riffle.go_to.snoozed").is_empty());
+    keys(&mut w, "g i");
+    keys(&mut w, "g o");
+    keys(&mut w, "g o");
+    keys(&mut w, "g o");
+    assert_eq!(w.view, View::Marketing, "Important → Other → Notifications → Marketing");
+    integration::runtime::uninstall();
+}
+
+/// Rows from three accounts each show a marker and short name matching the
+/// account registry (Settings › Accounts).
+#[test]
+fn tri_02_every_row_shows_its_account_marker_and_short_name() {
+    let mut world = World::new(&[("me", "ME"), ("dev", "DEV"), ("acme", "ACME")]);
+    for (i, a) in ["me", "dev", "acme", "me", "dev", "acme"].into_iter().enumerate() {
+        world.deliver(a, &format!("m{i}"), MailClass::Important);
+    }
+    world.tick();
+    let w = viewer(&world.hub());
+    let s = w.shared.borrow();
+    let ls = lines(&w);
+    let rows: Vec<_> = ls.iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None }).collect();
+    assert_eq!(rows.len(), 6);
+    for r in rows {
+        let reg = s.mailbox.registry.get(&r.account).expect("in Settings › Accounts");
+        assert_eq!(r.account_short, reg.display_name);
+        assert_eq!(r.account_color, (reg.colour.number() - 1) as usize);
+        assert!(r.aria().contains(&r.account_short), "AccessKit label names the account");
+    }
+    drop(s);
+    integration::runtime::uninstall();
+}
+
+/// Done shows "Done · U to undo" for at least five seconds; Undo restores.
+#[test]
+fn tri_26_view_done_toast_and_undo_restores_the_row() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    w.focus = Pane::List;
+    w.cursor = 0;
+    let first = row_ids(&w)[0].clone();
+    keys(&mut w, "e");
+    assert_eq!(w.toast.as_deref(), Some("Done · U to undo"));
+    let toast = hub.triage.lock().unwrap().toast.clone().unwrap();
+    assert!(toast.visible_ms >= 5000);
+    assert!(toast.visible_at(toast.shown_at_ms + 4_999));
+    assert!(!row_ids(&w).contains(&first));
+    keys(&mut w, "u");
+    assert!(row_ids(&w).contains(&first), "undo restored the thread");
+    integration::runtime::uninstall();
+}
+
+/// The Dock tile through riffle-platform's BadgeController: 2 critical, 7
+/// important and 41 other unread reads 9; critical only reads 2.
+#[test]
+fn tri_29_dock_tile_through_badge_controller() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..2 {
+        world.deliver("dev", &format!("c{i}"), MailClass::Critical);
+    }
+    for i in 0..7 {
+        world.deliver("dev", &format!("i{i}"), MailClass::Important);
+    }
+    for i in 0..41 {
+        world.deliver("dev", &format!("o{i}"), if i % 2 == 0 { MailClass::Notification } else { MailClass::Marketing });
+    }
+    world.tick();
+    let hub = world.hub();
+    let shown: Arc<Mutex<Option<String>>> = Arc::default();
+    let s2 = shown.clone();
+    *hub.badge.lock().unwrap() = Some(BadgeController::new(
+        &BadgeController::DEFAULT_CLASSES,
+        Box::new(move |l| {
+            *s2.lock().unwrap() = l.map(String::from);
+            Ok(())
+        }),
+    ));
+    hub.update_badge();
+    assert_eq!(shown.lock().unwrap().as_deref(), Some("9"));
+    hub.triage.lock().unwrap().settings.badge = BadgeSource::CriticalOnly;
+    hub.update_badge();
+    assert_eq!(shown.lock().unwrap().as_deref(), Some("2"));
+    // Marking a critical thread done updates the tile in the same call.
+    let mut w = viewer(&hub);
+    w.cursor = 0;
+    w.run("riffle.done");
+    assert_eq!(shown.lock().unwrap().as_deref(), Some("1"));
+    let t = hub.triage.lock().unwrap();
+    assert_eq!(badge_inputs(&t).1.critical, 1);
+    drop(t);
+    integration::runtime::uninstall();
+}
+
+/// Notifications at sync (logic half of REQ-TRI-42): critical posts a banner
+/// with sound, important without, the other classes nothing.
+#[test]
+fn integration_new_mail_posts_notifications_per_class_policy() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "seed", MailClass::Important);
+    world.tick();
+    world.deliver("dev", "c", MailClass::Critical);
+    world.deliver("dev", "i", MailClass::Important);
+    world.deliver("dev", "n", MailClass::Notification);
+    world.deliver("dev", "m", MailClass::Marketing);
+    world.tick();
+    let posted = world.notes.0.lock().unwrap().clone();
+    assert_eq!(posted.len(), 2, "{posted:?}");
+    let c = posted.iter().find(|n| n.thread.thread.as_str() == "th-c").unwrap();
+    assert!(c.sound);
+    assert_eq!(c.account, "DEV");
+    assert!(c.subject.contains("Security alert"));
+    let i = posted.iter().find(|n| n.thread.thread.as_str() == "th-i").unwrap();
+    assert!(!i.sound);
+    integration::runtime::uninstall();
+}
+
+// ───────────────────── REQ-SET-21, REQ-TRI-42 (app wiring) ─────────────────────
+
+/// Settings › General › Check for new mail reaches every account's sync and
+/// rules while the window is hidden (focused, the 30 s focus poll is sooner),
+/// is re-applied when it changes, carries over to an
+/// account added later, and Manually stops scheduled polls (REQ-SET-21).
+#[test]
+fn set_21_app_applies_settings_poll_interval_to_every_account_focused_or_not() {
+    use riffle_app::integration::engine::MANUAL_POLL_MS;
+    use riffle_app::integration::runtime::apply_settings;
+    use riffle_app::settings::Settings;
+    let mut w = World::new(&[("dev", "DEV"), ("me", "ME")]);
+    let mut s = Settings::default();
+    s.set("general.sync_interval_secs", serde_json::json!(120)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert_eq!(w.integ.poll_interval_ms(), Some(120_000));
+    for (id, l) in w.integ.accounts.iter_mut() {
+        // Focused, the 30 s focus poll is sooner (REQ-PRV-12); hidden or
+        // closed, the chosen interval rules.
+        assert_eq!(l.sync.poll_interval_ms(), 30_000, "{id:?} focused");
+        l.sync.set_focused(false);
+        assert_eq!(l.sync.poll_interval_ms(), 120_000, "{id:?} hidden: the chosen interval");
+    }
+    // A change is re-applied.
+    s.set("general.sync_interval_secs", serde_json::json!(300)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert!(w.integ.accounts.values().all(|l| l.sync.poll_interval_ms() == 300_000), "hidden accounts");
+    // An account added afterwards syncs at the same interval.
+    let gmail = Arc::new(FakeGmail::default());
+    let auth = Arc::new(FakeAuth { gmail: gmail.clone(), flows: AtomicUsize::new(0) });
+    w.integ.add_account(account("new", "NEW"), gmail, Arc::new(MemorySyncStore::new()), auth, w.clock.clone());
+    let n = w.integ.accounts.get_mut(&AccountId::new("new")).unwrap();
+    n.sync.set_focused(false);
+    assert_eq!(n.sync.poll_interval_ms(), 300_000);
+    // Manually: no scheduled poll.
+    s.set("general.sync_interval_secs", serde_json::json!(0)).unwrap();
+    apply_settings(&w.hub(), &s);
+    w.tick();
+    assert_eq!(w.integ.poll_interval_ms(), None);
+    assert!(w.integ.accounts.values().all(|l| l.sync.poll_interval_ms() == MANUAL_POLL_MS));
+}
+
+/// A Critical fixture arriving at sync posts one platform notification with
+/// sound naming the account, sender and subject; clicking it opens that
+/// thread in the reader (REQ-TRI-42). An Important one posts without sound.
+#[gpui::test]
+fn tri_42_platform_notification_names_mail_and_click_opens_thread(cx: &mut TestAppContext) {
+    use riffle_app::integration::engine::{route_notification_clicks, thread_of_notification, PlatformNotifier};
+    use riffle_app::integration::runtime::{open_threads, take_open_requests};
+    use riffle_platform::fake::FakePlatform;
+    let fake = Arc::new(FakePlatform::default());
+    let mut w = World::new(&[("dev", "DEV")]);
+    let integ = std::mem::replace(&mut w.integ, Integration::new(Triage::with_defaults()));
+    w.integ = integ.with_notifier(Box::new(PlatformNotifier(fake.clone())));
+    route_notification_clicks(fake.as_ref(), &w.hub());
+    w.deliver("dev", "seed", MailClass::Marketing);
+    w.tick(); // first connection: history is not notified
+    w.deliver("dev", "c1", MailClass::Critical);
+    w.deliver("dev", "i1", MailClass::Important);
+    w.tick();
+    let posted = fake.state.lock().unwrap().posted.clone();
+    assert_eq!(posted.len(), 2, "{posted:?}");
+    let crit = posted.iter().find(|n| n.body.contains("Security alert c1")).expect("critical posted");
+    assert!(crit.sound, "critical: banner + sound");
+    assert_eq!(crit.title, "Google");
+    assert_eq!(crit.subtitle.as_deref(), Some("DEV"));
+    let imp = posted.iter().find(|n| n.body.contains("Important i1")).expect("important posted");
+    assert!(!imp.sound, "important: banner only");
+    // Click the critical one with a window open on another view.
+    let hub = w.hub();
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, _| v.model.go(View::Starred));
+    assert!(fake.click_notification(&crit.id), "click reaches the handler");
+    let opens = take_open_requests(&hub);
+    let want = thread_of_notification(&crit.id).unwrap();
+    assert_eq!(opens, vec![want.clone()]);
+    // At app level, as the boot loop runs it (not inside the window's update).
+    gpui::TestAppContext::update(vcx, |cx| open_threads(cx, &opens));
+    vcx.run_until_parked();
+    view.update(vcx, |v, _| {
+        assert_eq!(v.model.focused_thread(), Some(want.thread.clone()), "that thread is open");
+        assert_eq!(v.model.focus, Pane::Reader);
+    });
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    integration::runtime::uninstall();
+}
+
+/// Settings › Inbox › Done does › "Add the riffle/done label, keep in Inbox":
+/// the live triage path (not only the shell's list) follows `done_plan`, so
+/// E adds `riffle/done` in Gmail and leaves INBOX (REQ-SET-09).
+#[test]
+fn set_09_live_done_with_label_action_adds_riffle_done_and_keeps_inbox() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    w.shared.borrow_mut().settings.inbox.done_action = "label".into();
+    let at = |w: &WindowModel, t: &str| row_ids(w).iter().position(|x| x == t).unwrap();
+    w.cursor = at(&w, "th-a");
+    w.run("riffle.done");
+    // Archive stays the default for everyone else.
+    w.shared.borrow_mut().settings.inbox.done_action = "archive".into();
+    w.cursor = at(&w, "th-b");
+    w.run("riffle.done");
+    world.tick();
+    let g = world.gmail("dev");
+    let a = g.label_names("a");
+    assert!(a.contains("riffle/done"), "{a:?}");
+    assert!(a.contains("INBOX"), "INBOX stays: {a:?}");
+    let b = g.label_names("b");
+    assert!(!b.contains("INBOX") && !b.contains("riffle/done"), "{b:?}");
+    integration::runtime::uninstall();
+}

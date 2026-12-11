@@ -1,0 +1,689 @@
+//! Reader-pane view tests (RDR) through GPUI's VisualTestContext.
+//!
+//! riffle-render and riffle-mime test the pipeline as logic; these tests drive
+//! the drawn reader: the Blitz bitmap in the window, clicks in it, the banner,
+//! the toggles, the panels, keys and AccessKit. No network: the fetcher is a
+//! counting stub, and remote content is blocked unless a test allows it.
+
+use gpui::{point, px, size, Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
+use riffle_app::app;
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::reader::state::ReaderState;
+use riffle_app::reader::{self as reader, MemorySource};
+use riffle_app::state::fixture::Builder;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::state::mailbox::Mailbox;
+use riffle_app::theme::Appearance;
+use riffle_app::views::main::model::{Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_core::class::MailClass;
+use riffle_core::ids::{MessageId, ThreadId};
+use riffle_core::label::Label;
+use riffle_render::darkmode::DarkToggle;
+use riffle_render::fetch::Fetcher;
+use riffle_render::reader::Body;
+use riffle_render::render::{HtmlEngine, RenderError, RenderRequest, RenderedBody};
+use riffle_render::thread::CardState;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A 1×1 PNG.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// Counts requests; never touches the network.
+#[derive(Clone, Default)]
+struct CountingFetcher(Arc<AtomicUsize>);
+
+impl Fetcher for CountingFetcher {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(PNG.to_vec())
+    }
+}
+
+/// An HTML message.
+fn html(from: &str, subject: &str, extra_headers: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: {from}\r\nTo: me@example.com\r\nSubject: {subject}\r\nMessage-ID: <{}@vendor.example>\r\n{extra_headers}MIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body style=\"margin:0\">{body}</body></html>\r\n",
+        subject.replace(' ', "-")
+    )
+    .into_bytes()
+}
+
+fn dir(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("riffle-reader-test-{name}-{}", std::process::id()))
+}
+
+/// Threads `t1..tn`, each with one message whose raw source is `raws[i]`.
+fn mailbox(raws: &[Vec<u8>]) -> (Mailbox, MemorySource) {
+    let mut b = Builder::default().account("a1", "PER", "me@example.com");
+    let mut src = MemorySource::default();
+    for (i, raw) in raws.iter().enumerate() {
+        let t = format!("t{}", i + 1);
+        b = b.thread("a1", &t, "Vendor", &format!("Subject {}", i + 1), MailClass::Important, &[]);
+        src.insert(MessageId::new(format!("{t}-m1")), raw.clone());
+    }
+    (b.build(), src)
+}
+
+struct Opened<'a> {
+    view: gpui::Entity<MainView>,
+    vcx: &'a mut VisualTestContext,
+    shared: SharedRef,
+    fetches: Arc<AtomicUsize>,
+}
+
+fn open_with<'a>(cx: &'a mut TestAppContext, mb: Mailbox, src: MemorySource, name: &str, dark: bool) -> Opened<'a> {
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let f = CountingFetcher(fetches.clone());
+    reader::configure(|s| {
+        s.source = Box::new(src);
+        s.fetcher = Box::new(f);
+        s.scale = 1.0;
+        s.deadline = Duration::from_secs(30);
+        s.export_dir = dir(name);
+        s.export = riffle_render::export::BrowserExport::new(dir(name));
+    });
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let s3 = shared.clone();
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+    if dark {
+        view.update(vcx, |v, cx| v.system_appearance_changed(gpui::WindowAppearance::Dark, cx));
+    }
+    vcx.simulate_resize(size(px(1300.), px(900.)));
+    vcx.run_until_parked();
+    Opened { view, vcx, shared, fetches }
+}
+
+fn open<'a>(cx: &'a mut TestAppContext, raws: &[Vec<u8>], name: &str) -> Opened<'a> {
+    let (mb, src) = mailbox(raws);
+    open_with(cx, mb, src, name, false)
+}
+
+fn state() -> Rc<RefCell<ReaderState>> {
+    reader::states().last().cloned().expect("a reader")
+}
+
+fn redraw(o: &mut Opened) {
+    o.vcx.update(|w, _| w.refresh());
+    o.vcx.run_until_parked();
+}
+
+/// A point inside a body, in its own logical coordinates.
+fn at(b: Bounds<Pixels>, x: f32, y: f32) -> gpui::Point<Pixels> {
+    point(b.origin.x + px(x), b.origin.y + px(y))
+}
+
+/// Put key focus in the reading pane (09's Reader context).
+fn focus_reader(o: &mut Opened) {
+    o.view.update(o.vcx, |v, cx| {
+        v.model.focus = riffle_app::views::main::model::Pane::Reader;
+        cx.notify();
+    });
+    o.vcx.run_until_parked();
+}
+
+fn ran_after(o: &mut Opened, keys: &str) -> Vec<String> {
+    let before = o.view.read_with(o.vcx, |v, _| v.model.ran.len());
+    o.vcx.simulate_keystrokes(keys);
+    o.vcx.run_until_parked();
+    o.view.read_with(o.vcx, |v, _| v.model.ran[before..].to_vec())
+}
+
+fn body_html(text: &str) -> String {
+    format!("<div style=\"height:300px;font-size:20px\"><p>{text}</p></div>")
+}
+
+#[gpui::test]
+fn rdr_06_keys_reach_keymap_first_press_after_click_in_body(cx: &mut TestAppContext) {
+    let raws: Vec<Vec<u8>> = (1..=4).map(|i| html("Vendor <billing@vendor.com>", &format!("S{i}"), "", &body_html(&format!("Body {i}")))).collect();
+    let mut o = open(cx, &raws, "rdr06");
+    for (key, want) in [("j", "riffle.next"), ("k", "riffle.previous"), ("h", "riffle.view.metadata"), ("cmd-k", "riffle.palette"), ("e", "riffle.done")] {
+        let body = o.vcx.debug_bounds("reader-body-0").expect("an HTML body is drawn");
+        o.vcx.simulate_click(at(body, 40., 40.), Modifiers::none());
+        o.vcx.run_until_parked();
+        assert!(o.view.read_with(o.vcx, |v, _| v.model.overlay.is_none()), "the click opened nothing");
+        let ran = ran_after(&mut o, key);
+        assert_eq!(ran, vec![want.to_string()], "{key}: one press, one action");
+        if key == "h" {
+            assert!(state().borrow().metadata, "H opened the metadata panel");
+        }
+        if key == "cmd-k" {
+            assert!(o.vcx.debug_bounds("palette").is_some(), "palette open on the first press");
+            o.vcx.simulate_keystrokes("escape");
+            o.vcx.run_until_parked();
+        }
+    }
+    // E took effect: a thread left the inbox.
+    assert!(o.shared.borrow().mailbox.threads.iter().any(|t| !o.shared.borrow().mailbox.in_inbox(&t.id)));
+}
+
+#[gpui::test]
+fn rdr_07_palette_over_reader_drawn_whole_body_never_blank(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <billing@vendor.com>", "Invoice", "", &body_html("Invoice body"))];
+    let mut o = open(cx, &raws, "rdr07");
+    let window = Bounds { origin: point(px(0.), px(0.)), size: size(px(1300.), px(900.)) };
+    let body0 = o.vcx.debug_bounds("reader-body-0").expect("body");
+    let paints0 = state().borrow().paints;
+    assert!(paints0 >= 1);
+    {
+        // The body is the Blitz bitmap, sized to its content (no inner scroll), with text painted.
+        let st = state();
+        let st = st.borrow();
+        let bm = st.cards[0].bitmap.as_ref().expect("painted");
+        assert_eq!((bm.width as f32, bm.height as f32), (f32::from(body0.size.width), f32::from(body0.size.height)));
+        let inked = (0..bm.height).step_by(2).any(|y| (0..bm.width).step_by(2).any(|x| bm.pixel(x, y)[0] < 128 && bm.pixel(x, y)[3] > 0));
+        assert!(inked, "text painted into the bitmap");
+    }
+    // Open: every frame has the palette whole and the body drawn, unrepainted.
+    o.vcx.simulate_keystrokes("cmd-k");
+    for _ in 0..3 {
+        redraw(&mut o);
+        let p = o.vcx.debug_bounds("palette").expect("palette drawn");
+        assert!(window.contains(&p.origin) && window.contains(&p.bottom_right()), "palette whole: {p:?}");
+        let reader = o.vcx.debug_bounds("reader").unwrap();
+        assert!(p.intersects(&reader), "the palette overlaps the reading pane");
+        assert_eq!(o.vcx.debug_bounds("reader-body-0"), Some(body0), "body drawn under the palette");
+        assert_eq!(state().borrow().paints, paints0, "no re-render, so no blank frame");
+    }
+    // Close.
+    o.vcx.simulate_keystrokes("escape");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("palette").is_none());
+    assert_eq!(o.vcx.debug_bounds("reader-body-0"), Some(body0));
+    assert_eq!(state().borrow().paints, paints0);
+    // The shortcut overlay behaves the same.
+    o.vcx.simulate_keystrokes("?");
+    redraw(&mut o);
+    assert!(o.view.read_with(o.vcx, |v, _| v.model.overlay.is_some()), "shortcut overlay open");
+    assert_eq!(o.vcx.debug_bounds("reader-body-0"), Some(body0));
+    assert_eq!(state().borrow().paints, paints0);
+}
+
+fn a11y_nodes(o: &mut Opened) -> serde_json::Value {
+    o.vcx.simulate_accessibility_activation();
+    redraw(o);
+    let json = o.vcx.update(|w, _| w.debug_a11y_tree_json()).expect("a11y tree");
+    serde_json::from_str(&json).unwrap()
+}
+
+/// Every object node whose `label` is `label`, as JSON text.
+fn find_labelled(v: &serde_json::Value, label: &str, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            if m.get("label").and_then(|l| l.as_str()) == Some(label) {
+                let mut own = m.clone();
+                own.remove("children");
+                out.push(serde_json::Value::Object(own).to_string());
+            }
+            m.values().for_each(|x| find_labelled(x, label, out));
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| find_labelled(x, label, out)),
+        _ => {}
+    }
+}
+
+#[gpui::test]
+fn rdr_28_accesskit_exposes_body_text_in_document_order(cx: &mut TestAppContext) {
+    let invoice = "<h1>Invoice 4471</h1><p>Thank you for your order.</p><table><tr><td>Widget</td><td>12.00</td></tr><tr><td>Total</td><td>12.00</td></tr></table><p>Pay by Friday.</p>";
+    let raws = vec![html("Vendor <billing@vendor.com>", "Invoice", "", invoice)];
+    let mut o = open(cx, &raws, "rdr28");
+    let tree = a11y_nodes(&mut o);
+    let mut nodes = Vec::new();
+    find_labelled(&tree, "Message body", &mut nodes);
+    assert_eq!(nodes.len(), 1, "one body node: {nodes:?}");
+    let node = &nodes[0];
+    assert!(node.contains("Document"), "role Document: {node}");
+    let order = ["Invoice 4471", "Thank you for your order.", "Widget", "12.00", "Total", "Pay by Friday."];
+    let mut last = 0;
+    for w in order {
+        let i = node[last..].find(w).map(|i| i + last).unwrap_or_else(|| panic!("{w:?} missing or out of order in {node}"));
+        last = i + w.len();
+    }
+}
+
+/// `n` messages in thread `t1`, message k (1-based) unread when `unread(k)`.
+fn long_thread(n: usize, unread: impl Fn(usize) -> bool) -> (Mailbox, MemorySource) {
+    let (mut mb, mut src) = mailbox(&[html("Vendor <billing@vendor.com>", "M1", "", "<p>one</p>")]);
+    let first = mb.messages[&MessageId::new("t1-m1")].clone();
+    let t = ThreadId::new("t1");
+    let mut ids = vec![];
+    for k in 1..=n {
+        let mut m = first.clone();
+        m.id = MessageId::new(format!("t1-m{k}"));
+        m.date_ms = 10_000 + k as i64;
+        m.labels.remove(&Label::Unread);
+        if unread(k) {
+            m.labels.insert(Label::Unread);
+        }
+        src.insert(m.id.clone(), format!("From: billing@vendor.com\r\nSubject: M{k}\r\nContent-Type: text/plain\r\n\r\nMessage {k}\r\n").into_bytes());
+        ids.push(m.id.clone());
+        mb.messages.insert(m.id.clone(), m);
+    }
+    let th = mb.threads.iter_mut().find(|x| x.id == t).unwrap();
+    th.messages = ids;
+    th.last_date_ms = 10_000 + n as i64;
+    mb.reindex();
+    (mb, src)
+}
+
+fn drawn(o: &mut Opened, names: &[&'static str]) -> usize {
+    names.iter().filter(|s| o.vcx.debug_bounds(s).is_some()).count()
+}
+
+const LINES: [&str; 10] = ["reader-card-line-0", "reader-card-line-1", "reader-card-line-2", "reader-card-line-3", "reader-card-line-4", "reader-card-line-5", "reader-card-line-6", "reader-card-line-7", "reader-card-line-8", "reader-card-line-9"];
+const CARDS: [&str; 10] = ["reader-card-0", "reader-card-1", "reader-card-2", "reader-card-3", "reader-card-4", "reader-card-5", "reader-card-6", "reader-card-7", "reader-card-8", "reader-card-9"];
+
+#[gpui::test]
+fn rdr_01_view_draws_collapsed_lines_and_expanded_cards(cx: &mut TestAppContext) {
+    let (mb, src) = long_thread(10, |_| false);
+    let mut o = open_with(cx, mb, src, "rdr01a", false);
+    assert_eq!((drawn(&mut o, &LINES), drawn(&mut o, &CARDS)), (9, 1));
+    assert!(o.vcx.debug_bounds("reader-card-9").is_some());
+    assert_eq!(state().borrow().focus, 9);
+}
+
+#[gpui::test]
+fn rdr_01_view_unread_7_to_10_expanded_focus_on_7(cx: &mut TestAppContext) {
+    let (mb, src) = long_thread(10, |k| k >= 7);
+    let mut o = open_with(cx, mb, src, "rdr01b", false);
+    assert_eq!((drawn(&mut o, &LINES), drawn(&mut o, &CARDS)), (6, 4));
+    assert_eq!(state().borrow().focus, 6, "message 7");
+    // A collapsed line expands on click.
+    let l = o.vcx.debug_bounds("reader-card-line-0").unwrap();
+    o.vcx.simulate_click(l.center(), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("reader-card-0").is_some());
+}
+
+const LINKS: &str = "<a href=\"https://example.net/pay\" style=\"display:block;height:60px;font-size:30px\">paypal.com</a>\
+<a href=\"https://example.org/ok\" style=\"display:block;height:60px;font-size:30px\">example.org</a>\
+<a href=\"mailto:help@vendor.com\" style=\"display:block;height:60px;font-size:30px\">Write to us</a>";
+
+#[gpui::test]
+fn rdr_17_rdr_18_body_clicks_go_through_link_handler(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <billing@vendor.com>", "Links", "", LINKS)];
+    let mut o = open(cx, &raws, "rdr17");
+    let body = o.vcx.debug_bounds("reader-body-0").unwrap();
+    // Lookalike: a confirmation naming the real host, nothing opened yet.
+    o.vcx.simulate_click(at(body, 30., 30.), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("link-confirm").is_some(), "confirmation shown");
+    assert!(o.vcx.opened_url().is_none());
+    let tree = a11y_nodes(&mut o);
+    let mut n = Vec::new();
+    find_labelled(&tree, "This link goes to example.net, not paypal.com.", &mut n);
+    assert_eq!(n.len(), 1, "names the real target");
+    let open_b = o.vcx.debug_bounds("link-confirm-open").unwrap();
+    o.vcx.simulate_click(open_b.center(), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.net/pay"));
+    assert!(o.vcx.debug_bounds("link-confirm").is_none());
+    // Matching text: opens with no prompt; the message stays displayed.
+    o.vcx.simulate_click(at(body, 30., 90.), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("link-confirm").is_none());
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/ok"));
+    assert!(o.vcx.debug_bounds("reader-body-0").is_some(), "the renderer never navigates");
+    // mailto: goes to Riffle compose, not the browser.
+    let windows = o.vcx.update(|_, cx| cx.windows().len());
+    o.vcx.simulate_click(at(body, 30., 150.), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.view.read_with(o.vcx, |v, _| v.model.ran.last().cloned()).as_deref(), Some("riffle.compose"));
+    assert_eq!(o.vcx.update(|_, cx| cx.windows().len()), windows + 1, "compose window opened for mailto:");
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/ok"), "nothing sent to the browser");
+}
+
+const REMOTE: &str = "<p>News</p><img src=\"https://img.vendor-cdn.com/a.png\" width=\"100\" height=\"100\"><img src=\"https://img.vendor-cdn.com/b.png\" width=\"100\" height=\"100\">";
+
+#[gpui::test]
+fn rdr_10_rdr_11_banner_drawn_and_choices_load_in_place(cx: &mut TestAppContext) {
+    let raws = vec![
+        html("Vendor <news@vendor.com>", "One", "", REMOTE),
+        html("Vendor <news@vendor.com>", "Two", "", REMOTE),
+    ];
+    let mut o = open(cx, &raws, "rdr11");
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_some(), "banner drawn");
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 0, "nothing fetched on open");
+    let tree = a11y_nodes(&mut o);
+    let mut n = Vec::new();
+    find_labelled(&tree, &format!("2 remote resources blocked. {}", riffle_render::remote::IP_NOTE), &mut n);
+    assert_eq!(n.len(), 1, "banner states the IP-address note");
+    for k in ["remote-choice-0-0", "remote-choice-0-1", "remote-choice-0-2"] {
+        assert!(o.vcx.debug_bounds(k).is_some(), "{k}");
+    }
+    let thread0 = state().borrow().thread.clone();
+    let paints = state().borrow().paints;
+    // "Always from this sender": loads in place, without reopening.
+    let c = o.vcx.debug_bounds("remote-choice-0-1").unwrap();
+    o.vcx.simulate_click(c.center(), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 2);
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_none());
+    assert_eq!(state().borrow().thread, thread0, "same message, not reopened");
+    assert!(state().borrow().paints > paints, "re-rendered in place");
+    // A second message from the sender loads without a banner.
+    o.vcx.simulate_keystrokes("j");
+    redraw(&mut o);
+    assert_ne!(state().borrow().thread, thread0);
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_none());
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 4);
+}
+
+#[gpui::test]
+fn rdr_11_load_once_does_not_persist(cx: &mut TestAppContext) {
+    let raws = vec![
+        html("Vendor <news@vendor.com>", "One", "", REMOTE),
+        html("Vendor <news@vendor.com>", "Two", "", REMOTE),
+    ];
+    let mut o = open(cx, &raws, "rdr11b");
+    let c = o.vcx.debug_bounds("remote-choice-0-0").unwrap();
+    o.vcx.simulate_click(c.center(), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 2);
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_none());
+    o.vcx.simulate_keystrokes("j");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_some(), "load once is this message only");
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 2);
+    // ⇧⌘I (Reader context) loads the focused message's content.
+    focus_reader(&mut o);
+    o.vcx.simulate_keystrokes("cmd-shift-i");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("remote-banner-0").is_none());
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 4);
+}
+
+#[gpui::test]
+fn rdr_14_original_colours_command_re_renders_in_place(cx: &mut TestAppContext) {
+    let designed = "<table bgcolor=\"white\" style=\"background-color:white\"><tr><td style=\"color:black\">Designed newsletter</td></tr></table>";
+    let raws = vec![html("Vendor <news@vendor.com>", "Designed", "", designed)];
+    let (mb, src) = mailbox(&raws);
+    let mut o = open_with(cx, mb, src, "rdr14", true);
+    assert_eq!(o.shared.borrow().theme().appearance, Appearance::Dark);
+    let plan = |st: &ReaderState| st.cards[0].body.as_ref().and_then(|b| b.dark.clone()).unwrap();
+    let before = plan(&state().borrow());
+    assert_eq!(before.toggle, DarkToggle::Original);
+    assert!(before.paper_card, "designed mail on a light card");
+    let paints = state().borrow().paints;
+    focus_reader(&mut o);
+    o.vcx.simulate_keystrokes("cmd-alt-shift-d");
+    redraw(&mut o);
+    let after = plan(&state().borrow());
+    assert_eq!(after.toggle, DarkToggle::Adapted);
+    assert!(after.theme_css.is_some() && !after.paper_card, "re-rendered in theme colours");
+    assert!(state().borrow().paints > paints);
+    // The card's button runs the same command back.
+    let b = o.vcx.debug_bounds("original-colours-0").expect("toggle drawn in dark mode");
+    o.vcx.simulate_click(b.center(), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(plan(&state().borrow()).toggle, DarkToggle::Original);
+}
+
+#[gpui::test]
+fn rdr_14_setting_chooses_state_new_messages_open_in(cx: &mut TestAppContext) {
+    let designed = "<table bgcolor=\"white\"><tr><td>Designed</td></tr></table>";
+    let raws = vec![html("Vendor <news@vendor.com>", "Designed", "", designed)];
+    let (mb, src) = mailbox(&raws);
+    reader::configure(|s| s.dark_default = DarkToggle::Adapted);
+    let _o = open_with(cx, mb, src, "rdr14b", true);
+    assert_eq!(state().borrow().cards[0].body.as_ref().unwrap().dark.as_ref().unwrap().toggle, DarkToggle::Adapted);
+}
+
+const AUTH: &str = "Return-Path: <bounce@vendor.com>\r\n\
+Received: by mx.google.com with SMTP id x1; Tue, 10 Dec 2026 09:00:30 -0800\r\n\
+Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@vendor.com header.s=s1 header.b=AAA;\r\n       dkim=pass header.i=@esp.example header.s=s2 header.b=BBB;\r\n       spf=pass smtp.mailfrom=bounce@vendor.com;\r\n       dmarc=pass (p=REJECT) header.from=vendor.com\r\n\
+Received: from mail.vendor.com (mail.vendor.com [203.0.113.5]) by mx.google.com; Tue, 10 Dec 2026 09:00:20 -0800\r\n\
+Reply-To: pay@other.net\r\n";
+
+#[gpui::test]
+fn rdr_19_rdr_23_rdr_24_metadata_panel_view(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <billing@vendor.com>", "Bill", AUTH, "<p>Your bill</p>")];
+    let mut o = open(cx, &raws, "rdr19");
+    // REQ-RDR-24: the card header highlights the Reply-To domain.
+    assert!(o.vcx.debug_bounds("reply-to-mismatch-0").is_some());
+    assert!(o.vcx.debug_bounds("metadata-panel").is_none());
+    o.vcx.simulate_keystrokes("h");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("metadata-panel").is_some(), "H opens the panel");
+    let tree = a11y_nodes(&mut o);
+    let text = tree.to_string();
+    assert!(text.contains("DKIM PASS d=vendor.com s=s1") && text.contains("DKIM PASS d=esp.example s=s2"), "two DKIM rows: {text}");
+    assert!(text.contains("SPF PASS smtp.mailfrom=bounce@vendor.com · provider only"), "SPF provider only");
+    assert!(text.contains("DMARC PASS header.from=vendor.com"));
+    // REQ-RDR-23: copy puts exactly the header value on the clipboard; a missing one is "none".
+    let b = o.vcx.debug_bounds("copy-Message-ID").unwrap();
+    o.vcx.simulate_click(b.center(), Modifiers::none());
+    assert_eq!(o.vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("<Bill@vendor.example>"));
+    let b = o.vcx.debug_bounds("copy-List-Id").unwrap();
+    o.vcx.simulate_click(b.center(), Modifiers::none());
+    assert_eq!(o.vcx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("none"));
+    let p = state().borrow().metadata_panel().unwrap();
+    assert!(p.reply_to_mismatch && p.field("Reply-To").unwrap().highlighted, "highlighted in the panel too");
+    o.vcx.simulate_keystrokes("h");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("metadata-panel").is_none(), "H toggles it closed");
+}
+
+#[gpui::test]
+fn rdr_25_raw_source_view_exact_mode_is_the_raw_bytes(cx: &mut TestAppContext) {
+    let raw = html("Vendor <billing@vendor.com>", "Raw", "Content-Transfer-Encoding: quoted-printable\r\n", "<p>caf=C3=A9 =3D ok</p>");
+    let mut o = open(cx, std::slice::from_ref(&raw), "rdr25");
+    o.vcx.simulate_keystrokes("cmd-alt-u");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("raw-source").is_some(), "raw source drawn");
+    assert!(o.vcx.debug_bounds("reader-body-0").is_none(), "in place of the cards");
+    let b = o.vcx.debug_bounds("raw-mode").unwrap();
+    o.vcx.simulate_click(b.center(), Modifiers::none());
+    redraw(&mut o);
+    {
+        let st = state();
+        let st = st.borrow();
+        let r = st.raw.as_ref().unwrap();
+        assert_eq!(r.mode, riffle_mime::raw::RawMode::Exact);
+        assert_eq!(r.source.exact(), &raw[..], "byte-identical");
+    }
+    let tree = a11y_nodes(&mut o);
+    let mut n = Vec::new();
+    find_labelled(&tree, "Raw source, Exact", &mut n);
+    assert_eq!(n.len(), 1);
+    assert!(n[0].contains("caf=C3=A9 =3D ok"), "exact text shown undecoded");
+}
+
+#[gpui::test]
+fn rdr_29_opening_marks_read_off_the_undo_stack_and_shift_u_restores_unread(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <billing@vendor.com>", "Unread", "", "<p>Hi</p>")];
+    let mut o = open(cx, &raws, "rdr29");
+    let t = ThreadId::new("t1");
+    assert!(!o.shared.borrow().mailbox.is_unread(&t), "opened → read");
+    assert!(o.shared.borrow().mailbox.undo.is_empty(), "the automatic mark-read is not an undo entry (D127)");
+    o.vcx.simulate_keystrokes("u");
+    redraw(&mut o);
+    assert!(!o.shared.borrow().mailbox.is_unread(&t), "U (Undo) has nothing to undo");
+    o.vcx.simulate_keystrokes("shift-u");
+    redraw(&mut o);
+    assert!(o.shared.borrow().mailbox.is_unread(&t), "Shift-U restores UNREAD");
+}
+
+#[gpui::test]
+fn rdr_29_cmd_z_after_done_undoes_the_done_not_the_next_mark_read(cx: &mut TestAppContext) {
+    let a = html("Vendor <billing@vendor.com>", "First", "", "<p>One</p>");
+    let b = html("Vendor <billing@vendor.com>", "Second", "", "<p>Two</p>");
+    let mut o = open(cx, &[a, b], "rdr29c");
+    let (t1, t2) = (ThreadId::new("t1"), ThreadId::new("t2"));
+    let undo_before = o.shared.borrow().mailbox.undo.len();
+    o.vcx.simulate_keystrokes("e");
+    redraw(&mut o);
+    assert!(!o.shared.borrow().mailbox.is_unread(&t2), "Done opened the next thread and marked it read");
+    assert_eq!(o.shared.borrow().mailbox.undo.len(), undo_before + 1, "only the Done is on the undo stack");
+    assert_eq!(o.shared.borrow().mailbox.undo_title(), "Undo Done");
+    o.vcx.simulate_keystrokes("cmd-z");
+    redraw(&mut o);
+    let s = o.shared.borrow();
+    assert!(s.mailbox.in_inbox(&t1), "Cmd-Z restored the Done thread");
+    assert!(!s.mailbox.is_unread(&t2), "the automatic mark-read was not undone");
+}
+
+#[gpui::test]
+fn rdr_29_manual_setting_leaves_unread(cx: &mut TestAppContext) {
+    reader::configure(|s| s.mark_read = riffle_render::readstate::MarkRead::Manually);
+    let raws = vec![html("Vendor <billing@vendor.com>", "Unread", "", "<p>Hi</p>")];
+    let o = open(cx, &raws, "rdr29b");
+    assert!(o.shared.borrow().mailbox.is_unread(&ThreadId::new("t1")));
+}
+
+#[gpui::test]
+fn rdr_32_open_in_browser_warns_exports_and_quit_deletes(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Export", "", REMOTE)];
+    let mut o = open(cx, &raws, "rdr32");
+    let d = dir("rdr32");
+    let b = o.vcx.debug_bounds("open-in-browser-0").unwrap();
+    o.vcx.simulate_click(b.center(), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("export-warning").is_some(), "warns first");
+    assert!(!d.exists(), "nothing written before the warning is accepted");
+    let ok = o.vcx.debug_bounds("export-open").unwrap();
+    o.vcx.simulate_click(ok.center(), Modifiers::none());
+    redraw(&mut o);
+    let path = state().borrow().last_export.clone().expect("exported");
+    assert!(path.starts_with(&d));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(html.contains("default-src 'none'") && !html.contains("https://img.vendor-cdn.com"), "CSP and remote refs blocked");
+    assert_eq!(o.vcx.opened_url(), Some(format!("file://{}", path.display())));
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 0);
+    // The cleanup is app-level: it survives the window closing, and runs on quit.
+    o.vcx.update(|w, _| w.remove_window());
+    o.vcx.run_until_parked();
+    assert!(path.exists(), "a browser may still be showing it until Riffle quits");
+    cx.quit();
+    assert!(!d.exists(), "deleted on quit");
+}
+
+#[test]
+fn rdr_32_launch_deletes_previous_session_exports() {
+    let stale = reader::export_root().join("999999");
+    {
+        let _seeding = reader::export_root_lock();
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("message-1.html"), "old").unwrap();
+    }
+    // A fresh app (its first use of the reader) cleans up.
+    std::thread::spawn(|| drop(reader::shared())).join().unwrap();
+    assert!(!stale.exists());
+}
+
+/// A renderer that always fails (REQ-RDR-08's injected error).
+struct Failing;
+
+impl HtmlEngine for Failing {
+    fn render(&self, _: RenderRequest, _: Duration) -> Result<Box<dyn RenderedBody>, RenderError> {
+        Err(RenderError::Failed("injected".into()))
+    }
+}
+
+#[gpui::test]
+fn rdr_08_failed_render_draws_simplified_view_chip(cx: &mut TestAppContext) {
+    reader::configure(|s| s.engine = Box::new(Failing));
+    let raws = vec![html("Vendor <billing@vendor.com>", "Fallback", "", "<p>Still readable text</p>")];
+    let mut o = open(cx, &raws, "rdr08");
+    assert!(o.vcx.debug_bounds("simplified-chip-0").is_some(), "chip drawn");
+    assert!(matches!(state().borrow().cards[0].body.as_ref().unwrap().body, Body::Simplified(_)));
+    let tree = a11y_nodes(&mut o);
+    let mut n = Vec::new();
+    find_labelled(&tree, "Message body", &mut n);
+    assert!(n[0].contains("Still readable text"));
+    assert_eq!(state().borrow().cards[0].state, CardState::Expanded);
+}
+
+
+/// Dragging across paragraphs of a text body selects them; R then quotes only
+/// the selection, through `engine.reader_selection` (REQ-CMP-21).
+#[gpui::test]
+fn cmp_21_drag_selection_in_reader_limits_the_reply_quote(cx: &mut TestAppContext) {
+    let raw = b"From: Kate <kate@client.example>\r\nTo: me@example.com\r\nSubject: Plan\r\nMessage-ID: <plan@client.example>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHi there.\r\n\r\nFirst point to quote.\r\n\r\nSecond point to quote.\r\n\r\nRegards, Kate\r\n".to_vec();
+    let mut o = open(cx, std::slice::from_ref(&raw), "cmp21");
+    let eng = riffle_app::compose::engine(&o.shared);
+    eng.borrow_mut().originals.insert(MessageId::new("t1-m1"), raw);
+    redraw(&mut o);
+    let ps = state().borrow_mut().paragraphs(0);
+    let idx = |s: &str| ps.iter().position(|p| p.trim() == s).expect(s);
+    let p1 = o.vcx.debug_bounds(Box::leak(format!("reader-para-0-{}", idx("First point to quote.")).into_boxed_str())).expect("paragraphs are drawn");
+    let p2 = o.vcx.debug_bounds(Box::leak(format!("reader-para-0-{}", idx("Second point to quote.")).into_boxed_str())).expect("paragraph 2");
+    o.vcx.simulate_mouse_down(p1.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.simulate_mouse_up(p2.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.run_until_parked();
+    assert_eq!(state().borrow().selection.as_deref(), Some("First point to quote.\n\nSecond point to quote."));
+    assert!(state().borrow().is_selected(0, idx("Second point to quote.")) && !state().borrow().is_selected(0, idx("Hi there.")), "drawn highlighted");
+    // A click without a drag clears it; a fresh drag selects again.
+    o.vcx.simulate_click(p1.center(), Modifiers::none());
+    o.vcx.run_until_parked();
+    assert_eq!(state().borrow().selection, None);
+    o.vcx.simulate_mouse_down(p1.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.simulate_mouse_up(p2.center(), gpui::MouseButton::Left, Modifiers::none());
+    o.vcx.run_until_parked();
+    o.view.update(o.vcx, |v, _| {
+        v.model.run("riffle.reply");
+    });
+    o.vcx.run_until_parked();
+    let e = eng.borrow();
+    let q = e.composers.values().last().and_then(|c| c.quote.as_ref()).expect("a reply with a quote");
+    assert!(q.text.contains("First point to quote.") && q.text.contains("Second point to quote."), "{}", q.text);
+    assert!(!q.text.contains("Hi there") && !q.text.contains("Regards"), "only the selection: {}", q.text);
+    assert_eq!(state().borrow().selection, None, "taken by the reply");
+}
+
+/// A search's matched words are drawn highlighted in the result row's
+/// subject and snippet and in the opened message's text body (REQ-SRC-12).
+#[gpui::test]
+fn src_12_search_terms_drawn_highlighted_in_rows_and_reader(cx: &mut TestAppContext) {
+    let raw = b"From: Kate <kate@client.example>\r\nTo: me@example.com\r\nSubject: Subject 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe quarterly figures.\r\n\r\nNothing else here.\r\n".to_vec();
+    let mut o = open(cx, std::slice::from_ref(&raw), "src12");
+    o.shared.borrow_mut().mailbox.messages.values_mut().for_each(|m| m.snippet = "The quarterly figures.".into());
+    o.view.update_in(o.vcx, |v, w, cx| {
+        let k = |s: &str| riffle_app::keymap::Stroke::parse(s).unwrap();
+        v.model.key(k("/"), std::time::Instant::now());
+        v.model.edit(Some("quarterly"));
+        v.model.key(k("enter"), std::time::Instant::now());
+        // The provider's results for the query.
+        use riffle_app::search::{merge::Merge, source::{Hit, Page}};
+        let a = riffle_core::ids::AccountId::new("a1");
+        let mut m = Merge::new([a.clone()]);
+        let hit = Hit { account: a.clone(), thread: ThreadId::new("t1"), message: MessageId::new("t1-m1"), date_ms: 1, subject: "Subject 1".into(), from: "kate@client.example".into(), snippet: "The quarterly figures.".into() };
+        m.page(&a, Page { hits: vec![hit], next: None });
+        riffle_app::search::deliver(&mut v.model, "quarterly", &m);
+        v.after_change(w, cx);
+    });
+    // The search result's row: the snippet's match is a highlight range.
+    redraw(&mut o);
+    let (subject, snippet) = o.view.read_with(o.vcx, |v, _| {
+        assert_eq!(v.model.highlight, vec!["quarterly".to_string()], "terms for the view");
+        v.model.row_highlights(0)
+    });
+    assert!(subject.is_empty());
+    assert_eq!(snippet, vec![4..13], "\"quarterly\" in the snippet");
+    // Open it: the reader's text paragraph carries the same highlight.
+    o.view.update_in(o.vcx, |v, w, cx| v.run("riffle.open", None, w, cx));
+    redraw(&mut o);
+    let s = state();
+    let s = s.borrow();
+    assert_eq!(s.highlight, vec!["quarterly".to_string()]);
+    assert_eq!(s.highlights("The quarterly figures."), vec![4..13]);
+    assert!(s.highlights("Nothing else here.").is_empty());
+    drop(s);
+    assert!(o.vcx.debug_bounds("reader-body-0").is_some(), "the highlighted body is drawn");
+}

@@ -1,0 +1,182 @@
+//! What sync persists per account: the message cache, the cursor, the full-resync
+//! progress, the outbox of label operations and the send-as list.
+//!
+//! `riffle_store::Store` (SQLCipher) implements `SyncStore` in [`crate::durable`]; the
+//! in-memory `MemorySyncStore` serves tests. A test "relaunch" builds a new engine over the
+//! same store (or reopens the SQLCipher store), so everything here must survive the engine
+//! being dropped mid-cycle.
+
+use riffle_mime::localauth::LocalAuthResult;
+use riffle_provider::model::{LabelOp, MessageMeta, SendAsAlias, SyncCursor};
+use serde::{Deserialize, Serialize};
+use riffle_provider::AccountId;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Mutex;
+
+/// Why a full sync is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FullSyncReason {
+    /// The account was just added.
+    Initial,
+    /// `history.list` returned 404 (REQ-PRV-13).
+    CursorExpired,
+}
+
+/// Resumable full-sync progress, saved after every completed page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullSyncProgress {
+    pub reason: FullSyncReason,
+    /// The cursor taken before the first page; it becomes the stored cursor at the end.
+    pub cursor_at_start: SyncCursor,
+    /// `None` before the first page.
+    pub next_page_token: Option<String>,
+    pub pages_done: u32,
+    pub messages_fetched: u32,
+}
+
+/// One queued label operation (REQ-PLT-16). Label operations are idempotent, so a replay
+/// after a crash or a failed batch is safe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutboxEntry {
+    pub seq: u64,
+    pub op: LabelOp,
+}
+
+pub trait SyncStore: Send + Sync {
+    fn message(&self, account: &AccountId, id: &str) -> Option<MessageMeta>;
+    fn put_message(&self, account: &AccountId, meta: MessageMeta);
+    fn remove_message(&self, account: &AccountId, id: &str);
+    fn messages(&self, account: &AccountId) -> Vec<MessageMeta>;
+
+    fn cursor(&self, account: &AccountId) -> Option<SyncCursor>;
+    fn set_cursor(&self, account: &AccountId, cursor: Option<SyncCursor>);
+
+    fn full_sync(&self, account: &AccountId) -> Option<FullSyncProgress>;
+    fn set_full_sync(&self, account: &AccountId, p: Option<FullSyncProgress>);
+
+    /// Appends to the outbox and returns the entry's sequence number.
+    fn enqueue(&self, account: &AccountId, op: LabelOp) -> u64;
+    /// The outbox, oldest first.
+    fn outbox(&self, account: &AccountId) -> Vec<OutboxEntry>;
+    /// Removes entries up to and including `seq`.
+    fn ack(&self, account: &AccountId, seq: u64);
+
+    fn send_as(&self, account: &AccountId) -> (Vec<SendAsAlias>, Option<u64>);
+    fn set_send_as(&self, account: &AccountId, aliases: Vec<SendAsAlias>, refreshed_at_ms: u64);
+
+    /// Label id → name, from the last mailbox listing.
+    fn label_names(&self, account: &AccountId) -> HashMap<String, String>;
+    fn set_label_names(&self, account: &AccountId, names: HashMap<String, String>);
+
+    /// The sync-time local DKIM/DMARC result stored with the message (REQ-SEC-14). Stores
+    /// that keep no verdicts answer `None`, and sync then verifies again next time.
+    fn local_auth(&self, _account: &AccountId, _id: &str) -> Option<LocalAuthResult> {
+        None
+    }
+    /// Stores the sync-time result with the message (REQ-SEC-14).
+    fn set_local_auth(&self, _account: &AccountId, _id: &str, _result: &LocalAuthResult) {}
+}
+
+#[derive(Default)]
+struct AccountData {
+    messages: BTreeMap<String, MessageMeta>,
+    cursor: Option<SyncCursor>,
+    full_sync: Option<FullSyncProgress>,
+    outbox: VecDeque<OutboxEntry>,
+    next_seq: u64,
+    send_as: Vec<SendAsAlias>,
+    send_as_at: Option<u64>,
+    labels: HashMap<String, String>,
+    local_auth: HashMap<String, LocalAuthResult>,
+}
+
+/// In-memory `SyncStore`. Shared through an `Arc`, it outlives any one engine.
+#[derive(Default)]
+pub struct MemorySyncStore {
+    data: Mutex<HashMap<AccountId, AccountData>>,
+}
+
+impl MemorySyncStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn with<R>(&self, a: &AccountId, f: impl FnOnce(&mut AccountData) -> R) -> R {
+        let mut g = self.data.lock().unwrap();
+        f(g.entry(a.clone()).or_default())
+    }
+
+    /// Wipes one account's local data (a reinstall).
+    pub fn wipe(&self, a: &AccountId) {
+        self.data.lock().unwrap().remove(a);
+    }
+}
+
+impl SyncStore for MemorySyncStore {
+    fn message(&self, a: &AccountId, id: &str) -> Option<MessageMeta> {
+        self.with(a, |d| d.messages.get(id).cloned())
+    }
+    fn put_message(&self, a: &AccountId, meta: MessageMeta) {
+        self.with(a, |d| {
+            d.messages.insert(meta.provider_message_id.clone(), meta);
+        })
+    }
+    fn remove_message(&self, a: &AccountId, id: &str) {
+        self.with(a, |d| {
+            d.messages.remove(id);
+            d.local_auth.remove(id);
+        })
+    }
+    fn messages(&self, a: &AccountId) -> Vec<MessageMeta> {
+        self.with(a, |d| d.messages.values().cloned().collect())
+    }
+    fn cursor(&self, a: &AccountId) -> Option<SyncCursor> {
+        self.with(a, |d| d.cursor.clone())
+    }
+    fn set_cursor(&self, a: &AccountId, c: Option<SyncCursor>) {
+        self.with(a, |d| d.cursor = c)
+    }
+    fn full_sync(&self, a: &AccountId) -> Option<FullSyncProgress> {
+        self.with(a, |d| d.full_sync.clone())
+    }
+    fn set_full_sync(&self, a: &AccountId, p: Option<FullSyncProgress>) {
+        self.with(a, |d| d.full_sync = p)
+    }
+    fn enqueue(&self, a: &AccountId, op: LabelOp) -> u64 {
+        self.with(a, |d| {
+            d.next_seq += 1;
+            let seq = d.next_seq;
+            d.outbox.push_back(OutboxEntry { seq, op });
+            seq
+        })
+    }
+    fn outbox(&self, a: &AccountId) -> Vec<OutboxEntry> {
+        self.with(a, |d| d.outbox.iter().cloned().collect())
+    }
+    fn ack(&self, a: &AccountId, seq: u64) {
+        self.with(a, |d| d.outbox.retain(|e| e.seq > seq))
+    }
+    fn send_as(&self, a: &AccountId) -> (Vec<SendAsAlias>, Option<u64>) {
+        self.with(a, |d| (d.send_as.clone(), d.send_as_at))
+    }
+    fn set_send_as(&self, a: &AccountId, aliases: Vec<SendAsAlias>, at: u64) {
+        self.with(a, |d| {
+            d.send_as = aliases;
+            d.send_as_at = Some(at);
+        })
+    }
+    fn label_names(&self, a: &AccountId) -> HashMap<String, String> {
+        self.with(a, |d| d.labels.clone())
+    }
+    fn set_label_names(&self, a: &AccountId, names: HashMap<String, String>) {
+        self.with(a, |d| d.labels = names)
+    }
+    fn local_auth(&self, a: &AccountId, id: &str) -> Option<LocalAuthResult> {
+        self.with(a, |d| d.local_auth.get(id).cloned())
+    }
+    fn set_local_auth(&self, a: &AccountId, id: &str, r: &LocalAuthResult) {
+        self.with(a, |d| {
+            d.local_auth.insert(id.to_string(), r.clone());
+        })
+    }
+}

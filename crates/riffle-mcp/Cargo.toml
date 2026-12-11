@@ -1,0 +1,17 @@
+[package]
+name = "riffle-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP protocol, tools, scopes, pause and audit (08). M1 holds only the local endpoint and the status request; the server is M2. Never depends on riffle-send (D32, REQ-PLT-24)."
+
+[dependencies]
+riffle-core = { path = "../riffle-core" }
+riffle-provider = { path = "../riffle-provider" }
+riffle-platform = { path = "../riffle-platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+trybuild = "1"

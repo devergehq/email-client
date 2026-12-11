@@ -1,0 +1,361 @@
+//! Adding and removing accounts (Settings › Accounts › + and −; REQ-PRV-29,
+//! REQ-USR-25, D126).
+//!
+//! The add flow is: the picker (four tiles, only Google enabled in M1), the
+//! client ID step on the first Google account only (REQ-PRV-32), the
+//! provider's own sign-in and consent in the browser, then exactly one Riffle
+//! screen — the account's name, colour and the Mine / client choice with one
+//! Confirm button — after which the sheet closes and the account syncs. The
+//! picker and client step come before consent; nothing but Confirm comes
+//! after it.
+//!
+//! [`AddAccount`] is the flow's state; it does no I/O. The sign-in it asks
+//! for is a future ([`sign_in`]) the caller runs on the app's tokio runtime,
+//! and [`commit`] hands the confirmed account to the integration (through
+//! [`Hub::connect`]) and to compose (`ComposeEngine::register`).
+
+use crate::compose::engine::Backend;
+use crate::compose::EngineRef;
+use crate::integration::engine::{Hub, NewAccount};
+use crate::settings::Settings;
+use crate::state::mailbox::Mailbox;
+use riffle_core::account::Ownership;
+use riffle_core::send::BoxFuture;
+use riffle_core::{AccessToken, SecretStore, SendError};
+use riffle_provider::catalog::{add_account_tiles, BuildProviders, ProviderTile};
+use riffle_provider::{AccountId, ProviderKind};
+use riffle_sync::auth::Clock;
+use riffle_sync::{google_account_parts, AccessTokenError, BrowserOpener, GoogleAccessTokens, GoogleAccountSpec, GoogleOrigin, SyncStore};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Where new accounts are connected: the OAuth origin, the secret store, the
+/// browser, the sync store and (for Remove) the store to wipe.
+pub struct Connector {
+    pub origin: GoogleOrigin,
+    pub secrets: Arc<dyn SecretStore>,
+    pub opener: Arc<dyn BrowserOpener>,
+    pub clock: Arc<dyn Clock>,
+    /// Every account's sync store.
+    pub store: Arc<dyn SyncStore>,
+    /// The encrypted store Remove wipes (REQ-SEC-28..30); `None` keeps
+    /// Remove to the model and the Keychain's refresh token.
+    pub wipe: Option<Arc<riffle_store::Store>>,
+}
+
+thread_local! {
+    static CONNECTOR: RefCell<Option<Rc<Connector>>> = const { RefCell::new(None) };
+}
+
+/// Install the connector Settings' + and − use (main.rs at startup; tests).
+pub fn install(c: Connector) {
+    CONNECTOR.with(|x| *x.borrow_mut() = Some(Rc::new(c)));
+}
+
+pub fn connector() -> Option<Rc<Connector>> {
+    CONNECTOR.with(|x| x.borrow().clone())
+}
+
+/// A Riffle screen of the add-account sheet.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    Picker,
+    Client,
+    /// "Continue in your browser": shown while the provider's own screens are up.
+    Waiting,
+    Confirm,
+}
+
+/// The one screen after consent (REQ-PRV-29).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmForm {
+    pub account: AccountId,
+    pub address: String,
+    pub name: String,
+    /// 1..=8, the Settings swatches.
+    pub colour: u8,
+    pub ownership: Ownership,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    Picker,
+    Client { client_id: String, client_secret: String },
+    Waiting { account: AccountId },
+    Confirm(ConfirmForm),
+    Failed(String),
+}
+
+impl Step {
+    pub fn screen(&self) -> Option<Screen> {
+        match self {
+            Step::Picker | Step::Failed(_) => Some(Screen::Picker),
+            Step::Client { .. } => Some(Screen::Client),
+            Step::Waiting { .. } => Some(Screen::Waiting),
+            Step::Confirm(_) => Some(Screen::Confirm),
+        }
+    }
+}
+
+/// What the sign-in learned: the account's primary address and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedIn {
+    pub account: AccountId,
+    pub address: String,
+    pub display_name: String,
+}
+
+/// The add-account sheet's state.
+#[derive(Clone, Debug)]
+pub struct AddAccount {
+    pub step: Step,
+    pub tiles: Vec<ProviderTile>,
+    /// Every Riffle screen shown, in order, each marked whether it came
+    /// after the consent callback returned (the D126 count).
+    pub shown: Vec<(Screen, bool)>,
+    consent_returned: bool,
+}
+
+impl AddAccount {
+    /// Open the picker. M1 builds Google only (02 tier table).
+    pub fn new() -> AddAccount {
+        let mut a = AddAccount { step: Step::Picker, tiles: add_account_tiles(BuildProviders::MVP), shown: vec![], consent_returned: false };
+        a.show();
+        a
+    }
+
+    fn show(&mut self) {
+        if let Some(s) = self.step.screen() {
+            if self.shown.last() != Some(&(s, self.consent_returned)) {
+                self.shown.push((s, self.consent_returned));
+            }
+        }
+    }
+
+    fn go(&mut self, s: Step) {
+        self.step = s;
+        self.show();
+    }
+
+    /// Riffle screens shown after the consent callback returned.
+    pub fn screens_after_consent(&self) -> Vec<Screen> {
+        self.shown.iter().filter(|(_, after)| *after).map(|(s, _)| *s).collect()
+    }
+
+    /// Choose a tile. Disabled tiles do nothing. Google goes to the client
+    /// step when no shared client is stored (first Google account only,
+    /// REQ-PRV-32), else straight to sign-in: returns the account to sign in.
+    pub fn choose(&mut self, kind: ProviderKind, secrets: &dyn SecretStore, settings: &Settings) -> Option<AccountId> {
+        let enabled = self.tiles.iter().any(|t| t.kind == kind && t.enabled);
+        if !enabled || kind != ProviderKind::Gmail || !matches!(self.step, Step::Picker | Step::Failed(_)) {
+            return None;
+        }
+        if riffle_sync::google_shared_client(secrets).is_none() {
+            self.go(Step::Client { client_id: String::new(), client_secret: String::new() });
+            return None;
+        }
+        let account = new_account_id(settings);
+        self.go(Step::Waiting { account: account.clone() });
+        Some(account)
+    }
+
+    /// The client step's Continue: store the shared client, then sign in.
+    pub fn submit_client(&mut self, secrets: &dyn SecretStore, settings: &Settings) -> Result<AccountId, String> {
+        let Step::Client { client_id, client_secret } = &self.step else { return Err("not at the client step".into()) };
+        riffle_sync::set_google_shared_client(secrets, client_id.trim(), client_secret.trim()).map_err(|e| e.to_string())?;
+        let account = new_account_id(settings);
+        self.go(Step::Waiting { account: account.clone() });
+        Ok(account)
+    }
+
+    /// The consent callback returned (or the sign-in failed).
+    pub fn signed_in(&mut self, r: Result<SignedIn, String>, settings: &Settings) {
+        match r {
+            Ok(s) => {
+                self.consent_returned = true;
+                let name = if s.display_name.trim().is_empty() { s.address.clone() } else { s.display_name.clone() };
+                let used: Vec<u8> = settings.accounts.iter().map(|a| a.color).collect();
+                let colour = (1..=8).find(|c| !used.contains(c)).unwrap_or(1);
+                self.go(Step::Confirm(ConfirmForm { account: s.account, address: s.address, name, colour, ownership: Ownership::Mine }));
+            }
+            Err(e) => self.go(Step::Failed(e)),
+        }
+    }
+
+    pub fn form_mut(&mut self) -> Option<&mut ConfirmForm> {
+        match &mut self.step {
+            Step::Confirm(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+impl Default for AddAccount {
+    fn default() -> Self {
+        AddAccount::new()
+    }
+}
+
+/// An id no configured account uses: `google-1`, `google-2`, …
+pub fn new_account_id(settings: &Settings) -> AccountId {
+    let n = (1..).find(|n| settings.account(&format!("google-{n}")).is_none()).expect("unbounded");
+    AccountId::new(format!("google-{n}"))
+}
+
+fn spec(c: &Connector, account: &AccountId, address: &str) -> Result<GoogleAccountSpec, String> {
+    let (client_id, client_secret) = riffle_sync::google_shared_client(c.secrets.as_ref()).ok_or("No Google OAuth client is stored")?;
+    Ok(GoogleAccountSpec {
+        account: account.clone(),
+        address: address.into(),
+        client_id,
+        client_secret,
+        origin: c.origin.clone(),
+        secrets: c.secrets.clone(),
+        opener: c.opener.clone(),
+        clock: c.clock.clone(),
+    })
+}
+
+/// Sign in to `account`: the provider's browser screens through the
+/// connector's opener, then the primary send-as address. Run it on the app's
+/// runtime; hand the result to [`AddAccount::signed_in`].
+pub fn sign_in(c: &Connector, account: AccountId) -> impl std::future::Future<Output = Result<SignedIn, String>> + Send + 'static {
+    let parts = spec(c, &account, "").and_then(|s| google_account_parts(s).map_err(|e| e.to_string()));
+    async move {
+        let parts = parts?;
+        parts.auth.reauthenticate().await.map_err(|e| format!("Sign-in did not finish: {e:?}"))?;
+        let aliases = parts.provider.list_send_as().await.map_err(|e| format!("Could not read the account's address: {e:?}"))?;
+        let primary = aliases.iter().find(|a| a.is_primary).or(aliases.first()).ok_or("The account has no address")?;
+        Ok(SignedIn { account, address: primary.email.clone(), display_name: primary.display_name.clone().unwrap_or_default() })
+    }
+}
+
+/// Riffle-send's token source over one account's Google tokens.
+pub struct SendTokens(pub Arc<GoogleAccessTokens>);
+
+impl riffle_send::AccessTokenSource for SendTokens {
+    fn access_token<'a>(&'a self, _account: &'a AccountId) -> BoxFuture<'a, Result<AccessToken, SendError>> {
+        Box::pin(async move {
+            match self.0.access_token().await {
+                // Google's access tokens live an hour; refresh well before.
+                Ok(t) => Ok(AccessToken::new(t, now_ms() + 50 * 60_000)),
+                Err(AccessTokenError::Auth(_)) => Err(SendError::AuthExpired),
+                Err(AccessTokenError::Transient(e)) => Err(SendError::Transient(e)),
+            }
+        })
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Confirm: write the account into Settings, hand it to the integration
+/// (which starts syncing it) and register it with compose. The sheet closes.
+pub fn commit(form: &ConfirmForm, c: &Connector, settings: &mut Settings, hub: &Hub, compose: &EngineRef) -> Result<(), String> {
+    let id = form.account.as_str().to_string();
+    if settings.account(&id).is_none() {
+        settings.add_account(&id, ProviderKind::Gmail, &form.address, &form.name, form.ownership);
+    }
+    settings.set_account_colour(&id, form.colour)?;
+    let parts = google_account_parts(spec(c, &form.account, &form.address)?).map_err(|e| e.to_string())?;
+    let label = settings.account(&id).map(|a| a.label.clone()).unwrap_or_default();
+    let colour = settings.account_colour_token(&id).unwrap_or("account.1");
+    let core = settings.core_account(&id).ok_or("account not in settings")?;
+    hub.connect(NewAccount {
+        info: riffle_triage::AccountInfo::new(core, &label, colour),
+        provider: parts.provider.clone(),
+        store: c.store.clone(),
+        auth: parts.auth.clone(),
+        clock: c.clock.clone(),
+    });
+    let send = Arc::new(riffle_send::GmailSendProvider::with_base_url(parts.tokens.api_base(), Arc::new(SendTokens(parts.tokens.clone()))));
+    compose.borrow_mut().register(form.account.clone(), Backend { drafts: parts.provider, send });
+    hub.bump();
+    Ok(())
+}
+
+/// Whether the mailbox shows a row of `account` (the flow's end: the first synced row).
+pub fn has_row(mb: &Mailbox, account: &AccountId) -> bool {
+    mb.threads.iter().any(|t| &t.account_id == account)
+}
+
+/// Remove an account: out of Settings, compose and the integration at once,
+/// then (when the connector has the store) revoke the Google grant and wipe
+/// its mail and Keychain items (REQ-SEC-28). Returns the wipe's future, to
+/// run on the app's runtime.
+pub fn remove(
+    account: &AccountId,
+    c: &Connector,
+    settings: &mut Settings,
+    hub: &Hub,
+    compose: &EngineRef,
+) -> impl std::future::Future<Output = Result<Option<riffle_core::wipe::WipeReport>, String>> + Send + 'static {
+    settings.remove_account(account.as_str());
+    compose.borrow_mut().unregister(account);
+    hub.disconnect(account.clone());
+    hub.bump();
+    let (store, secrets, origin, account) = (c.wipe.clone(), c.secrets.clone(), c.origin.clone(), account.clone());
+    async move {
+        match store {
+            Some(s) => riffle_sync::remove_google_account(&s, secrets.as_ref(), &origin, &account).await.map(Some).map_err(|e| e.to_string()),
+            None => {
+                let _ = secrets.delete_account(&account);
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Opens the consent page in the default browser through the app's desktop
+/// services (`open` on macOS).
+pub struct DesktopOpener(pub Arc<dyn crate::attachments::desktop::Desktop>);
+
+#[async_trait::async_trait]
+impl BrowserOpener for DesktopOpener {
+    async fn open(&self, url: &url::Url) {
+        self.0.open_url(url.as_str());
+    }
+}
+
+/// The running app's connector: Google's endpoints, the Keychain, the
+/// system browser and the encrypted store opened under `writer.lock`.
+/// `None` when the Keychain or the store is unavailable (an unsigned build
+/// without the access group); Settings then says accounts cannot be added.
+pub fn production(lock: Option<&riffle_platform::lock::WriterLock>) -> Option<Connector> {
+    let secrets = riffle_platform::host().secret_store().ok()?;
+    let data_dir = crate::settings::support_dir();
+    let cache_dir = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Caches/Riffle")).unwrap_or_else(|| data_dir.join("cache"));
+    let paths = riffle_store::StorePaths { data_dir, cache_dir };
+    let store = Arc::new(match lock {
+        Some(l) => riffle_store::Store::open_under_lock(paths, secrets.as_ref(), l).ok()?,
+        None => riffle_store::Store::open(paths, secrets.as_ref()).ok()?,
+    });
+    Some(Connector {
+        origin: GoogleOrigin::Google,
+        secrets,
+        opener: Arc::new(DesktopOpener(Arc::new(crate::attachments::desktop::MacDesktop))),
+        clock: Arc::new(riffle_sync::SystemClock),
+        store: store.clone() as Arc<dyn SyncStore>,
+        wipe: Some(store),
+    })
+}
+
+/// At launch: every Google account in Settings whose refresh token is in the
+/// Keychain goes back to sync and compose, as if just confirmed.
+pub fn reconnect_all(c: &Connector, settings: &Settings, hub: &Hub, compose: &EngineRef) -> usize {
+    let mut n = 0;
+    for a in settings.accounts.iter().filter(|a| a.kind() == ProviderKind::Gmail) {
+        let account = AccountId::new(a.id.as_str());
+        if !matches!(c.secrets.get(&riffle_sync::google_refresh_token_key(&account)), Ok(Some(_))) {
+            continue;
+        }
+        let form = ConfirmForm { account, address: a.address.clone(), name: a.name.clone(), colour: a.color, ownership: a.ownership() };
+        let mut s = settings.clone();
+        if commit(&form, c, &mut s, hub, compose).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}

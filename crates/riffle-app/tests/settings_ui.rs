@@ -1,0 +1,425 @@
+//! The Settings window through GPUI's TestAppContext (SET, PRV-26/27, AGT-25):
+//! clicks, typing and drags on the drawn window, checked against the model,
+//! `settings.json` and the main window.
+
+use gpui::{px, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
+use riffle_app::app;
+use riffle_app::keymap::{Keymap, Platform, Preset};
+use riffle_app::settings::schema::Pane;
+use riffle_app::state::fixture;
+use riffle_app::state::layout::WindowKind;
+use riffle_app::theme::{Density, ThemeMode};
+use riffle_app::views::main::model::{Shared, SharedRef, WindowModel};
+use riffle_app::views::main::MainView;
+use riffle_app::views::settings::{self as sv, SettingsView};
+use riffle_core::{AccountId, Address, Label, MailClass, Message, MessageId, Ownership, ProviderKind, ThreadId};
+use riffle_rules::{MailItem, Pipeline};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+fn sel(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+struct Harness {
+    shared: SharedRef,
+    dir: PathBuf,
+}
+
+fn setup(cx: &mut TestAppContext, name: &str, prep: impl FnOnce(&mut riffle_app::settings::Settings)) -> Harness {
+    let dir = std::env::temp_dir().join(format!("riffle-settings-ui-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(fixture::demo(), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    prep(&mut shared.borrow_mut().settings);
+    let s2 = shared.clone();
+    let d2 = dir.clone();
+    cx.update(|cx| {
+        app::init(cx, s2);
+        sv::init_in(cx, d2.clone(), d2.join("keymap.json"));
+    });
+    Harness { shared, dir }
+}
+
+fn open(cx: &mut TestAppContext) -> (WindowHandle<SettingsView>, VisualTestContext) {
+    cx.update(sv::open);
+    cx.run_until_parked();
+    let h = cx.update(|cx| sv::window(cx)).expect("settings window");
+    let mut vcx = VisualTestContext::from_window(h.into(), cx);
+    // Tall enough that no row is below the fold (the body scrolls in the app).
+    vcx.simulate_resize(gpui::size(px(sv::WIDTH), px(2400.)));
+    vcx.run_until_parked();
+    (h, vcx)
+}
+
+fn click(vcx: &mut VisualTestContext, selector: &str) {
+    let b = vcx.debug_bounds(sel(selector.to_string())).unwrap_or_else(|| panic!("{selector} drawn"));
+    vcx.simulate_click(b.center(), Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn has(vcx: &mut VisualTestContext, selector: &str) -> bool {
+    vcx.debug_bounds(sel(selector.to_string())).is_some()
+}
+
+fn pane(vcx: &mut VisualTestContext, p: Pane) {
+    click(vcx, &format!("pane-{}", p.id()));
+}
+
+fn file(h: &Harness) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(h.dir.join("settings.json")).unwrap()).unwrap()
+}
+
+#[gpui::test]
+fn set_01_cmd_comma_twice_shows_one_680pt_window_with_ten_panes(cx: &mut TestAppContext) {
+    let _h = setup(cx, "set01", |_| {});
+    cx.update(sv::open);
+    cx.update(sv::open); // the second ⌘, before the first window is up
+    cx.run_until_parked();
+    cx.update(sv::open); // and once it is
+    cx.run_until_parked();
+    let n = cx.update(|cx| cx.windows().into_iter().filter(|w| w.downcast::<SettingsView>().is_some()).count());
+    assert_eq!(n, 1, "one Settings window");
+    let handle = cx.update(|cx| sv::window(cx)).unwrap();
+    let w = cx.update(|cx| handle.update(cx, |_, window, _| window.bounds().size.width)).unwrap();
+    assert_eq!(w, px(sv::WIDTH), "opened 680 pt wide");
+    let (_h, mut vcx) = open(cx);
+    let xs: Vec<f32> = Pane::ALL.iter().map(|p| f32::from(vcx.debug_bounds(sel(format!("pane-{}", p.id()))).unwrap().origin.x)).collect();
+    assert!(xs.windows(2).all(|w| w[0] < w[1]), "toolbar order: {xs:?}");
+    assert_eq!(xs.len(), 10);
+}
+
+#[gpui::test]
+fn set_02_density_compact_redraws_main_window_and_writes_file(cx: &mut TestAppContext) {
+    let h = setup(cx, "set02", |_| {});
+    let s3 = h.shared.clone();
+    let (_main, _mcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Appearance);
+    click(&mut vcx, "opt-appearance.density-0");
+    assert_eq!(h.shared.borrow().theme().density, Density::Compact, "open windows read Compact on their next frame");
+    assert_eq!(file(&h)["appearance"]["density"], json!("compact"));
+}
+
+#[gpui::test]
+fn set_03_every_pane_draws_its_defaults(cx: &mut TestAppContext) {
+    let _h = setup(cx, "set03", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    for p in Pane::ALL {
+        pane(&mut vcx, p);
+        assert!(has(&mut vcx, "settings-body"), "{p:?}");
+        let first = riffle_app::settings::schema::controls(p).next().unwrap();
+        let probe = if p == Pane::Accounts { "accounts-list".to_string() } else { first.row_id() };
+        assert!(has(&mut vcx, &probe), "{p:?} draws {probe}");
+        assert_eq!(sv::window_height(p) > 100.0, true);
+    }
+    pane(&mut vcx, Pane::SignaturesCompose);
+    assert!(has(&mut vcx, "set-row-compose.undo_send_secs"));
+    pane(&mut vcx, Pane::AgentsMcp);
+    assert!(has(&mut vcx, "ctl-mcp.enabled"));
+}
+
+#[gpui::test]
+fn set_04_live_edit_applies_and_invalid_file_shows_banner(cx: &mut TestAppContext) {
+    let h = setup(cx, "set04", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    let path = h.dir.join("settings.json");
+    let mut v: Value = serde_json::to_value(&h.shared.borrow().settings).unwrap();
+    v["appearance"]["theme"] = json!("dark");
+    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    assert_eq!(h.shared.borrow().settings.theme, ThemeMode::Dark, "applied within 1 s");
+    let bad = "{\n  \"appearance\": {\n    \"theme\": \"light\",\n    \"density\": \"compact\"\n  },\n  \"general\": {\n    \"open_at_login\": false\n  },\n  \"inbox\": {\n    \"undo_depth\": 60\n  },\n}\n";
+    std::fs::write(&path, bad).unwrap();
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    vcx.run_until_parked();
+    assert!(has(&mut vcx, "settings-banner"), "banner drawn");
+    let banner = cx.update(|cx| cx.global::<sv::SettingsGlobal>().store.borrow().banner.clone()).unwrap();
+    assert!(banner.starts_with("settings.json line 12:"), "{banner}");
+    assert_eq!(h.shared.borrow().settings.theme, ThemeMode::Dark);
+}
+
+#[gpui::test]
+fn set_05_typing_undo_filters_all_panes_and_highlights(cx: &mut TestAppContext) {
+    let _h = setup(cx, "set05", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    vcx.simulate_input("undo");
+    vcx.run_until_parked();
+    assert!(has(&mut vcx, "search-pane-inbox"));
+    assert!(has(&mut vcx, "search-pane-compose"));
+    assert!(!has(&mut vcx, "search-pane-general"));
+    assert!(has(&mut vcx, "set-row-inbox.undo_depth"));
+    assert!(has(&mut vcx, "set-row-inbox.undo_toast_secs"));
+    assert!(has(&mut vcx, "set-row-compose.undo_send_secs"));
+    assert!(has(&mut vcx, "search-highlight"));
+}
+
+#[gpui::test]
+fn set_06_restore_defaults_in_appearance_keeps_undo_send(cx: &mut TestAppContext) {
+    let h = setup(cx, "set06", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Appearance);
+    click(&mut vcx, "opt-appearance.density-0");
+    pane(&mut vcx, Pane::SignaturesCompose);
+    click(&mut vcx, "ctl-compose.undo_send_secs");
+    click(&mut vcx, "opt-compose.undo_send_secs-4");
+    assert_eq!(h.shared.borrow().settings.compose.undo_send_secs, 30);
+    pane(&mut vcx, Pane::Appearance);
+    click(&mut vcx, "restore-defaults");
+    assert_eq!(h.shared.borrow().settings.density, Density::Comfortable);
+    assert_eq!(h.shared.borrow().settings.compose.undo_send_secs, 30);
+}
+
+fn accounts(s: &mut riffle_app::settings::Settings) {
+    s.add_account("a", ProviderKind::Gmail, "pat@example.com", "Pat", Ownership::Mine);
+    s.add_account("b", ProviderKind::Gmail, "b@b.example", "B", Ownership::Mine);
+    s.add_account("i", ProviderKind::Imap, "pat@imap.example", "IMAP", Ownership::Mine);
+    let list = vec![
+        riffle_provider::model::SendAsAlias { email: "pat@example.com".into(), display_name: None, reply_to: None, signature_html: None, is_primary: true, is_default: true, verified: true },
+        riffle_provider::model::SendAsAlias { email: "alias@example.com".into(), display_name: None, reply_to: None, signature_html: None, is_primary: false, is_default: false, verified: true },
+    ];
+    s.apply_send_as("a", &list);
+}
+
+#[gpui::test]
+fn set_07_accounts_pane_send_as_orchid_and_imap_alias(cx: &mut TestAppContext) {
+    let h = setup(cx, "set07", accounts);
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Accounts);
+    assert!(has(&mut vcx, "send-as-0") && has(&mut vcx, "send-as-1"), "both Gmail addresses listed");
+    click(&mut vcx, "swatch-Orchid");
+    let orchid = riffle_app::theme::tokens::ACCOUNT_COLORS.iter().position(|c| c.name == "Orchid").unwrap() as u8 + 1;
+    assert_eq!(h.shared.borrow().settings.account("a").unwrap().color, orchid);
+    assert_eq!(file(&h)["accounts"][0]["color"], json!(orchid));
+    // IMAP: add an alias by hand, then it is a From choice.
+    click(&mut vcx, "account-row-i");
+    click(&mut vcx, "field-NewAlias--i--");
+    vcx.simulate_input("billing@imap.example");
+    vcx.simulate_keystrokes("enter");
+    assert!(h.shared.borrow().settings.account("i").unwrap().from_addresses().contains(&"billing@imap.example".to_string()));
+    assert!(has(&mut vcx, "from-1"));
+}
+
+#[gpui::test]
+fn prv_27_drag_b_above_a_sets_cmd1_and_default_from(cx: &mut TestAppContext) {
+    let h = setup(cx, "prv27", accounts);
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Accounts);
+    let from = vcx.debug_bounds("account-row-b").unwrap().center();
+    let to = vcx.debug_bounds("account-row-a").unwrap().center();
+    vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(from + gpui::point(px(0.), px(-4.)), MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    let s = h.shared.borrow().settings.clone();
+    assert_eq!(s.accounts[0].id, "b", "B dragged above A");
+    assert_eq!(s.shortcut_account(1).as_deref(), Some("b"));
+    assert_eq!(s.new_message_from().as_deref(), Some("b@b.example"));
+}
+
+#[gpui::test]
+fn prv_26_colour_change_updates_row_marker_and_persists(cx: &mut TestAppContext) {
+    let h = setup(cx, "prv26", accounts);
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Accounts);
+    assert_eq!(h.shared.borrow().settings.account("i").unwrap().color, 3, "third account, colour 3");
+    click(&mut vcx, "account-row-i");
+    let name = riffle_app::theme::tokens::ACCOUNT_COLORS[5].name;
+    click(&mut vcx, &format!("swatch-{name}"));
+    assert_eq!(h.shared.borrow().settings.account_colour_token("i"), Some("account.6"));
+    assert!(has(&mut vcx, "account-marker-i"));
+    let back = riffle_app::settings::Settings::load(&h.dir);
+    assert_eq!(back.account("i").unwrap().color, 6, "survives relaunch");
+}
+
+#[gpui::test]
+fn set_12_recording_shows_spotlight_conflict(cx: &mut TestAppContext) {
+    let h = setup(cx, "set12", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Keyboard);
+    click(&mut vcx, "field-ShortcutFilter");
+    vcx.simulate_input("riffle.star");
+    vcx.simulate_keystrokes("enter");
+    click(&mut vcx, "bind-riffle.star");
+    vcx.simulate_keystrokes("cmd-space");
+    assert!(has(&mut vcx, "conflict-riffle.star"), "conflict marker drawn");
+    let txt = std::fs::read_to_string(h.dir.join("keymap.json")).unwrap();
+    let v: Value = serde_json::from_str(&txt).unwrap();
+    assert_eq!(v.as_array().unwrap().iter().map(|g| g["bindings"].as_object().unwrap().len()).sum::<usize>(), 1);
+}
+
+#[gpui::test]
+fn set_23_menu_bar_toggle_disabled_when_keep_running_off(cx: &mut TestAppContext) {
+    let h = setup(cx, "set23", |_| {});
+    let (_sh, mut vcx) = open(cx);
+    click(&mut vcx, "ctl-general.keep_running");
+    assert!(!h.shared.borrow().settings.general.menu_bar_extra_shown());
+    click(&mut vcx, "ctl-general.menu_bar_extra"); // disabled: no effect
+    assert!(!h.shared.borrow().settings.general.menu_bar_extra);
+}
+
+fn msg(id: &str, list_id: Option<&str>, class: MailClass, days_ago: i64, now: i64) -> MailItem {
+    let m = Message {
+        id: MessageId::new(id),
+        thread_id: ThreadId::new(format!("t-{id}")),
+        account_id: AccountId::new("a"),
+        rfc822_id: None,
+        from: Address::new(None, "notifications@vercel.com"),
+        reply_to: vec![],
+        to: vec![],
+        cc: vec![],
+        subject: format!("Deploy {id}"),
+        snippet: String::new(),
+        date_ms: now - days_ago * 86_400_000,
+        labels: [Label::Inbox, Label::Class(class)].into_iter().collect(),
+        history_id: None,
+    };
+    let it = MailItem::new(m);
+    match list_id {
+        Some(l) => it.with_header("List-Id", l),
+        None => it,
+    }
+}
+
+#[gpui::test]
+fn agt_25_preview_button_lists_matches_and_saves_nothing(cx: &mut TestAppContext) {
+    let _h = setup(cx, "agt25", accounts);
+    let now = 1_800_000_000_000i64;
+    let cached = Rc::new(vec![msg("v1", Some("deploys <d.vercel.com>"), MailClass::Important, 1, now), msg("x", None, MailClass::Important, 1, now)]);
+    let c2 = cached.clone();
+    cx.update(|cx| sv::set_preview_source(cx, Rc::new(move |_| (Pipeline::shipped(), (*c2).clone(), now))));
+    let (h, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::InboxTriage);
+    click(&mut vcx, "rules-open");
+    click(&mut vcx, "field-RuleValue");
+    vcx.simulate_input("vercel");
+    click(&mut vcx, "rule-preview");
+    assert!(has(&mut vcx, "rule-preview-row-0"));
+    assert!(!has(&mut vcx, "rule-preview-row-1"));
+    let p = cx.update(|cx| h.read(cx).unwrap().preview.clone()).unwrap().unwrap();
+    assert_eq!(p.rows[0].current, "Important");
+    assert_eq!(p.rows[0].new, "Notifications");
+    assert_eq!(cached[0].message.labels, [Label::Inbox, Label::Class(MailClass::Important)].into_iter().collect(), "labels unchanged");
+}
+
+mod add_account {
+    use super::*;
+    use riffle_app::accounts::{self, Connector, Screen, Step};
+    use riffle_app::integration::engine::{Cmd, Integration};
+    use riffle_app::integration::runtime;
+    use riffle_sync::test_support::{MockGmail, MOCK_CLIENT_ID, MOCK_CLIENT_SECRET};
+    use riffle_sync::{BrowserOpener, GoogleOrigin, ManualClock, MemorySyncStore, SyncStore};
+    use std::sync::Arc;
+
+    /// The user's browser: signs in and clicks Allow on the mock's consent page.
+    struct Allow;
+
+    #[async_trait::async_trait]
+    impl BrowserOpener for Allow {
+        async fn open(&self, url: &url::Url) {
+            let c = reqwest::Client::builder().redirect(reqwest::redirect::Policy::limited(3)).build().unwrap();
+            let _ = c.get(url.clone()).send().await;
+        }
+    }
+
+    fn sheet(h: &WindowHandle<SettingsView>, vcx: &mut VisualTestContext) -> Option<Step> {
+        h.update(vcx, |v, _, _| v.adding.as_ref().map(|a| a.step.clone())).unwrap()
+    }
+
+    /// Settings › Accounts › +: picker tile, the provider's consent in the
+    /// browser, the one Confirm screen, then the first synced row in the main
+    /// window (REQ-PRV-29, REQ-USR-25, D126). Then the account's buttons reach
+    /// sync and compose, and − removes it.
+    #[gpui::test]
+    fn prv_29_usr_25_settings_plus_adds_a_google_account_through_one_confirm_screen(cx: &mut TestAppContext) {
+        let h = setup(cx, "add-account", |s| s.accounts.clear());
+        let mock = runtime::runtime().block_on(MockGmail::start());
+        mock.register_client(MOCK_CLIENT_ID, MOCK_CLIENT_SECRET);
+        let secrets: Arc<dyn riffle_core::SecretStore> = Arc::new(riffle_core::secret::MemorySecretStore::new());
+        riffle_sync::set_google_shared_client(secrets.as_ref(), MOCK_CLIENT_ID, MOCK_CLIENT_SECRET).unwrap();
+        accounts::install(Connector {
+            origin: GoogleOrigin::Local(mock.origin()),
+            secrets: secrets.clone(),
+            opener: Arc::new(Allow),
+            clock: ManualClock::new(1_765_400_000_000),
+            store: Arc::new(MemorySyncStore::new()) as Arc<dyn SyncStore>,
+            wipe: None,
+        });
+        let mut integ = Integration::new(riffle_triage::Triage::with_defaults());
+        runtime::install(integ.hub.clone());
+        let s3 = h.shared.clone();
+        let (main, mcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+        let _ = mcx;
+        let (sh, mut vcx) = open(cx);
+        pane(&mut vcx, Pane::Accounts);
+
+        // +: the picker, four tiles, only Google enabled.
+        click(&mut vcx, "account-add");
+        assert_eq!(sheet(&sh, &mut vcx), Some(Step::Picker));
+        click(&mut vcx, "add-tile-microsoft");
+        assert_eq!(sheet(&sh, &mut vcx), Some(Step::Picker), "Microsoft is coming later");
+        click(&mut vcx, "add-tile-gmail");
+        assert!(matches!(sheet(&sh, &mut vcx), Some(Step::Waiting { .. })), "the client is stored: straight to the browser");
+
+        // The provider's own screens run on the app's runtime; wait for the callback.
+        for _ in 0..500 {
+            if matches!(sheet(&sh, &mut vcx), Some(Step::Confirm(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            vcx.executor().advance_clock(Duration::from_millis(60));
+            vcx.run_until_parked();
+        }
+        let after = sh.update(&mut vcx, |v, _, _| v.adding.as_ref().unwrap().screens_after_consent()).unwrap();
+        assert_eq!(after, [Screen::Confirm], "exactly one Riffle screen after consent");
+        assert!(has(&mut vcx, "add-confirm-screen"));
+        click(&mut vcx, "add-swatch-Orchid");
+        click(&mut vcx, "add-ownership-client");
+        click(&mut vcx, "add-confirm");
+        assert!(sh.update(&mut vcx, |v, _, _| v.adding.is_none()).unwrap(), "the sheet closes on Confirm");
+        let account = riffle_core::AccountId::new("google-1");
+        let a = h.shared.borrow().settings.account("google-1").cloned().expect("in Settings");
+        assert_eq!((a.address.as_str(), a.ownership()), ("pat@example.com", Ownership::Client));
+        assert_eq!(file(&h)["accounts"][0]["address"], json!("pat@example.com"), "written to settings.json");
+
+        // Sync takes it; the first synced row reaches the main window.
+        let mut seen = 0;
+        for _ in 0..20 {
+            runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+            seen = runtime::mirror_if_changed(&integ.hub, &h.shared, seen);
+            if accounts::has_row(&h.shared.borrow().mailbox, &account) {
+                break;
+            }
+        }
+        assert!(main.read_with(&vcx, |v, _| v.model.rows().iter().any(|r| r.account == account)), "first synced row in the inbox");
+
+        // The account's buttons reach sync (and compose for send-as).
+        integ.hub.cmds.lock().unwrap().clear();
+        vcx.run_until_parked();
+        click(&mut vcx, "btn-Re-authenticate…");
+        click(&mut vcx, "btn-Full Resync…");
+        click(&mut vcx, "send-as-refresh");
+        let cmds = integ.hub.cmds.lock().unwrap().clone();
+        assert_eq!(cmds, [Cmd::Reauth(account.clone()), Cmd::FullResync(account.clone()), Cmd::RefreshSendAs(account.clone())]);
+        let before = mock.count("GET", "settings/sendAs");
+        runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+        assert!(mock.count("GET", "settings/sendAs") > before, "Refresh read sendAs");
+
+        // −, confirmed: gone from Settings, sync and the list.
+        click(&mut vcx, "account-remove");
+        assert!(has(&mut vcx, "remove-confirm"));
+        click(&mut vcx, "remove-confirm-button");
+        assert!(h.shared.borrow().settings.account("google-1").is_none());
+        runtime::runtime().block_on(integ.tick(1_765_400_000_000));
+        runtime::mirror_if_changed(&integ.hub, &h.shared, 0);
+        assert!(!integ.accounts.contains_key(&account));
+        assert!(!main.read_with(&vcx, |v, _| v.model.rows().iter().any(|r| r.account == account)));
+        runtime::uninstall();
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "messages": [
+    {
+      "id": "18c1a0000000a001",
+      "threadId": "18c1a0000000a001"
+    },
+    {
+      "id": "18c1a0000000a002",
+      "threadId": "18c1a0000000a002"
+    }
+  ],
+  "nextPageToken": "04512345678901234567",
+  "resultSizeEstimate": 8
+}

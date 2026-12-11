@@ -1,0 +1,578 @@
+//! The triage engine: ingesting synced mail through the pipeline, every
+//! triage action (optimistic, queued, undoable), the Screener decisions,
+//! snooze waking, bulk actions and the undo toast.
+
+use crate::model::{AccountInfo, Inbox, MessageKey, MessageMeta, ThreadKey};
+use crate::notify::{NotificationRequest, NotifyPolicy};
+use crate::counts::BadgeSource;
+use crate::queue::{DrainReport, LabelSink, OpQueue};
+use crate::screener::{Decision, ScreenerBook};
+use crate::snooze::{SnoozePreset, Snoozes};
+use crate::view::{AccountFilter, View};
+use riffle_core::undo::UNDO_CAPACITY;
+use riffle_core::{AccountId, Label, LabelDelta, MailClass, Message, MessageId, TriageAction, UndoEntry, UndoStack};
+use riffle_rules::{ClassifyContext, KeywordHit, KeywordList, MailItem, Pipeline, RuleAction, SenderKey};
+use std::collections::{HashMap, VecDeque};
+
+/// Settings the engine reads (12 Settings › Inbox & Triage, Notifications).
+#[derive(Clone, Debug)]
+pub struct TriageSettings {
+    /// The Undo key's label for toasts; 09 binds `riffle.undo` to `u`.
+    pub undo_key: String,
+    /// `inbox.undo_toast_secs`, at least 5 (REQ-TRI-26).
+    pub undo_toast_secs: u32,
+    /// `inbox.undo_depth`, at least 50 (REQ-TRI-25).
+    pub undo_depth: usize,
+    pub badge: BadgeSource,
+    pub notify: NotifyPolicy,
+    /// Local time offset from UTC in minutes, for snooze presets.
+    pub tz_offset_min: i32,
+}
+
+impl Default for TriageSettings {
+    fn default() -> Self {
+        TriageSettings {
+            undo_key: "U".into(),
+            undo_toast_secs: 5,
+            undo_depth: UNDO_CAPACITY,
+            badge: BadgeSource::default(),
+            notify: NotifyPolicy::default(),
+            tz_offset_min: 0,
+        }
+    }
+}
+
+/// The toast after an action or an undo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub text: String,
+    pub shown_at_ms: i64,
+    pub visible_ms: i64,
+}
+
+impl Toast {
+    pub fn visible_at(&self, now_ms: i64) -> bool {
+        now_ms >= self.shown_at_ms && now_ms < self.shown_at_ms + self.visible_ms
+    }
+}
+
+/// Local state an action changed beyond message labels, so undo can
+/// restore it exactly.
+#[derive(Clone, Debug, Default)]
+struct Extras {
+    overrides: Vec<(ThreadKey, Option<MailClass>)>,
+    memory: Vec<(AccountId, SenderKey, Option<MailClass>)>,
+    snoozes: Vec<(ThreadKey, Option<i64>)>,
+    decisions: Vec<(AccountId, SenderKey, Option<Decision>)>,
+    markers: Vec<(MessageKey, Vec<KeywordHit>)>,
+}
+
+/// core's single undo stack, plus the local extras of each triage entry,
+/// kept in lockstep.
+#[derive(Debug)]
+struct UndoLedger {
+    stack: UndoStack,
+    extras: VecDeque<Extras>,
+}
+
+impl UndoLedger {
+    fn new(depth: usize) -> Self {
+        UndoLedger { stack: UndoStack::with_capacity(depth.max(UNDO_CAPACITY)), extras: VecDeque::new() }
+    }
+    fn push(&mut self, e: UndoEntry, x: Extras) -> Option<UndoEntry> {
+        self.extras.push_back(x);
+        let evicted = self.stack.push(e);
+        if evicted.is_some() {
+            self.extras.pop_front();
+        }
+        evicted
+    }
+    fn pop(&mut self) -> Option<(UndoEntry, Extras)> {
+        let e = self.stack.pop()?;
+        Some((e, self.extras.pop_back().unwrap_or_default()))
+    }
+}
+
+/// What ingesting one message did.
+#[derive(Clone, Debug)]
+pub struct IngestOutcome {
+    pub key: ThreadKey,
+    pub class: MailClass,
+    /// The label change written for the new message (local view).
+    pub delta: LabelDelta,
+    pub screened: bool,
+    pub notification: Option<NotificationRequest>,
+}
+
+/// A pending "Mark all in view done" awaiting confirmation (REQ-TRI-27).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkAllConfirm {
+    pub view: View,
+    pub threads: Vec<ThreadKey>,
+    pub include_critical: bool,
+}
+
+impl MarkAllConfirm {
+    pub fn prompt(&self) -> String {
+        format!("Mark all {} threads in {} done?", self.threads.len(), self.view.name())
+    }
+}
+
+/// Persisted UI state and current selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiState {
+    pub view: View,
+    pub filter: AccountFilter,
+    pub selected: Option<ThreadKey>,
+    /// A thread is open in the reader.
+    pub reading: bool,
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        UiState { view: View::Important, filter: AccountFilter::All, selected: None, reading: false }
+    }
+}
+
+pub struct Triage {
+    pub inbox: Inbox,
+    pub pipeline: Pipeline,
+    pub keywords: KeywordList,
+    pub screener: ScreenerBook,
+    pub snoozes: Snoozes,
+    pub queue: OpQueue,
+    pub settings: TriageSettings,
+    pub ui: UiState,
+    /// Error banners raised by rejected provider changes.
+    pub banners: Vec<String>,
+    pub toast: Option<Toast>,
+    undo: UndoLedger,
+    pub(crate) pending_overrides: Vec<crate::state::ThreadOverride>,
+    pub(crate) pending_local: Vec<crate::state::LocalLabels>,
+}
+
+/// The provider half of a local delta: Local-only accounts keep every
+/// `riffle/*` label in the local store (REQ-TRI-47).
+pub fn provider_delta(d: &LabelDelta, local_only: bool) -> LabelDelta {
+    let mut p = d.provider_part(local_only);
+    if local_only {
+        let riffle = |l: &Label| l.name().starts_with("riffle/");
+        p.add.retain(|l| !riffle(l));
+        p.remove.retain(|l| !riffle(l));
+    }
+    p
+}
+
+impl Triage {
+    pub fn new(pipeline: Pipeline, keywords: KeywordList, settings: TriageSettings) -> Self {
+        let undo = UndoLedger::new(settings.undo_depth);
+        Triage {
+            inbox: Inbox::default(),
+            pipeline,
+            keywords,
+            screener: ScreenerBook::default(),
+            snoozes: Snoozes::default(),
+            queue: OpQueue::default(),
+            settings,
+            ui: UiState::default(),
+            banners: vec![],
+            toast: None,
+            undo,
+            pending_overrides: vec![],
+            pending_local: vec![],
+        }
+    }
+
+    /// Shipped packs and keywords, default settings.
+    pub fn with_defaults() -> Self {
+        Triage::new(Pipeline::shipped(), KeywordList::shipped(), TriageSettings::default())
+    }
+
+    pub fn add_account(&mut self, info: AccountInfo) {
+        self.inbox.add_account(info);
+    }
+
+    /// Remove an account and its mail from the model (Settings › Accounts › −).
+    pub fn remove_account(&mut self, id: &AccountId) -> Option<AccountInfo> {
+        self.inbox.remove_account(id)
+    }
+
+    fn local_only(&self, a: &AccountId) -> bool {
+        self.inbox.account(a).is_some_and(AccountInfo::local_only)
+    }
+
+    // ── Ingest ──────────────────────────────────────────────────────────
+
+    /// First connection (REQ-TRI-17, 36, 37): seed the Screener from the
+    /// account's history, then classify the mail already in the inbox
+    /// without ever screening it.
+    pub fn connect_account(&mut self, account: &AccountId, history: &[Message], existing_inbox: Vec<MailItem>, own: &[String], now_ms: i64) -> usize {
+        let seeded = self.screener.seed(account, history, own, now_ms);
+        for it in existing_inbox {
+            self.ingest_inner(it, now_ms, true);
+        }
+        seeded
+    }
+
+    /// A new message from sync. Classification completes before the
+    /// message enters the model (REQ-TRI-08).
+    pub fn ingest(&mut self, it: MailItem, now_ms: i64) -> IngestOutcome {
+        self.ingest_inner(it, now_ms, false)
+    }
+
+    fn ingest_inner(&mut self, mut it: MailItem, _now_ms: i64, existing: bool) -> IngestOutcome {
+        let acct = it.message.account_id.clone();
+        let key = ThreadKey { account: acct.clone(), thread: it.message.thread_id.clone() };
+        let info = self.inbox.account(&acct);
+        let screener_on = !existing && info.is_some_and(|i| i.account.screener_on);
+        let thread_override = self.inbox.thread(&key).and_then(|t| t.class_override);
+        let screened_in = self.screener.is_screened_in(&acct, &it);
+        let ctx = ClassifyContext { thread_override, screened_in, screener_on };
+        let c = self.pipeline.classify(&it, &ctx);
+
+        let first_time = self.screener.is_first_time(&acct, &it) && !self.pipeline.any_rule_matches(&it);
+        let mut add: Vec<Label> = vec![Label::Class(c.class)];
+        let mut remove: Vec<Label> = MailClass::ALL.into_iter().filter(|x| *x != c.class).map(Label::Class).collect();
+        let mut screened = false;
+        if it.message.in_inbox() && c.class != MailClass::Critical {
+            let thread_muted = self.inbox.any_label(&key, &Label::Muted);
+            if let Some((_, Decision::Out)) = self.screener.decision_for(&acct, &it) {
+                // Screened-out sender: out of the inbox at sync (REQ-TRI-19).
+                add.push(Label::ScreenedOut);
+                remove.push(Label::Inbox);
+            } else if thread_muted {
+                // Muted thread: new mail stays out unless Critical (REQ-TRI-23).
+                add.push(Label::Muted);
+                remove.push(Label::Inbox);
+            } else if screener_on && first_time && !c.stage.is_recognised() {
+                // First-time sender, decided at stages 6–8 (REQ-TRI-16, 35).
+                add.push(Label::Screener);
+                screened = true;
+            }
+        }
+        for a in &c.actions {
+            match a {
+                RuleAction::AddLabel { label } => add.push(Label::parse(label)),
+                RuleAction::Done => remove.push(Label::Inbox),
+                RuleAction::Star => add.push(Label::Starred),
+                RuleAction::Mute => {
+                    add.push(Label::Muted);
+                    remove.push(Label::Inbox);
+                }
+                RuleAction::Notify | RuleAction::Stop => {}
+            }
+        }
+        // Applying the same label to both sides: removal wins for INBOX.
+        add.retain(|l| !(l == &Label::Inbox && remove.contains(l)));
+        let delta = LabelDelta::effective(&it.message, &add, &remove);
+        delta.apply(&mut it.message.labels);
+
+        let possibly_critical = self.keywords.scan(&it, &c).unwrap_or_default();
+        let new_sender = c.class == MailClass::Critical && first_time;
+        let rule_notify = c.actions.contains(&RuleAction::Notify);
+        let meta = MessageMeta { sender_key: SenderKey::for_item(&it), classification: c.clone(), possibly_critical: possibly_critical.clone(), new_sender };
+        let notification = if existing || !it.message.in_inbox() {
+            None
+        } else {
+            self.settings.notify.decide(&acct, c.class, screened, !possibly_critical.is_empty(), rule_notify).map(|sound| NotificationRequest {
+                thread: key.clone(),
+                account: self.inbox.account(&acct).map(|a| a.short_name.clone()).unwrap_or_else(|| acct.0.clone()),
+                sender: it.message.from.name.clone().unwrap_or_else(|| it.message.from.email.clone()),
+                subject: it.message.subject.clone(),
+                sound,
+            })
+        };
+        let local_only = self.local_only(&acct);
+        let pd = provider_delta(&delta, local_only);
+        let thread_of: HashMap<MessageId, ThreadKey> = [(it.message.id.clone(), key.clone())].into_iter().collect();
+        self.queue.enqueue("Classify", vec![(acct.clone(), delta.clone())], vec![(acct, pd)], thread_of);
+        self.inbox.insert_classified(it.message, meta);
+        IngestOutcome { key, class: c.class, delta, screened, notification }
+    }
+
+    // ── Actions ─────────────────────────────────────────────────────────
+
+    fn toast_for(&mut self, text: String, now_ms: i64) -> Toast {
+        let t = Toast { text, shown_at_ms: now_ms, visible_ms: self.settings.undo_toast_secs.max(5) as i64 * 1000 };
+        self.toast = Some(t.clone());
+        t
+    }
+
+    /// Clear possibly-critical markers on a thread (REQ-TRI-40), recording
+    /// them for undo.
+    fn clear_markers(&mut self, k: &ThreadKey, x: &mut Extras) {
+        let ids: Vec<MessageId> = self.inbox.thread(k).map(|t| t.messages.clone()).unwrap_or_default();
+        for id in ids {
+            let mk = MessageKey { account: k.account.clone(), message: id };
+            if let Some(meta) = self.inbox.meta_mut(&mk) {
+                if !meta.possibly_critical.is_empty() {
+                    x.markers.push((mk, std::mem::take(&mut meta.possibly_critical)));
+                }
+            }
+        }
+    }
+
+    /// Apply planned deltas locally, push one undo entry, queue them.
+    fn commit(&mut self, action: TriageAction, deltas: Vec<(AccountId, LabelDelta)>, thread_of: HashMap<MessageId, ThreadKey>, x: Extras, label: &str) {
+        for (a, d) in &deltas {
+            self.inbox.apply_delta(a, d);
+        }
+        let provider: Vec<(AccountId, LabelDelta)> = deltas.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
+        self.queue.enqueue(label, deltas.clone(), provider, thread_of);
+        self.undo.push(UndoEntry::Triage { action, deltas }, x);
+    }
+
+    fn plan_threads(&self, action: &TriageAction, keys: &[ThreadKey]) -> (Vec<(AccountId, LabelDelta)>, HashMap<MessageId, ThreadKey>) {
+        let mut deltas = vec![];
+        let mut thread_of = HashMap::new();
+        for k in keys {
+            for d in action.plan(&self.inbox.thread_messages_cloned(k)) {
+                thread_of.insert(d.message.clone(), k.clone());
+                deltas.push((k.account.clone(), d));
+            }
+        }
+        (deltas, thread_of)
+    }
+
+    /// Run a triage action on threads. Applies at once, queues the provider
+    /// change, pushes one undo entry (one for a bulk action) and shows the
+    /// toast (REQ-TRI-24, 25, 26).
+    pub fn act(&mut self, action: TriageAction, keys: &[ThreadKey], now_ms: i64) -> Toast {
+        let mut x = Extras::default();
+        match &action {
+            TriageAction::Reclassify(c) => {
+                for k in keys {
+                    if let Some(t) = self.inbox.thread_mut(k) {
+                        x.overrides.push((k.clone(), t.class_override.replace(*c)));
+                    }
+                }
+            }
+            TriageAction::Snooze { until_ms } => {
+                for k in keys {
+                    x.snoozes.push((k.clone(), self.snoozes.set(k, Some(*until_ms))));
+                }
+            }
+            TriageAction::Unsnooze | TriageAction::MoveToInbox => {
+                for k in keys {
+                    x.snoozes.push((k.clone(), self.snoozes.set(k, None)));
+                }
+            }
+            _ => {}
+        }
+        if matches!(action, TriageAction::Done | TriageAction::DoneLabel | TriageAction::Reclassify(_) | TriageAction::ScreenIn | TriageAction::ScreenOut) {
+            for k in keys {
+                self.clear_markers(k, &mut x);
+            }
+        }
+        let (deltas, thread_of) = self.plan_threads(&action, keys);
+        let name = action.toast_name();
+        self.commit(action, deltas, thread_of, x, &name);
+        let n = keys.len();
+        let what = if n > 1 { format!("{name} · {n} threads") } else { name };
+        self.toast_for(format!("{what} · {} to undo", self.settings.undo_key), now_ms)
+    }
+
+    /// Reclassify… → class, optionally "Always for this sender"
+    /// (REQ-TRI-15): a stage-1 thread override, and with `always` a
+    /// stage-3 sender-memory entry for the sender or List-Id.
+    pub fn reclassify(&mut self, k: &ThreadKey, class: MailClass, always: bool, now_ms: i64) -> Toast {
+        let toast = self.act(TriageAction::Reclassify(class), std::slice::from_ref(k), now_ms);
+        if always {
+            if let Some(sender) = self.latest_sender_key(k) {
+                let prev = self.pipeline.memory.remember(&k.account, sender.clone(), class);
+                if let Some(x) = self.undo.extras.back_mut() {
+                    x.memory.push((k.account.clone(), sender, prev));
+                }
+            }
+        }
+        toast
+    }
+
+    fn latest_sender_key(&self, k: &ThreadKey) -> Option<SenderKey> {
+        let latest = self.inbox.latest_message(k)?;
+        self.inbox.meta(&MessageKey { account: k.account.clone(), message: latest.id.clone() }).map(|m| m.sender_key.clone())
+    }
+
+    /// Mark read / unread (REQ-TRI-46): an unread thread becomes read on
+    /// every message; a read thread gets `UNREAD` on its latest message.
+    pub fn toggle_read(&mut self, k: &ThreadKey, now_ms: i64) -> Toast {
+        let action = if self.inbox.is_unread(k) { TriageAction::MarkRead } else { TriageAction::MarkUnread };
+        self.act(action, std::slice::from_ref(k), now_ms)
+    }
+
+    pub fn snooze(&mut self, k: &ThreadKey, preset: SnoozePreset, now_ms: i64) -> Toast {
+        let until_ms = preset.due_ms(now_ms, self.settings.tz_offset_min);
+        self.act(TriageAction::Snooze { until_ms }, std::slice::from_ref(k), now_ms)
+    }
+
+    /// Return every snoozed thread that is due: `INBOX` back, `riffle/snoozed`
+    /// off, sorted to the top of its view. Called on a timer while Riffle
+    /// runs and at launch (REQ-TRI-21). Not an undoable user action.
+    pub fn wake_snoozed(&mut self, now_ms: i64) -> Vec<ThreadKey> {
+        let due = self.snoozes.due_at(now_ms);
+        for k in &due {
+            self.snoozes.set(k, None);
+            let (deltas, thread_of) = self.plan_threads(&TriageAction::Unsnooze, std::slice::from_ref(k));
+            for (a, d) in &deltas {
+                self.inbox.apply_delta(a, d);
+            }
+            let provider = deltas.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
+            self.queue.enqueue("Unsnooze", deltas, provider, thread_of);
+            if let Some(t) = self.inbox.thread_mut(k) {
+                t.resurfaced_ms = Some(now_ms);
+            }
+        }
+        due
+    }
+
+    /// Screener threads from `sender` on `account`.
+    pub fn waiting_from(&self, account: &AccountId, sender: &SenderKey) -> Vec<ThreadKey> {
+        self.inbox
+            .view_threads(&View::Screener, &AccountFilter::one(account.clone()))
+            .into_iter()
+            .filter(|k| self.inbox.meta_for_thread(k).iter().any(|(m, meta)| m.in_inbox() && &meta.sender_key == sender))
+            .collect()
+    }
+
+    /// Screen in (REQ-TRI-19): the sender's default class becomes `class`
+    /// (stage-3 memory, so later mail skips the Screener into that class),
+    /// and their waiting mail leaves the Screener for that class.
+    pub fn screen_in(&mut self, account: &AccountId, sender: &SenderKey, class: MailClass, now_ms: i64) -> Toast {
+        let keys = self.waiting_from(account, sender);
+        let mut x = Extras::default();
+        x.decisions.push((account.clone(), sender.clone(), self.screener.account_mut(account).set_decision(sender.clone(), Some(Decision::In { class }))));
+        x.memory.push((account.clone(), sender.clone(), self.pipeline.memory.remember(account, sender.clone(), class)));
+        for k in &keys {
+            self.clear_markers(k, &mut x);
+        }
+        // Screen in, then set the class, planned on the result of the first.
+        let mut deltas = vec![];
+        let mut thread_of = HashMap::new();
+        for k in &keys {
+            let mut msgs = self.inbox.thread_messages_cloned(k);
+            for action in [TriageAction::ScreenIn, TriageAction::Reclassify(class)] {
+                for d in action.plan(&msgs) {
+                    if let Some(m) = msgs.iter_mut().find(|m| m.id == d.message) {
+                        d.apply(&mut m.labels);
+                    }
+                    thread_of.insert(d.message.clone(), k.clone());
+                    deltas.push((k.account.clone(), d));
+                }
+            }
+        }
+        self.commit(TriageAction::ScreenIn, deltas, thread_of, x, "Screen in");
+        self.toast_for(format!("Screened in {} as {} · {} to undo", sender.describe(), class.short_name(), self.settings.undo_key), now_ms)
+    }
+
+    /// Screen out (REQ-TRI-19): `INBOX` off and `riffle/screened-out` on for
+    /// the sender's waiting mail now, and for their future mail at sync.
+    pub fn screen_out(&mut self, account: &AccountId, sender: &SenderKey, now_ms: i64) -> Toast {
+        let keys = self.waiting_from(account, sender);
+        let mut x = Extras::default();
+        x.decisions.push((account.clone(), sender.clone(), self.screener.account_mut(account).set_decision(sender.clone(), Some(Decision::Out))));
+        for k in &keys {
+            self.clear_markers(k, &mut x);
+        }
+        let (deltas, thread_of) = self.plan_threads(&TriageAction::ScreenOut, &keys);
+        self.commit(TriageAction::ScreenOut, deltas, thread_of, x, "Screen out");
+        self.toast_for(format!("Screened out {} · {} to undo", sender.describe(), self.settings.undo_key), now_ms)
+    }
+
+    /// Undo the most recent action (REQ-TRI-25). Returns the toast and, for
+    /// a non-triage entry (a held send, a discarded draft), the entry for
+    /// its owner to act on.
+    pub fn undo(&mut self, now_ms: i64) -> Option<(Toast, Option<UndoEntry>)> {
+        let (entry, x) = self.undo.pop()?;
+        let text = entry.describe();
+        if let UndoEntry::Triage { .. } = &entry {
+            let inverse = entry.inverse_deltas();
+            let mut thread_of = HashMap::new();
+            for (a, d) in &inverse {
+                self.inbox.apply_delta(a, d);
+                if let Some(m) = self.inbox.message(&MessageKey { account: a.clone(), message: d.message.clone() }) {
+                    thread_of.insert(d.message.clone(), ThreadKey { account: a.clone(), thread: m.thread_id.clone() });
+                }
+            }
+            let provider = inverse.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
+            self.queue.enqueue("Undo", inverse, provider, thread_of);
+            for (k, prev) in x.overrides.into_iter().rev() {
+                if let Some(t) = self.inbox.thread_mut(&k) {
+                    t.class_override = prev;
+                }
+            }
+            for (a, key, prev) in x.memory.into_iter().rev() {
+                match prev {
+                    Some(c) => self.pipeline.memory.remember(&a, key, c),
+                    None => self.pipeline.memory.forget(&a, &key),
+                };
+            }
+            for (k, prev) in x.snoozes.into_iter().rev() {
+                self.snoozes.set(&k, prev);
+            }
+            for (a, key, prev) in x.decisions.into_iter().rev() {
+                self.screener.account_mut(&a).set_decision(key, prev);
+            }
+            for (mk, hits) in x.markers {
+                if let Some(meta) = self.inbox.meta_mut(&mk) {
+                    meta.possibly_critical = hits;
+                }
+            }
+            return Some((self.toast_for(text, now_ms), None));
+        }
+        Some((self.toast_for(text, now_ms), Some(entry)))
+    }
+
+    /// Push a non-triage entry (a held send, a discarded draft) on the one
+    /// undo stack. Returns an evicted entry for its owner to finalise.
+    pub fn push_undo(&mut self, e: UndoEntry) -> Option<UndoEntry> {
+        self.undo.push(e, Extras::default())
+    }
+
+    pub fn undo_len(&self) -> usize {
+        self.undo.stack.len()
+    }
+
+    // ── Bulk ────────────────────────────────────────────────────────────
+
+    /// Step one of "Mark all in view done": the threads it would clear.
+    /// The Critical band is left out unless `include_critical`.
+    pub fn prepare_mark_all_done(&self, include_critical: bool) -> MarkAllConfirm {
+        let mut threads = self.inbox.view_threads(&self.ui.view, &self.ui.filter);
+        if include_critical && self.ui.view.is_inbox_view() {
+            threads.extend(self.inbox.critical_threads(&self.ui.filter));
+        }
+        MarkAllConfirm { view: self.ui.view.clone(), threads, include_critical }
+    }
+
+    /// Step two, after the user confirms.
+    pub fn confirm_mark_all_done(&mut self, c: MarkAllConfirm, now_ms: i64) -> Toast {
+        self.act(TriageAction::Done, &c.threads, now_ms)
+    }
+
+    // ── Provider ────────────────────────────────────────────────────────
+
+    /// Drain the queue; rejected changes are reverted locally and raise an
+    /// error banner (REQ-TRI-24).
+    pub fn sync_queue(&mut self, now_ms: i64, sink: &mut dyn LabelSink, max_calls: usize) -> DrainReport {
+        let r = self.queue.drain(now_ms, sink, max_calls);
+        for rej in &r.rejections {
+            for (a, d) in &rej.revert {
+                self.inbox.apply_delta(a, d);
+            }
+            self.banners.push(rej.banner());
+        }
+        r
+    }
+
+    /// The `riffle/state` record for an account (snooze due times and
+    /// Screener decisions as JSON), or `None` for a Local-only account,
+    /// which never gets one (REQ-TRI-47, D8, D16).
+    pub fn state_record(&self, account: &AccountId) -> Option<String> {
+        if self.local_only(account) {
+            return None;
+        }
+        let snoozes: Vec<(&ThreadKey, i64)> = self.snoozes.due.values().filter(|(k, _)| &k.account == account).map(|(k, d)| (k, *d)).collect();
+        let screener = self.screener.account(account).cloned().unwrap_or_default();
+        Some(serde_json::json!({ "snoozes": snoozes, "screener": screener }).to_string())
+    }
+}

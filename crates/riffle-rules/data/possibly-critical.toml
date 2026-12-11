@@ -1,0 +1,17 @@
+# Possibly-critical keyword scan (03 "Possibly critical", REQ-TRI-38).
+# Matched case-insensitively, as whole words, against the subject, the
+# plain-text body and attachment filenames of every non-critical inbox
+# message. Editable: Settings > Inbox & Triage > Possibly-critical keywords
+# (`inbox.possibly_critical_keywords`).
+keywords = [
+  "contract",
+  "agreement",
+  "invoice",
+  "overdue",
+  "final notice",
+  "signature",
+  "payment due",
+  "past due",
+  "legal notice",
+  "statement of work",
+]

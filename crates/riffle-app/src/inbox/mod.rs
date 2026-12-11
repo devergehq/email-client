@@ -1,0 +1,189 @@
+//! Inbox and triage views (TRI) over riffle_triage::Triage.
+//! Logic without GPUI lives here; drawing lives in `crate::views::inbox`.
+//! Owned by the inbox area worker: the shell does not edit this module.
+//!
+//! When the integration is running (`crate::integration::hub()` is set and
+//! has accounts), this area owns the triage loop: triage commands go to
+//! `riffle_triage::Triage` (optimistic, queued to sync's outbox, undoable),
+//! the result is mirrored into the shell's mailbox in the same call
+//! (REQ-USR-08), and the list is drawn from it. Without the integration the
+//! shell's own handling runs unchanged.
+
+pub mod present;
+
+use crate::areas::{Area, Slot};
+use crate::integration::engine::{key_for, Cmd, Hub};
+use crate::integration::mirror::mirror;
+use crate::state::mailbox::View;
+use crate::views::main::model::WindowModel;
+use crate::views::main::MainView;
+use gpui::{AnyElement, Context};
+use riffle_core::class::MailClass;
+use riffle_core::triage::TriageAction;
+use riffle_triage::{MessageKey, ThreadKey, Triage};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct InboxArea {}
+
+/// The view `riffle.go_to.other` opens from `from`: repeating it cycles
+/// Other › Notifications › Marketing (REQ-TRI-44).
+pub fn other_cycle(from: &View) -> View {
+    match from {
+        View::Other => View::Notifications,
+        View::Notifications => View::Marketing,
+        _ => View::Other,
+    }
+}
+
+fn class_of_cmd(cmd: &str) -> Option<MailClass> {
+    Some(match cmd {
+        "riffle.classify.critical" => MailClass::Critical,
+        "riffle.classify.important" => MailClass::Important,
+        "riffle.classify.notification" => MailClass::Notification,
+        "riffle.classify.marketing" => MailClass::Marketing,
+        _ => return None,
+    })
+}
+
+/// The running hub, if the integration has accounts.
+pub fn live_hub() -> Option<Arc<Hub>> {
+    let hub = crate::integration::hub()?;
+    let live = !hub.triage.lock().unwrap().inbox.accounts.is_empty();
+    live.then_some(hub)
+}
+
+fn now_ms(w: &WindowModel) -> i64 {
+    let n = w.shared.borrow().now_ms;
+    if n > 0 {
+        return n;
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn sender_of(t: &Triage, k: &ThreadKey) -> Option<riffle_rules::SenderKey> {
+    let m = t.inbox.latest_message(k)?;
+    t.inbox.meta(&MessageKey { account: k.account.clone(), message: m.id.clone() }).map(|x| x.sender_key.clone())
+}
+
+/// Run a triage command against the hub. Returns `None` when the command is
+/// not one of the triage loop's.
+pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) -> Option<bool> {
+    let now = now_ms(w);
+    let targets = w.targets();
+    let mut t = hub.triage.lock().unwrap();
+    let keys: Vec<ThreadKey> = targets.iter().filter_map(|id| key_for(&t, id)).collect();
+    const ON_THREADS: [&str; 12] = [
+        "riffle.done", "riffle.undone", "riffle.star", "riffle.mute", "riffle.toggle_read", "riffle.classify.critical",
+        "riffle.classify.important", "riffle.classify.notification", "riffle.classify.marketing", "riffle.classify.sender",
+        "riffle.screener.allow", "riffle.screener.block",
+    ];
+    if ON_THREADS.contains(&cmd) && keys.is_empty() {
+        return Some(true);
+    }
+    let toast = match cmd {
+        // E follows Settings › Inbox › Done does (REQ-SET-09).
+        "riffle.done" => {
+            let action = w.shared.borrow().settings.done_action();
+            Some(t.act(action, &keys, now))
+        }
+        "riffle.undone" => Some(t.act(TriageAction::MoveToInbox, &keys, now)),
+        "riffle.star" => Some(t.act(TriageAction::ToggleStar, &keys, now)),
+        "riffle.mute" => Some(t.act(TriageAction::Mute, &keys, now)),
+        "riffle.toggle_read" => {
+            let unread = keys.iter().any(|k| t.inbox.is_unread(k));
+            Some(t.act(if unread { TriageAction::MarkRead } else { TriageAction::MarkUnread }, &keys, now))
+        }
+        c if class_of_cmd(c).is_some() => {
+            let class = class_of_cmd(c).unwrap();
+            Some(t.act(TriageAction::Reclassify(class), &keys, now))
+        }
+        // "Always for this sender": this thread's class becomes the sender's
+        // or List-Id's default (stage 3, REQ-TRI-15).
+        "riffle.classify.sender" => match keys.first() {
+            Some(k) => {
+                let class = t.inbox.thread_class(k).unwrap_or(MailClass::Notification);
+                Some(t.reclassify(k, class, true, now))
+            }
+            None => None,
+        },
+        "riffle.screener.allow" | "riffle.screener.block" => {
+            let Some(k) = keys.first() else { return Some(true) };
+            let Some(sender) = sender_of(&t, k) else { return Some(true) };
+            if cmd.ends_with("allow") {
+                let class = arg.and_then(|a| MailClass::ALL.into_iter().find(|c| c.short_name().eq_ignore_ascii_case(a))).unwrap_or(MailClass::Important);
+                Some(t.screen_in(&k.account, &sender, class, now))
+            } else {
+                Some(t.screen_out(&k.account, &sender, now))
+            }
+        }
+        "riffle.undo" => t.undo(now).map(|(toast, _)| toast),
+        _ => return None,
+    };
+    drop(t);
+    if let Some(toast) = toast {
+        w.toast = Some(toast.text);
+    }
+    after_change(hub, w);
+    if !matches!(cmd, "riffle.undo") {
+        w.selection.clear();
+    }
+    Some(true)
+}
+
+/// Mirror the model into the window's mailbox, keep the cursor on a row
+/// (the next one after a removal), push the badge and wake the sync side.
+pub fn after_change(hub: &Hub, w: &mut WindowModel) {
+    mirror(hub, &mut w.shared.borrow_mut().mailbox);
+    let n = w.rows().len();
+    if w.cursor >= n {
+        w.cursor = n.saturating_sub(1);
+    }
+    hub.update_badge();
+    hub.bump();
+}
+
+/// `riffle.reauth_account` (REQ-PRV-10, REQ-USR-14): the account named by
+/// the banner, else the first that needs it, re-authenticates through
+/// `AccountSync::reauthenticate` on the sync side.
+pub fn reauth(hub: &Hub, w: &mut WindowModel, arg: Option<&str>) -> bool {
+    let account = {
+        let banner = w.banners().into_iter().find(|b| b.account.is_some() && b.critical).and_then(|b| b.account);
+        let s = w.shared.borrow();
+        arg.and_then(|a| s.mailbox.accounts.iter().find(|e| e.id().as_str() == a).map(|e| e.id().clone()))
+            .or(banner)
+            .or_else(|| s.mailbox.accounts.iter().find(|a| a.needs_reauth()).map(|a| a.id().clone()))
+    };
+    if let Some(a) = account {
+        hub.request(Cmd::Reauth(a));
+        hub.bump();
+    }
+    true
+}
+
+impl Area for InboxArea {
+    fn name(&self) -> &'static str {
+        "inbox"
+    }
+
+    fn run(&mut self, w: &mut WindowModel, cmd: &str, arg: Option<&str>) -> bool {
+        if cmd == "riffle.go_to.other" {
+            let next = other_cycle(&w.view);
+            w.go(next);
+            return true;
+        }
+        let Some(hub) = live_hub() else { return false };
+        if cmd == "riffle.reauth_account" {
+            return reauth(&hub, w, arg);
+        }
+        run_triage(&hub, w, cmd, arg).unwrap_or(false)
+    }
+
+    fn render(&self, slot: Slot, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
+        if slot != Slot::List || w.thread.is_some() {
+            return None;
+        }
+        live_hub()?;
+        Some(crate::views::inbox::list(w, cx))
+    }
+}

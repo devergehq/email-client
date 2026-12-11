@@ -1,0 +1,200 @@
+//! The reader view (RDR): message cards over riffle-render.
+//! Logic without GPUI lives here; drawing lives in `crate::views::reader`.
+//! Owned by the reader area worker: the shell does not edit this module.
+//!
+//! The email body is a Blitz bitmap painted inside GPUI's own scene
+//! (riffle-render, S1 spike), so the palette, shortcut overlay and context
+//! menus draw above it (REQ-RDR-07), and a click in the body never moves key
+//! focus off the window's root, so `J`, `K`, `E`, `H` and `⌘K` reach the
+//! keymap on the first press (REQ-RDR-06).
+
+pub mod source;
+pub mod state;
+
+use crate::areas::{Area, Slot};
+use crate::views::main::model::WindowModel;
+use crate::views::main::MainView;
+use gpui::{AnyElement, Context};
+use riffle_mime::raw::RawMode;
+use riffle_render::remote::RemoteChoice;
+use state::ReaderState;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+pub use source::{BodySource, MemorySource};
+pub use state::{shared, ReaderShared};
+
+/// Commands the reader handles itself.
+pub const METADATA: &str = "riffle.view.metadata";
+pub const RAW_SOURCE: &str = "riffle.view.raw_source";
+pub const LOAD_IMAGES: &str = "riffle.view.load_images";
+pub const ORIGINAL_COLOURS: &str = "riffle.view.original_colours";
+
+/// Parent of every session's "Open in browser" directory; wiped at launch.
+pub fn export_root() -> PathBuf {
+    std::env::temp_dir().join("riffle-open-in-browser")
+}
+
+/// Serialises changes to [`export_root`] within this process (the launch cleanup, and
+/// tests that seed a previous session's directory).
+#[doc(hidden)]
+pub fn export_root_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Change the app-wide reader collaborators (body source, policy, engine …).
+pub fn configure(f: impl FnOnce(&mut ReaderShared)) {
+    f(&mut shared().borrow_mut());
+}
+
+/// Delete this session's exports (on quit, REQ-RDR-32).
+pub fn quit_cleanup() {
+    let dir = shared().borrow().export_dir.clone();
+    let _ = riffle_render::export::wipe_session_dir(&dir);
+}
+
+pub struct ReaderArea {
+    pub state: Rc<RefCell<ReaderState>>,
+    pub(crate) images: Rc<RefCell<crate::views::reader::ImageCache>>,
+}
+
+impl Default for ReaderArea {
+    fn default() -> Self {
+        let state = Rc::new(RefCell::new(ReaderState::default()));
+        shared().borrow_mut().windows.push(Rc::downgrade(&state));
+        ReaderArea { state, images: Rc::default() }
+    }
+}
+
+/// The reader state of every open window, oldest first.
+pub fn states() -> Vec<Rc<RefCell<ReaderState>>> {
+    let sh = shared();
+    let mut s = sh.borrow_mut();
+    s.windows.retain(|w| w.strong_count() > 0);
+    s.windows.iter().filter_map(|w| w.upgrade()).collect()
+}
+
+impl ReaderArea {
+    /// This window's reader state (tests and the integration layer read it).
+    pub fn state(&self) -> Rc<RefCell<ReaderState>> {
+        self.state.clone()
+    }
+}
+
+impl Area for ReaderArea {
+    fn name(&self) -> &'static str {
+        "reader"
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn run(&mut self, w: &mut WindowModel, cmd: &str, _arg: Option<&str>) -> bool {
+        if w.focused_thread().is_none() {
+            return false;
+        }
+        let mut s = self.state.borrow_mut();
+        match cmd {
+            METADATA => {
+                s.metadata = !s.metadata;
+                true
+            }
+            RAW_SOURCE => {
+                s.toggle_raw();
+                true
+            }
+            LOAD_IMAGES => {
+                let i = s.focus;
+                s.choose(i, RemoteChoice::LoadOnce);
+                true
+            }
+            // The shell keeps the per-message toggle (`WindowModel::original`);
+            // the view re-renders from it.
+            ORIGINAL_COLOURS => false,
+            "riffle.escape" | "riffle.back" if s.raw.is_some() || s.confirm.is_some() || s.export_warning.is_some() => {
+                s.raw = None;
+                s.confirm = None;
+                s.export_warning = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn render(&self, slot: Slot, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
+        (slot == Slot::Reader).then(|| crate::views::reader::render(self, w, cx))
+    }
+}
+
+/// The metadata panel's "Classified as" line (REQ-USR-12): the class and
+/// the deciding source (rule, sender memory, header heuristic, detector or
+/// agent) from `MessageMeta.classification.reason`. Without the integration
+/// the shell's mailbox knows only the class label.
+pub fn classified_as(message: &riffle_core::ids::MessageId, shell_class: Option<riffle_core::class::MailClass>) -> Option<String> {
+    if let Some(hub) = crate::integration::hub() {
+        let t = hub.triage.lock().unwrap();
+        let accounts: Vec<riffle_core::ids::AccountId> = t.inbox.accounts.keys().cloned().collect();
+        for account in accounts {
+            let k = riffle_triage::MessageKey { account, message: message.clone() };
+            if let Some(m) = t.inbox.meta(&k) {
+                // A Reclassify on the thread (stage 1) decides over the
+                // message's pipeline verdict; say so in the pipeline's words.
+                let over = t
+                    .inbox
+                    .thread_keys()
+                    .find(|tk| tk.account == k.account && t.inbox.thread_messages(tk).iter().any(|x| x.id == *message))
+                    .and_then(|tk| t.inbox.thread(tk))
+                    .and_then(|th| th.class_override);
+                if let Some(c) = over {
+                    return Some(format!("Classified as {} · Reclassified by you as {}", c.short_name(), c.short_name()));
+                }
+                let c = &m.classification;
+                return Some(format!("Classified as {} · {}", c.class.short_name(), c.reason));
+            }
+        }
+    }
+    shell_class.map(|c| format!("Classified as {} · label riffle/class/{}", c.short_name(), c.short_name().to_lowercase()))
+}
+
+/// The raw view's two modes, for the toggle's label.
+pub fn raw_mode_label(m: RawMode) -> &'static str {
+    match m {
+        RawMode::Exact => "Exact",
+        RawMode::Decoded => "Decoded",
+    }
+}
+
+/// A provider thread arrived for a search result: keep it, and make every
+/// reader already showing that thread (with nothing to show) load it.
+pub fn remote_arrived(thread: riffle_core::ids::ThreadId, messages: Vec<riffle_core::mail::Message>, raw: Vec<(riffle_core::ids::AccountId, riffle_core::ids::MessageId, Vec<u8>)>) {
+    {
+        let sh = shared();
+        let mut s = sh.borrow_mut();
+        s.remote.fetching.remove(&thread);
+        for (a, id, bytes) in raw {
+            s.remote.raw.insert((a, id), bytes);
+        }
+        s.remote.threads.insert(thread.clone(), messages);
+    }
+    for st in states() {
+        let mut st = st.borrow_mut();
+        if st.thread.as_ref() == Some(&thread) && st.cards.is_empty() {
+            st.thread = None;
+        }
+    }
+}
+
+/// A provider fetch failed: a later open may try again.
+pub fn remote_failed(thread: &riffle_core::ids::ThreadId) {
+    shared().borrow_mut().remote.fetching.remove(thread);
+}
+
+/// Whether the reader holds, or is fetching, `thread` from a provider.
+pub fn remote_known(thread: &riffle_core::ids::ThreadId) -> bool {
+    let sh = shared();
+    let s = sh.borrow();
+    s.remote.threads.contains_key(thread) || s.remote.fetching.contains(thread)
+}
