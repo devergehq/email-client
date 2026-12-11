@@ -564,11 +564,8 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         s.keymap.bindings_for(crate::reader::METADATA).into_iter().next().map(|b| b.keys.display(s.keymap.platform)).unwrap_or_default()
     };
     let (sec, ter, val) = (t.hsla("text.secondary"), t.hsla("text.tertiary"), t.hsla("text.sender.read"));
+    let aria = format!("Metadata: {}", p.verdict_label());
     let mut d = div()
-        .id("metadata-panel")
-        .debug_selector(|| "metadata-panel".into())
-        .role(Role::Group)
-        .aria_label(format!("Metadata: {}", p.verdict_label()))
         .flex_none()
         .w_full()
         .flex()
@@ -577,9 +574,6 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         .px(px(t.metrics().reader_padding_x))
         .pt(px(16.))
         .pb(px(18.))
-        .bg(t.hsla("bg.sidebar"))
-        .border_t_1()
-        .border_color(t.hsla("border.subtle"))
         .child(
             div()
                 .flex()
@@ -595,7 +589,9 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
     let rows = p.auth_rows.clone().unwrap_or_else(|| p.local_only.clone());
     // One row, clipped at the pane's edge as the frame draws it; each badge
     // carries its full result in its accessibility label.
-    let mut badges = div().w_full().flex().gap(px(8.)).overflow_hidden();
+    // The badges run on to the panel's edge and are clipped there, as in the
+    // design frame (D137).
+    let mut badges = div().mr(px(-t.metrics().reader_padding_x)).flex().gap(px(8.)).overflow_hidden();
     for (k, r) in rows.iter().enumerate() {
         let method = format!("{:?}", r.method).to_uppercase();
         let mut short = format!("{method} {}", r.provider.label());
@@ -699,6 +695,7 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         let group: SharedString = format!("meta-row-{key}").into();
         let mut row = div()
             .group(group.clone())
+            .relative()
             .w_full()
             .flex()
             .items_start()
@@ -706,9 +703,13 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
             .when(highlighted, |e| e.bg(t.hsla("bg.warning.tint")))
             .child(div().w(px(96.)).flex_none().child(tx(key.to_string(), 12., 16., 400., ter, true)))
             .child(div().flex_1().min_w_0().child(value));
+        // Copy buttons float over the row's right end on hover and take no
+        // width, so values wrap where the design frame wraps them (D137).
+        let mut tools = div().absolute().top_0().right_0().flex().gap(px(4.)).pl(px(6.)).bg(t.hsla("bg.sidebar"));
+        let any = !copies.is_empty();
         for (k, lab, copy) in copies {
             let g = group.clone();
-            row = row.child(
+            tools = tools.child(
                 div()
                     .id(("copy-field", k))
                     .debug_selector(move || format!("copy-{lab}"))
@@ -724,6 +725,9 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
                     })),
             );
         }
+        if any {
+            row = row.child(tools.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)));
+        }
         row.into_any_element()
     };
     let mut grid = div().w_full().flex().flex_col().gap(px(6.));
@@ -734,7 +738,10 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
             continue;
         }
         let colour = if f.highlighted { t.hsla("warning.text") } else { val };
-        let v = tx(f.display.clone(), 12., 16., 400., colour, true).into_any_element();
+        // Return-Path reads as the bare address, as in the design frame; the
+        // copy button still copies the header as received (D137).
+        let shown = if f.label == "Return-Path" { f.display.trim_start_matches('<').trim_end_matches('>').to_string() } else { f.display.clone() };
+        let v = tx(shown, 12., 16., 400., colour, true).into_any_element();
         grid = grid.child(grid_row(f.label, v, vec![(k, f.label, f.copy.clone())], f.highlighted, cx));
         k += 1;
     }
@@ -789,8 +796,27 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
     if let Some(line) = msg_id.and_then(|id| crate::reader::classified_as(&id, class)) {
         d = d.child(div().id("classified-as").debug_selector(|| "classified-as".into()).role(Role::Label).aria_label(line.clone()).child(tx(line, 12., 16., 400., sec, false)));
     }
-    d.into_any_element()
+    // The design frame docks the panel at 210 pt, its grid ending at Thread;
+    // anything below (the Classified as line, extra provider fields) scrolls
+    // (D137).
+    div()
+        .id("metadata-panel")
+        .debug_selector(|| "metadata-panel".into())
+        .role(Role::Group)
+        .aria_label(aria)
+        .flex_none()
+        .w_full()
+        .max_h(px(METADATA_PANEL_H))
+        .overflow_y_scroll()
+        .bg(t.hsla("bg.sidebar"))
+        .border_t_1()
+        .border_color(t.hsla("border.subtle"))
+        .child(d)
+        .into_any_element()
 }
+
+/// The metadata panel's docked height in the inbox design frame.
+const METADATA_PANEL_H: f32 = 210.;
 
 fn raw_view(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElement {
     let s = area.state.borrow();

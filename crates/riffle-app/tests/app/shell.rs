@@ -210,7 +210,7 @@ fn tri_28_sidebar_counts_from_live_hub_and_done_updates_in_one_frame(cx: &mut Te
 /// the same split: band rows count only against Inbox.
 #[test]
 fn tri_28_sidebar_counts_from_shell_mailbox_without_integration() {
-    let mut b = three();
+    let mut b = three().saved_search("Invoices");
     for i in 0..2 {
         b = b.thread("dev", &format!("c{i}"), "Google", "Alert", MailClass::Critical, &[]);
     }

@@ -623,10 +623,11 @@ impl WindowModel {
             };
             out.push((label, Some(v)));
         }
-        if s.mailbox.mcp_enabled {
-            out.push(("Agent Drafts".into(), Some(View::AgentDrafts)));
+        // Agent drafts is a tab over the list, not a sidebar row; Searches
+        // appears only once a search is saved (D136).
+        if !s.mailbox.saved_searches.is_empty() {
+            out.push(("Searches".into(), None));
         }
-        out.push(("Searches".into(), None));
         for q in &s.mailbox.saved_searches {
             out.push((q.clone(), Some(View::Search(q.clone()))));
         }

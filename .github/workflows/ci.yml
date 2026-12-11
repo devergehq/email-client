@@ -8,7 +8,9 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    # The default branch is master: its runs save the cache every PR restores
+    # (a PR's own cache is scoped to that PR and never shared).
+    branches: [master]
 
 # A newer push to the same branch cancels the run it supersedes.
 concurrency:

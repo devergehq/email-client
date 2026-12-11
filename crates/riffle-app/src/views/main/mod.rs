@@ -434,7 +434,7 @@ impl MainView {
         let ui = t.font("font.ui").family;
         let mono = t.font("font.mono");
         let text = |s: String, color: Hsla, size: f32, weight: f32| div().font_family(ui).text_size(px(size)).line_height(px((size * 1.21).round())).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
-        let heading = |s: &str| div().pl(px(if rail { 0.0 } else { 0.0 })).pb(px(8.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0)).into_any_element();
+        let heading = |s: &str| div().pb(px(10.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0)).into_any_element();
         if !rail {
             // Brand row: app name and what is left to triage in the inbox.
             let left = counts.first().cloned().flatten().unwrap_or_else(|| "0".into());
@@ -581,7 +581,7 @@ impl MainView {
                     row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0)));
                 }
                 if let Some(k) = key {
-                    row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(k));
+                    row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).line_height(px(16.)).text_color(h(t, "text.tertiary")).child(k));
                 }
             }
             row = row.on_click(cx.listener(move |this, _, window, cx| {
