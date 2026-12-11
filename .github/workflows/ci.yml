@@ -1,4 +1,6 @@
-# Riffle CI (14-platform-architecture). Required checks on `main`: macos, windows, linux-stub.
+# Riffle CI (14-platform-architecture). Required checks on `master`: macos, linux-stub.
+# Riffle is macOS-only for now (D131): no Windows job. The macos job's tests still
+# type-check every non-UI crate for x86_64-pc-windows-msvc (REQ-PLT-02).
 # Never-send graph (REQ-PLT-24) and dependency rules run inside `cargo test` (riffle-mcp
 # tests/never_send.rs), so every job that runs the tests enforces them.
 name: ci
@@ -40,23 +42,6 @@ jobs:
         run: cargo test --workspace --no-fail-fast
       - name: M1 evidence gate
         run: bash scripts/m1-check.sh
-
-  # REQ-PLT-02: Windows is not shipped in v1, but every pull request builds the whole workspace
-  # for x86_64-pc-windows-msvc and runs the tests of all non-UI crates on Windows.
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Toolchain (rust-toolchain.toml)
-        run: rustup show
-      - name: Cache cargo registry and target
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-      - name: Build
-        run: cargo build --workspace --features riffle-store/windows-sqlcipher
-      - name: Test non-UI crates
-        run: cargo test --workspace --exclude riffle-app --features riffle-store/windows-sqlcipher --no-fail-fast
 
   # REQ-PLT-03: riffle-mcp's tests run against the stub PlatformServices on Linux.
   linux-stub:

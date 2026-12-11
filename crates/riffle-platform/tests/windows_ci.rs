@@ -28,25 +28,21 @@ fn job<'a>(workflow: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn plt_02_ci_has_windows_job_building_workspace_and_testing_non_ui_crates() {
+fn plt_02_ci_is_macos_with_windows_type_check_and_no_windows_job() {
     let wf = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
     assert!(wf.contains("pull_request"), "runs on every pull request");
-    let windows = job(&wf, "windows");
-    assert!(windows.iter().any(|l| l.trim() == "runs-on: windows-latest"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace --features riffle-store/windows-sqlcipher"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app --features riffle-store/windows-sqlcipher --no-fail-fast"), "{windows:?}");
+    // macOS-only for now (D131): no Windows job; the macos job runs the
+    // workspace tests, which include the Windows type-check below.
+    assert!(job(&wf, "windows").is_empty(), "no windows job");
+    let macos = job(&wf, "macos");
+    assert!(macos.iter().any(|l| l.trim() == "runs-on: macos-15"), "{macos:?}");
+    assert!(macos.iter().any(|l| l.trim() == "run: cargo test --workspace --no-fail-fast"), "{macos:?}");
     let linux = job(&wf, "linux-stub");
     assert!(linux.iter().any(|l| l.contains("cargo test -p riffle-mcp")), "{linux:?}");
 }
 
 #[test]
 fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
-    // This test proves the cross-check from a Mac. On a Windows host the CI
-    // job's own native `cargo build --workspace` already compiles every crate
-    // for this target, so repeating it here would only cost minutes.
-    if cfg!(windows) {
-        return;
-    }
     let root = root();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(&root).output().unwrap();
     let sysroot = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim());
@@ -59,9 +55,7 @@ fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
             "check", "--workspace", "--exclude", "riffle-app", "--all-targets",
             "--target", "x86_64-pc-windows-msvc", "--offline", "--quiet",
         ])
-        // On a Windows host a short target dir keeps stylo's build script
-        // under MAX_PATH; on the Mac it lives inside target/.
-        .env("CARGO_TARGET_DIR", if cfg!(windows) { std::env::temp_dir().join("rwc") } else { root.join("target/windows-check") })
+        .env("CARGO_TARGET_DIR", root.join("target/windows-check"))
         .current_dir(&root)
         .output()
         .unwrap();
