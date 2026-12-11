@@ -36,7 +36,12 @@ fn plt_02_ci_is_macos_with_windows_type_check_and_no_windows_job() {
     assert!(job(&wf, "windows").is_empty(), "no windows job");
     let macos = job(&wf, "macos");
     assert!(macos.iter().any(|l| l.trim() == "runs-on: macos-15"), "{macos:?}");
-    assert!(macos.iter().any(|l| l.trim() == "run: cargo test --workspace --no-fail-fast"), "{macos:?}");
+    // The macos job runs the workspace tests through the M1 gate (DEV-1476), which
+    // runs `cargo test --workspace --no-fail-fast`, and fails unless the gate passes.
+    assert!(macos.iter().any(|l| l.trim() == "bash scripts/m1-check.sh | tee \"$RUNNER_TEMP/m1.txt\""), "{macos:?}");
+    assert!(macos.iter().any(|l| l.trim() == "grep -q 'RESULT=PASS' \"$RUNNER_TEMP/m1.txt\""), "{macos:?}");
+    let gate = std::fs::read_to_string(root().join("scripts/m1-check.sh")).unwrap();
+    assert!(gate.contains("cargo test --workspace --no-fail-fast"), "the M1 gate runs the workspace tests");
     let linux = job(&wf, "linux-stub");
     assert!(linux.iter().any(|l| l.contains("cargo test -p riffle-mcp")), "{linux:?}");
 }
