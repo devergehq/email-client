@@ -341,6 +341,10 @@ impl Mailbox {
     pub fn in_inbox(&self, id: &ThreadId) -> bool {
         self.has(id, &Label::Inbox)
     }
+    /// Gmail's own Important label (the reader's "Important" chip, D134).
+    pub fn is_important(&self, id: &ThreadId) -> bool {
+        self.has(id, &Label::Important)
+    }
     pub fn is_starred(&self, id: &ThreadId) -> bool {
         self.has(id, &Label::Starred)
     }

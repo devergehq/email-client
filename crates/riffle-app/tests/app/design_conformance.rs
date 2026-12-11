@@ -2,6 +2,11 @@
 //! against the bounds exported from the .pen frame
 //! (docs/design/tree/window-unified-inbox-light.bounds.json). Run with
 //! `--nocapture` for the full table. A mismatch beyond 2 pt fails.
+//!
+//! The test platform shapes text with its own metrics, not Core Text, so an
+//! element whose size or place follows wrapped text is checked only on the
+//! edges text cannot move (the third column: x, y, w, h, and b for the
+//! bottom edge). `scripts/design-diff.sh` checks those pixels in the real app.
 
 use gpui::{px, size, TestAppContext};
 use riffle_app::app;
@@ -14,20 +19,25 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 /// Design element name → the app's debug selector, for the inbox frame.
-const MAP: &[(&str, &str)] = &[
-    ("Titlebar", "toolbar"),
-    ("Toolbar Search", "search"),
-    ("Sidebar", "sidebar"),
-    ("Brand Row", "sidebar-brand"),
-    ("Message List", "list"),
-    ("List Header", "list-header"),
-    ("Critical Band", "critical-band"),
-    ("Row 1", "row-0"),
-    ("Row 2", "row-1"),
-    ("Account Dot 1", "row-dot-0"),
-    ("List Footer", "list-footer"),
-    ("Reading Pane", "reader"),
-    ("Shortcut Bar", "footer"),
+const MAP: &[(&str, &str, &str)] = &[
+    ("Titlebar", "toolbar", "xywh"),
+    ("Toolbar Search", "search", "xywh"),
+    ("Sidebar", "sidebar", "xywh"),
+    ("Brand Row", "sidebar-brand", "xywh"),
+    ("Message List", "list", "xywh"),
+    ("List Header", "list-header", "xywh"),
+    ("Critical Band", "critical-band", "xywh"),
+    ("Row 1", "row-0", "xywh"),
+    ("Row 2", "row-1", "xywh"),
+    ("Account Dot 1", "row-dot-0", "xywh"),
+    ("List Footer", "list-footer", "xywh"),
+    ("Reading Pane", "reader", "xywh"),
+    ("Message Chips", "reader-chips", "xyh"),
+    ("Message Subject", "reader-subject", "xywh"),
+    ("From Row", "reader-from-0", "xywh"),
+    ("Attachment", "attachment-0-0", "xh"),
+    ("Metadata Panel", "metadata-panel", "xwb"),
+    ("Shortcut Bar", "footer", "xywh"),
 ];
 
 /// Tolerance in points for x, y, width and height.
@@ -52,6 +62,7 @@ fn app_design_inbox_frame_elements_within_2pt(cx: &mut TestAppContext) {
     s.now_ms = riffle_app::design_capture::NOW;
     s.tz_offset_min = riffle_app::design_capture::TZ;
     let shared: SharedRef = Rc::new(RefCell::new(s));
+    riffle_app::design_capture::configure_reader();
     let s2 = shared.clone();
     cx.update(|cx| app::init(cx, s2));
     let s3 = shared.clone();
@@ -62,17 +73,21 @@ fn app_design_inbox_frame_elements_within_2pt(cx: &mut TestAppContext) {
     });
     vcx.simulate_resize(size(px(1440.), px(944.)));
     vcx.run_until_parked();
+    riffle_app::design_capture::show_metadata();
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
     let design = design();
     let mut bad = Vec::new();
     println!("{:<16} {:<14} {:>26} {:>26}", "design", "selector", "design x,y,w,h", "app x,y,w,h");
-    for (name, sel) in MAP {
+    for (name, sel, mask) in MAP {
         let d = design.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("{name} not in the frame export")).1;
         let Some(b) = vcx.debug_bounds(sel) else {
             bad.push(format!("{name}: `{sel}` not drawn"));
             continue;
         };
         let a = [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)];
-        let off = d.iter().zip(a.iter()).any(|(x, y)| (x - y).abs() > TOL);
+        let dims = [('x', d[0], a[0]), ('y', d[1], a[1]), ('w', d[2], a[2]), ('h', d[3], a[3]), ('b', d[1] + d[3], a[1] + a[3])];
+        let off = dims.iter().any(|(k, x, y)| mask.contains(*k) && (x - y).abs() > TOL);
         println!("{:<16} {:<14} {:>26} {:>26}{}", name, sel, format!("{:?}", d), format!("{:?}", a.map(|v| v.round())), if off { "  <-- off" } else { "" });
         if off {
             bad.push(format!("{name} ({sel}): design {d:?}, app {:?}", a.map(|v| v.round())));

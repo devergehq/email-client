@@ -29,6 +29,8 @@ pub const STATIC_TOKENS: &[ColorToken] = &[
     t("bg.badge", 0xEDEDF0, 0x2E2E32),
     t("border.subtle", 0xE5E5EA, 0x2C2C2F),
     t("border.strong", 0x86868C, 0x77777E),
+    // The metadata panel's pass badges (D134).
+    t("border.success", 0xBFE5CF, 0x24563A),
     t("danger.fill", 0xC0291D, 0xC4352A),
     t("text.primary", 0x1D1D1F, 0xF2F2F4),
     t("text.secondary", 0x5F5F66, 0xA8A8AF),

@@ -45,12 +45,34 @@ pub fn list_time(ms: i64, now_ms: i64, tz_min: i32) -> String {
     }
 }
 
+/// The time on the reader's "to … · 9:41 am" line: the clock time with
+/// am/pm today, else the list's day label before it ("Yesterday, 4:10 pm").
+pub fn reader_time(ms: i64, now_ms: i64, tz_min: i32) -> String {
+    let (day, in_day) = local_days(ms, tz_min);
+    let (today, _) = local_days(now_ms, tz_min);
+    let mins = in_day / 60_000;
+    let h = mins / 60;
+    let clock = format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, mins % 60, if h < 12 { "am" } else { "pm" });
+    if day == today {
+        clock
+    } else {
+        format!("{}, {clock}", list_time(ms, now_ms, tz_min))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     // 2026-12-11 09:41 at UTC+11 is 2026-12-10 22:41 UTC.
     const NOW: i64 = 1_796_942_460_000;
     const AEDT: i32 = 660;
+
+    #[test]
+    fn reader_time_today_and_earlier() {
+        assert_eq!(reader_time(NOW, NOW, AEDT), "9:41 am");
+        assert_eq!(reader_time(NOW + 4 * 3_600_000, NOW, AEDT), "1:41 pm");
+        assert_eq!(reader_time(NOW - 10 * 3_600_000, NOW, AEDT), "Yesterday, 11:41 pm");
+    }
 
     #[test]
     fn today_yesterday_weekday_date() {

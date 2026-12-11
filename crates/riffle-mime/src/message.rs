@@ -129,3 +129,11 @@ impl ParsedMessage {
         self.html_bodies.first().map(|h| crate::text::html_to_text(h))
     }
 }
+
+/// The message's attachments: file name and decoded size in bytes.
+pub fn attachments(raw: &[u8]) -> Vec<(String, usize)> {
+    MessageParser::new()
+        .parse(raw)
+        .map(|m| m.attachments().map(|p| (p.attachment_name().unwrap_or("attachment").to_string(), p.decoded_len())).collect())
+        .unwrap_or_default()
+}

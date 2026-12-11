@@ -58,7 +58,7 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .account("personal", "Personal", "patrick@personal.example")
         .account("deverge", "Deverge", "patrick@deverge.example")
         .account("client", "Client", "patrick@client.example")
-        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[riffle_core::label::Label::Starred])
+        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[riffle_core::label::Label::Starred, riffle_core::label::Label::Important])
         .snippet("t-harbour", "Both parties have signed except Deverge. Please countersign by Friday 5pm AEDT.")
         .from_addr("t-harbour", "contracts@harbourlegal.example")
         .at("t-harbour", t(0))
@@ -93,16 +93,65 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .build()
 }
 
+/// Harbour Legal's message as the frame's reader shows it: the body, the
+/// signed PDF (412 KB) and the headers the metadata panel parses.
+pub fn harbour_raw() -> Vec<u8> {
+    // Headers and body up to the PDF part, kept as a raw message (and out of
+    // the .rs sources, which may not name the boundary host, REQ-PRV-38).
+    let head: &[u8] = include_bytes!("../fixtures/harbour-legal.eml");
+    let mut raw = head.to_vec();
+    // 412 KB of filler lines standing in for the PDF.
+    let line = [b'x'; 76];
+    while raw.len() - head.len() < 412 * 1024 - 77 {
+        raw.extend_from_slice(&line);
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend_from_slice(b"\r\n--b1--\r\n");
+    raw
+}
+
+/// Point the reader at the frame's message: its raw source, Gmail's facts
+/// and a local re-verification that agrees with the provider.
+pub fn configure_reader() {
+    use riffle_mime::authres::AuthStatus;
+    use riffle_mime::localauth::{LocalAuthResult, LocalDkim};
+    let id = riffle_core::ids::MessageId::new("t-harbour-m1");
+    let mut src = crate::reader::MemorySource::default();
+    src.insert(id.clone(), harbour_raw());
+    src.facts.insert(
+        id.clone(),
+        riffle_mime::metadata::ProviderFacts { labels: vec!["INBOX".into(), "IMPORTANT".into(), "STARRED".into()], thread_id: Some("18c4f2a9e1".into()), ..Default::default() },
+    );
+    src.local.insert(
+        id,
+        LocalAuthResult { dkim: vec![LocalDkim { domain: "harbourlegal.example".into(), selector: "hl1".into(), status: AuthStatus::Pass }], dmarc: Some(AuthStatus::Pass), dmarc_domain: Some("harbourlegal.example".into()) },
+    );
+    crate::reader::configure(|s| s.source = Box::new(src));
+}
+
+/// Open the metadata panel in every reader, as the frame draws it.
+pub fn show_metadata() {
+    for s in crate::reader::states() {
+        s.borrow_mut().metadata = true;
+    }
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
     model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
     // The frame shows the Important tab of the inbox.
     model.view = crate::state::mailbox::View::Important;
+    configure_reader();
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_millis(2500)).await;
+        cx.background_executor().timer(Duration::from_millis(1000)).await;
+        let _ = cx.update(|cx| {
+            show_metadata();
+            cx.refresh_windows();
+        });
+        cx.background_executor().timer(Duration::from_millis(1500)).await;
         let _ = cx.update(|cx| {
             let n = riffle_platform::capture::own_window_numbers();
             let r = match n.first() {

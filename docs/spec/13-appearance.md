@@ -61,6 +61,7 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 | `focus.ring` | from the accent set (`ring`) | from the accent set (`ring`) | non-text | 2 pt keyboard focus ring |
 | `unread.dot` | from the accent set (`ring`) | from the accent set (`ring`) | non-text | Unread dot |
 | `border.strong` | `#86868C` | `#77777E` | non-text | Input outlines |
+| `border.success` | `#BFE5CF` | `#24563A` | non-text | Outline of a passing auth badge in the metadata panel (D134) |
 | `account.*` | see Account colours | see Account colours | non-text | Account dot and bar |
 
 Composite tokens that 10 and 03 name:
@@ -206,7 +207,7 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Riffle Blue, and Orang
 | `font.list.snippet` | same | same | 12 / 15 / 400, `text.secondary` (D133) |
 | `font.list.meta` | same, tabular numerals | same | 11 / 14 / 400, `text.tertiary` |
 | `font.reader.body` | System UI, or New York if "Serif reader" is on | Segoe UI Variable / Georgia | 14 / 22 / 400 |
-| `font.reader.subject` | same | same | 20 / 26 / 600 |
+| `font.reader.subject` | same | same | 22 / 27 / 600 (D134) |
 | `font.mono` | JetBrains Mono, bundled, falling back to Menlo | JetBrains Mono, falling back to Consolas | 12 / 18 / 400 (headers, raw source, Message-ID) |
 | `font.footer` | same as `font.ui` | same | 11 / 14 / 400 |
 
@@ -227,8 +228,8 @@ Values at the 13 pt base; each scales by `f` except `toolbar.height`.
 | `list.row.padding.x` | 12 | 16 | 20 |
 | `sidebar.row.height` | 24 | 28 | 32 |
 | `toolbar.height` | 44 (fixed) | 44 (fixed) | 44 (fixed) |
-| `footer.height` | 24 | 28 | 28 |
-| `reader.padding.x` | 24 | 32 | 40 |
+| `footer.height` | 24 | 37 | 37 (D133) |
+| `reader.padding.x` | 24 | 40 | 48 (D134) |
 | Snippet lines | 0 (inline after subject) | 1 | 2 |
 
 Example at 18 pt (`f` = 1.385): Comfortable rows are 109 pt, Compact 44 pt, Roomy 136 pt; the Comfortable subject is 18 / 22 pt and the snippet 17 / 21 pt, so the two lines take 43 pt inside a 109 pt row.
