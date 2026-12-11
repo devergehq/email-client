@@ -82,6 +82,34 @@ impl Builder {
         self
     }
 
+    /// Set the latest message's preview line.
+    pub fn snippet(mut self, thread: &str, text: &str) -> Self {
+        if let Some(m) = self.mb.messages.values_mut().find(|m| m.thread_id.as_str() == thread) {
+            m.snippet = text.to_string();
+        }
+        self
+    }
+
+    /// Set the thread's date (Unix ms) on its message and the thread.
+    pub fn at(mut self, thread: &str, ms: i64) -> Self {
+        if let Some(m) = self.mb.messages.values_mut().find(|m| m.thread_id.as_str() == thread) {
+            m.date_ms = ms;
+        }
+        if let Some(t) = self.mb.threads.iter_mut().find(|t| t.id.as_str() == thread) {
+            t.last_date_ms = ms;
+        }
+        self
+    }
+
+    /// Set the sender's address.
+    pub fn from_addr(mut self, thread: &str, addr: &str) -> Self {
+        if let Some(m) = self.mb.messages.values_mut().find(|m| m.thread_id.as_str() == thread) {
+            let name = m.from.name.clone();
+            m.from = Address::new(name.as_deref(), addr);
+        }
+        self
+    }
+
     /// Remove labels from the latest message of a thread (e.g. make it read or done).
     pub fn without(mut self, thread: &str, labels: &[Label]) -> Self {
         for m in self.mb.messages.values_mut().filter(|m| m.thread_id.as_str() == thread) {

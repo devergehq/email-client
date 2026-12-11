@@ -28,19 +28,28 @@ fn job<'a>(workflow: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn plt_02_ci_has_windows_job_building_workspace_and_testing_non_ui_crates() {
+fn plt_02_ci_is_macos_with_windows_type_check_and_no_windows_job() {
     let wf = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
     assert!(wf.contains("pull_request"), "runs on every pull request");
-    let windows = job(&wf, "windows");
-    assert!(windows.iter().any(|l| l.trim() == "runs-on: windows-latest"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app"), "{windows:?}");
+    // macOS-only for now (D131): no Windows job; the macos job runs the
+    // workspace tests, which include the Windows type-check below.
+    assert!(job(&wf, "windows").is_empty(), "no windows job");
+    let macos = job(&wf, "macos");
+    assert!(macos.iter().any(|l| l.trim() == "runs-on: macos-15"), "{macos:?}");
+    assert!(macos.iter().any(|l| l.trim() == "run: cargo test --workspace --no-fail-fast"), "{macos:?}");
     let linux = job(&wf, "linux-stub");
     assert!(linux.iter().any(|l| l.contains("cargo test -p riffle-mcp")), "{linux:?}");
 }
 
 #[test]
 fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
+    // Local only (D132): a cold check for the Windows target cost CI ~4 min
+    // for a platform Riffle does not ship. GitHub sets CI=true; on the Mac
+    // (cargo test, scripts/m1-check.sh) the check runs in full.
+    if std::env::var_os("CI").is_some() {
+        eprintln!("plt_02: Windows type-check skipped on CI (D132); run it locally");
+        return;
+    }
     let root = root();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(&root).output().unwrap();
     let sysroot = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim());

@@ -169,7 +169,7 @@ pub struct TypeToken {
     pub weight: u16,
 }
 
-pub const TOOLBAR_HEIGHT: f32 = 52.0;
+pub const TOOLBAR_HEIGHT: f32 = 44.0;
 pub const BASE_FONT_SIZE: f32 = 13.0;
 pub const FONT_SIZE_RANGE: (f32, f32) = (11.0, 18.0);
 pub const SPACING: [f32; 8] = [2.0, 4.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0];
@@ -315,7 +315,8 @@ impl Theme {
     }
 
     fn ui_family(&self) -> &'static str {
-        if self.windows { "Segoe UI Variable" } else { ".SystemUIFont" }
+        // The design frames' typeface on every platform (D130).
+        "Inter"
     }
 
     fn type_token(&self, size: f32, line: f32, weight: u16) -> TypeToken {
@@ -339,7 +340,7 @@ impl Theme {
                 TypeToken { family: self.ui_family(), fallback: None, size: (140.0 * f).round() / 10.0, line: (22.0 * f).round(), weight: 400 }
             }
             "font.mono" => {
-                let (fam, fb) = if self.windows { ("Cascadia Mono", "Consolas") } else { ("SF Mono", "Menlo") };
+                let (fam, fb) = ("JetBrains Mono", if self.windows { "Consolas" } else { "Menlo" });
                 TypeToken { family: fam, fallback: Some(fb), size: self.sc(12.0), line: self.sc(18.0), weight: 400 }
             }
             other => panic!("unknown font token {other}"),

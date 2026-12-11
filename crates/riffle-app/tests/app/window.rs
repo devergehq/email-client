@@ -384,11 +384,11 @@ fn win_04_sidebar_divider_clamps_and_resets() {
     l.set_width(Column::Sidebar, 400.0);
     assert_eq!(l.sidebar_width, 320.0);
     l.reset(Column::Sidebar);
-    assert_eq!(l.sidebar_width, 232.0);
+    assert_eq!(l.sidebar_width, 224.0);
     l.set_width(Column::List, 250.0);
     assert_eq!(l.list_width, 300.0);
-    l.set_width(Column::List, 700.0);
-    assert_eq!(l.list_width, 600.0);
+    l.set_width(Column::List, 800.0);
+    assert_eq!(l.list_width, 720.0);
 }
 
 #[test]
@@ -444,9 +444,9 @@ fn win_06_narrowing_modes_and_stacked_navigation() {
     assert_eq!(m.focus, Pane::List);
     m.width = 1300.0;
     assert_eq!(m.mode(), Mode::ThreePane);
-    // Thresholds: 1054 and 772.
-    assert_eq!(Layout::default().mode(1053.0), Mode::IconRail);
-    assert_eq!(Layout::default().mode(1054.0), Mode::ThreePane);
+    // Thresholds: 1246 and 772.
+    assert_eq!(Layout::default().mode(1245.0), Mode::IconRail);
+    assert_eq!(Layout::default().mode(1246.0), Mode::ThreePane);
     assert_eq!(Layout::default().mode(771.0), Mode::Stacked);
     assert_eq!(Layout::default().mode(772.0), Mode::IconRail);
 }

@@ -1,0 +1,22 @@
+//! riffle-app's integration tests, one binary: each file was its own test
+//! binary linking gpui, which made CI's test step mostly linking. Tests that
+//! set process-wide state (google_client_file.rs) or time real delays under
+//! load (inbox.rs, search.rs) stay separate binaries.
+
+mod accounts;
+mod attachments;
+mod compose;
+mod keymap;
+mod menus;
+mod privacy;
+mod reader;
+mod search_live;
+mod search_ui;
+mod settings_ui;
+mod settings;
+mod shell;
+mod text_rendering;
+mod theme;
+mod ui;
+mod usr;
+mod window;

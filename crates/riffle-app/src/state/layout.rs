@@ -15,8 +15,8 @@ pub struct ColumnSpec {
     pub max: f32,
 }
 
-pub const SIDEBAR: ColumnSpec = ColumnSpec { default: 232.0, min: 180.0, max: 320.0 };
-pub const LIST: ColumnSpec = ColumnSpec { default: 400.0, min: 300.0, max: 600.0 };
+pub const SIDEBAR: ColumnSpec = ColumnSpec { default: 224.0, min: 180.0, max: 320.0 };
+pub const LIST: ColumnSpec = ColumnSpec { default: 600.0, min: 300.0, max: 720.0 };
 pub const READER_MIN: f32 = 420.0;
 pub const ICON_RAIL: f32 = 52.0;
 pub const DIVIDER_HIT: f32 = 8.0;
@@ -104,7 +104,7 @@ impl Layout {
         self.set_width(c, d);
     }
 
-    /// The narrowing rules (REQ-WIN-06): icon rail below 1054 pt (the sum of
+    /// The narrowing rules (REQ-WIN-06): icon rail below 1246 pt (the sum of
     /// default sidebar, list, minimum reader and two dividers), stacked below 772.
     pub fn mode(&self, window_width: f32) -> Mode {
         if self.reader == ReaderPosition::Off || window_width < ICON_RAIL + LIST.min + READER_MIN {

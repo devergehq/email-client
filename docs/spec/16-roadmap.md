@@ -36,7 +36,7 @@ Where an acceptance line says "per provider" or "on each provider", it means the
 <!-- overrides:begin -->
 | REQ id | Milestone | Reason |
 |---|---|---|
-| REQ-USR-17 | M1 | A compile-only Windows check that CI runs from the first pull request (D106) |
+| REQ-USR-17 | M1 | A compile-only Windows check of the non-UI crates, run on macOS from the first pull request (D106, D131) |
 | REQ-USR-25 | M1 | Its acceptance checks the content of `02-accounts-providers.md`, not a Microsoft or IMAP connection (D111) |
 | REQ-AGT-23 | M1 | The deterministic rules engine ships in M1 because classification must work with no model or agent (REQ-USR-09, D113) |
 | REQ-AGT-24 | M1 | The shipped detector and notification packs are part of the M1 rules engine (D113) |
@@ -126,7 +126,7 @@ The check passes when the file holds a record for every account on each of five 
 
 ## M4 — Windows
 
-**Scope.** A Windows 11 build of the shipped feature set: the GPUI-drawn title-bar menu, the `Cmd`→`Ctrl` keymap, Credential Manager chunking for long secrets, and `Zone.Identifier` on saved files. The Windows CI build (REQ-PLT-02) and the stub platform implementations (REQ-USR-17) have kept the workspace compiling on Windows since M1, so M4 is about real implementations and testing, not a port.
+**Scope.** A Windows 11 build of the shipped feature set: the GPUI-drawn title-bar menu, the `Cmd`→`Ctrl` keymap, Credential Manager chunking for long secrets, and `Zone.Identifier` on saved files. The Windows type-check (REQ-PLT-02) and the stub platform implementations (REQ-USR-17) have kept the non-UI crates compiling for Windows since M1 (D131 dropped the Windows CI job), so M4 is about real implementations and testing, not a port.
 
 **Exit criterion.** A signed Windows installer is built in CI. Patrick uses Riffle on Windows 11 as his only client for three working days with the M1 account set. Every M4 id passes on Windows 11 and has a `pass` line in `docs/milestones/M4.md`. HTML rendering is re-checked on 5 of the 20 S1 corpus messages. The question of moving to MSIX packaging (`14-platform-architecture.md`, limitations) is answered in `docs/spikes/windows-packaging.md`.
 
@@ -259,7 +259,7 @@ M0 spikes ──► M1 Google, all accounts ──► M2 agents + local index �
 | M1 | S1, S2, S4, S5 from M0 | The reader needs a renderer (S1). Attachments need Quick Look and drag (S2). Sign-in needs the production OAuth path (S4). The crate layout and the send crate are fixed by S5 before any compose code is written |
 | M2 | M1 complete; S3 from M0 | Agents act on the store, sync and triage model that M1 proves on real mail. The local index, offline search and the attachment library need S3's answer. The MCP surface relies on the type-level guard from S5 |
 | M3 | M2 complete | The unified inbox and per-account state already exist from M1. M3 waits for M2 so that the MCP tool contracts (`08`) are fixed before a second provider has to satisfy them, and so that one provider surface changes at a time |
-| M4 | M2 complete; M3 optional | Windows ships what exists when it starts. The Windows CI job (REQ-PLT-02) and stub platform traits (REQ-USR-17) keep the cost of M4 bounded from M1 onwards. M3 and M4 can run in parallel |
+| M4 | M2 complete; M3 optional | Windows ships what exists when it starts. The Windows type-check (REQ-PLT-02) and stub platform traits (REQ-USR-17) keep the cost of M4 bounded from M1 onwards; M4 is not planned (D131). M3 and M4 can run in parallel |
 | Later items | Their named triggers | See "Later" |
 
 ## Deliberately out of scope

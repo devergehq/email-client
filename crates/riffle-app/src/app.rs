@@ -43,7 +43,7 @@ pub const MENU_ONLY_CONTEXT: &str = "RiffleMenuOnly";
 
 /// The traffic lights' origin: 14 pt buttons centred 26 pt from the top of the
 /// 52 pt band (REQ-WIN-01).
-pub const TRAFFIC_LIGHTS: (f32, f32) = (20.0, 19.0);
+pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 15.0);
 pub const TRAFFIC_LIGHT_SIZE: f32 = 14.0;
 
 pub struct RiffleGlobal {
@@ -60,6 +60,7 @@ pub fn shared(cx: &App) -> SharedRef {
 
 /// Install the global, the keystroke interceptor and the menus.
 pub fn init(cx: &mut App, shared: SharedRef) {
+    crate::icons::register_fonts(cx);
     cx.set_global(RiffleGlobal { shared, last_menus: None, menu_keys: vec![] });
     cx.intercept_keystrokes(|ev, window, cx| {
         let Some(Some(view)) = window.root::<MainView>() else { return };

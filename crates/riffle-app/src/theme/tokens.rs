@@ -97,9 +97,10 @@ const fn ac(name: &'static str, light: u32, dark: u32) -> AccountColor {
 }
 
 pub const ACCOUNT_COLORS: [AccountColor; 8] = [
-    ac("Cyan", 0x11879E, 0x1F9BAE),
-    ac("Ochre", 0xB07A12, 0xD49A2A),
-    ac("Orchid", 0xC94BAA, 0xE070D0),
+    // The design frames' three account colours first (D130).
+    ac("Teal", 0x0F766E, 0x2DD4BF),
+    ac("Orange", 0xC2410C, 0xFB923C),
+    ac("Blue", 0x2563EB, 0x6B9BFF),
     ac("Forest", 0x1F5130, 0x33945C),
     ac("Mauve", 0x7A5C7F, 0xB99AB0),
     ac("Olive", 0x5E8A12, 0x8DB33A),

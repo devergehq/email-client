@@ -13,7 +13,20 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    gpui_platform::application().with_assets(riffle_app::icons::Assets).run(|cx: &mut App| {
+        // Design-conformance capture: the design's content, one window, no
+        // accounts, Keychain or saved session; screenshot, then quit.
+        if let Some(req) = riffle_app::design_capture::CaptureRequest::from_env() {
+            let mut settings = Settings::default();
+            settings.theme = req.theme();
+            let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());
+            let mut shared = Shared::new(riffle_app::design_capture::mailbox(&req.scene), file.keymap.clone());
+            shared.settings = settings;
+            let shared = Rc::new(RefCell::new(shared));
+            app::init(cx, shared.clone());
+            riffle_app::design_capture::run(cx, shared, req);
+            return;
+        }
         let dir = settings::support_dir();
         let settings = Settings::load(&dir);
         let file = KeymapFile::new(riffle_app::keymap::user::default_path(), Platform::current(), settings.preset());
@@ -25,6 +38,12 @@ fn main() {
         let mut boot = riffle_app::integration::runtime::boot(cx, shared.clone(), riffle_app::integration::runtime::default_integration());
         // Compose: the HumanCaller for sends, the on-disk Outbox, the provider driver.
         riffle_app::compose::boot(cx, &shared, boot.human.take());
+        // A Google client JSON, when present, makes Add Account › Google go
+        // straight to sign-in (REQ-PRV-03, D128).
+        match riffle_sync::use_google_client_file(&riffle_app::accounts::google_client_file_candidates()) {
+            Some(p) => eprintln!("riffle: Google OAuth client from {}", p.display()),
+            None => eprintln!("riffle: no Google client file; Add Account asks for a client"),
+        }
         // Accounts: Google, the Keychain, the browser and the encrypted store
         // under writer.lock; configured accounts reconnect (REQ-PRV-29).
         if let Some(c) = riffle_app::accounts::production(boot.writer_lock.as_ref()) {

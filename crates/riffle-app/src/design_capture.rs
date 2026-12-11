@@ -1,0 +1,108 @@
+//! Design-conformance capture (`scripts/design-diff.sh`): open one window at a
+//! design frame's size with the design's own content, screenshot it by window
+//! number, and quit. Driven by environment variables so the product binary is
+//! the thing captured:
+//!
+//! - `RIFFLE_CAPTURE=<out.png>` turns capture mode on.
+//! - `RIFFLE_SCENE=<name>` picks the scene (default `inbox`).
+//! - `RIFFLE_APPEARANCE=light|dark` (default `light`).
+
+use crate::state::fixture::Builder;
+use crate::state::layout::{Frame, WindowKind};
+use crate::state::mailbox::Mailbox;
+use crate::theme::ThemeMode;
+use crate::views::main::model::{SharedRef, WindowModel};
+use gpui::App;
+use riffle_core::class::MailClass;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// What to capture, from the environment. `None` outside capture mode.
+#[derive(Debug, Clone)]
+pub struct CaptureRequest {
+    pub out: PathBuf,
+    pub scene: String,
+    pub dark: bool,
+}
+
+impl CaptureRequest {
+    pub fn from_env() -> Option<Self> {
+        let out = PathBuf::from(std::env::var("RIFFLE_CAPTURE").ok()?);
+        let scene = std::env::var("RIFFLE_SCENE").unwrap_or_else(|_| "inbox".into());
+        let dark = std::env::var("RIFFLE_APPEARANCE").is_ok_and(|a| a == "dark");
+        Some(CaptureRequest { out, scene, dark })
+    }
+
+    pub fn theme(&self) -> ThemeMode {
+        if self.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }
+    }
+}
+
+/// 9:41 am today-ish, in Unix ms, plus minutes.
+fn t(mins_before_941: i64) -> i64 {
+    1_796_896_860_000 - mins_before_941 * 60_000
+}
+
+/// The mailbox the design frames show (window-unified-inbox-*.png).
+pub fn mailbox(_scene: &str) -> Mailbox {
+    use MailClass::*;
+    Builder::default()
+        .account("personal", "Personal", "patrick@personal.example")
+        .account("deverge", "Deverge", "patrick@deverge.example")
+        .account("client", "Client", "patrick@client.example")
+        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[])
+        .snippet("t-harbour", "Both parties have signed except Deverge. Please countersign by Friday 5pm AEDT.")
+        .from_addr("t-harbour", "contracts@harbourlegal.example")
+        .at("t-harbour", t(0))
+        .thread("personal", "t-google", "Google", "New sign-in on Windows", Critical, &[])
+        .snippet("t-google", "A new sign-in on Windows was detected for your account.")
+        .at("t-google", t(3))
+        .thread("client", "t-sam", "Sam Okafor", "Re: Sprint 12 scope — one change on payments", Important, &[])
+        .snippet("t-sam", "Thanks for the breakdown. Can we move the refund flow into the next sprint?")
+        .at("t-sam", t(29))
+        .thread("personal", "t-mia", "Mia Chen", "Dinner Saturday?", Important, &[])
+        .snippet("t-mia", "We could do the new place on Brunswick St, 7pm works for us.")
+        .at("t-mia", t(46))
+        .thread("deverge", "t-xero", "Xero", "BAS for Oct–Dec is ready to lodge", Important, &[])
+        .snippet("t-xero", "Your activity statement has been prepared and is ready for review.")
+        .at("t-xero", t(81))
+        .thread("client", "t-github", "GitHub", "[tc-portal] Review requested on #9512", Important, &[])
+        .snippet("t-github", "Patrick, you have been requested to review: Refactor billing adjustments.")
+        .at("t-github", t(60 * 24))
+        .thread("deverge", "t-aws", "AWS Billing", "Your invoice for November is available", Important, &[])
+        .snippet("t-aws", "Total due: USD 412.88. View the invoice in the Billing and Cost Management console.")
+        .at("t-aws", t(60 * 24 + 30))
+        .thread("deverge", "t-linear", "Linear", "Weekly digest", Notification, &[])
+        .thread("personal", "t-shop", "Shop", "Winter sale", Marketing, &[])
+        .saved_search("Invoices this month")
+        .attachments("t-harbour", 1)
+        .build()
+}
+
+/// Open the scene's window and capture it once it has painted, then quit.
+pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
+    let mut model = WindowModel::new(shared, WindowKind::Viewer);
+    model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
+    crate::app::open_main(cx, model).detach();
+    cx.activate(true);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(2500)).await;
+        let _ = cx.update(|cx| {
+            let n = riffle_platform::capture::own_window_numbers();
+            let r = match n.first() {
+                Some(&w) => riffle_platform::capture::capture_window(w, &req.out).map_err(|e| e.to_string()),
+                None => Err("no window to capture".into()),
+            };
+            match r {
+                Ok(()) => eprintln!("riffle: captured {} ({}) to {}", req.scene, if req.dark { "dark" } else { "light" }, req.out.display()),
+                Err(e) => eprintln!("riffle: capture failed: {e}"),
+            }
+            cx.quit();
+        });
+    })
+    .detach();
+}

@@ -165,7 +165,7 @@ mod tests {
         use std::io::{Read, Write};
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = tempfile::Builder::new().prefix("rp").tempdir_in("/tmp").unwrap();
+        let dir = tempfile::Builder::new().prefix("rp").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
         let path = dir.path().join("s").join("mcp.sock");
         let listener = unix::UnixIpcListener::bind(&path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -193,7 +193,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn plt_03_unix_socket_rejects_peer_of_another_user() {
-        let dir = tempfile::Builder::new().prefix("rp").tempdir_in("/tmp").unwrap();
+        let dir = tempfile::Builder::new().prefix("rp").tempdir_in(if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() }).unwrap();
         let path = dir.path().join("mcp.sock");
         let me = unsafe { libc::geteuid() };
         let listener = unix::UnixIpcListener::bind_for_uid(&path, me + 1).unwrap();
