@@ -41,6 +41,12 @@ fn plt_02_ci_has_windows_job_building_workspace_and_testing_non_ui_crates() {
 
 #[test]
 fn plt_02_non_ui_crates_type_check_for_windows_msvc() {
+    // This test proves the cross-check from a Mac. On a Windows host the CI
+    // job's own native `cargo build --workspace` already compiles every crate
+    // for this target, so repeating it here would only cost minutes.
+    if cfg!(windows) {
+        return;
+    }
     let root = root();
     let sysroot = Command::new("rustc").args(["--print", "sysroot"]).current_dir(&root).output().unwrap();
     let sysroot = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim());
