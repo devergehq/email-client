@@ -9,7 +9,8 @@ license = "Proprietary"
 
 [workspace.dependencies]
 gpui = "0.3"
-gpui_platform = "0.3"
+# font-kit: without it the macOS platform uses a no-op text system and draws no text.
+gpui_platform = { version = "0.3", features = ["font-kit"] }
 
 [profile.dev.package."*"]
 opt-level = 2
