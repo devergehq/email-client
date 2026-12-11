@@ -25,6 +25,12 @@ tempfile = "3"
 # rusqlite, and `schema::open_keyed` refuses to open a database when
 # SQLCipher is absent, so nothing is ever written unencrypted. M4 switches
 # Windows to `bundled-sqlcipher-vendored-openssl` on a Windows runner.
+# The Windows CI job turns on `bundled-sqlite` so the test binaries link
+# (the runner has no sqlite3.lib). It stays off for the Mac's MSVC
+# type-check, which cannot run the C build.
+[features]
+bundled-sqlite = ["rusqlite/bundled"]
+
 [target.'cfg(not(windows))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 

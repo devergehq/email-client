@@ -33,8 +33,8 @@ fn plt_02_ci_has_windows_job_building_workspace_and_testing_non_ui_crates() {
     assert!(wf.contains("pull_request"), "runs on every pull request");
     let windows = job(&wf, "windows");
     assert!(windows.iter().any(|l| l.trim() == "runs-on: windows-latest"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace"), "{windows:?}");
-    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app"), "{windows:?}");
+    assert!(windows.iter().any(|l| l.trim() == "run: cargo build --workspace --features riffle-store/bundled-sqlite"), "{windows:?}");
+    assert!(windows.iter().any(|l| l.trim() == "run: cargo test --workspace --exclude riffle-app --features riffle-store/bundled-sqlite"), "{windows:?}");
     let linux = job(&wf, "linux-stub");
     assert!(linux.iter().any(|l| l.contains("cargo test -p riffle-mcp")), "{linux:?}");
 }
