@@ -507,13 +507,18 @@ impl WindowModel {
 
     /// Footer hints for the focused pane, 4–7 of them, from the live keymap (REQ-WIN-13).
     pub fn footer_hints(&self) -> Vec<String> {
+        self.footer_hint_pairs().into_iter().map(|(k, l)| format!("{k} {l}")).collect()
+    }
+
+    /// The footer's hints as (keys, label), drawn as keycaps (D135).
+    pub fn footer_hint_pairs(&self) -> Vec<(String, String)> {
         let ctx = self.context();
         let cmds: &[&str] = match ctx.as_str() {
             "ComposeText" | "Compose" | "Autocomplete" | "QuoteBlock" => {
                 &["riffle.send", "riffle.send_and_done", "riffle.compose.attach", "riffle.compose.pop_out", "riffle.compose.close"]
             }
             "Reader" | "AttachmentStrip" => {
-                &["riffle.done", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.next_message", "riffle.palette"]
+                &["riffle.done", "riffle.star", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.view.metadata", "riffle.next_message", "riffle.palette"]
             }
             "SearchText" => &["riffle.search.run", "riffle.search.recent_next", "riffle.search.close", "riffle.palette"],
             "Banner" => &["riffle.reauth_account", "riffle.focus_next_pane", "riffle.palette", "riffle.shortcuts"],
@@ -521,16 +526,19 @@ impl WindowModel {
             "Screener" => &["riffle.screener.allow", "riffle.screener.block", "riffle.open", "riffle.next", "riffle.palette"],
             "Palette" => &["palette.run", "palette.next", "palette.previous", "palette.close"],
             "Overlay" => &["overlay.close", "riffle.palette", "riffle.search", "riffle.compose"],
-            _ => &["riffle.done", "riffle.star", "riffle.reply", "riffle.open", "riffle.search", "riffle.palette"],
+            // The inbox design frame's shortcut bar (D135).
+            _ => &["riffle.done", "riffle.star", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.compose", "riffle.view.metadata", "riffle.search", "riffle.palette"],
         };
         let s = self.shared.borrow();
         let chain = Contexts::get().chain(&ctx);
         cmds.iter()
             .filter_map(|c| {
-                let b = s.keymap.bindings_for(c).into_iter().find(|b| chain.contains(&b.context))?;
-                Some(format!("{} {}", b.keys.display(s.keymap.platform), short_title(c)))
+                // The binding the key press would reach: the most specific
+                // context in the chain ("a" in Mail before ⇧⌘R in Global).
+                let b = s.keymap.bindings_for(c).into_iter().filter_map(|b| chain.iter().position(|x| x == &b.context).map(|i| (i, b))).min_by_key(|(i, _)| *i)?.1;
+                Some((b.keys.display(s.keymap.platform), hint_label(c)))
             })
-            .take(7)
+            .take(9)
             .collect()
     }
 
@@ -550,8 +558,11 @@ impl WindowModel {
         let mut parts = Vec::new();
         if !s.mailbox.online {
             parts.push(format!("Offline · {} queued", s.mailbox.queue.len()));
-        } else if let Some(t) = s.mailbox.accounts.iter().filter_map(|a| a.last_sync.clone()).max() {
-            parts.push(format!("Synced {t}"));
+        } else {
+            let n = s.mailbox.accounts.iter().filter(|a| a.last_sync.is_some()).count();
+            if n > 0 {
+                parts.push(format!("{n} account{} synced", if n == 1 { "" } else { "s" }));
+            }
         }
         for a in &s.mailbox.accounts {
             if let Health::FirstSync { done, total } = a.health {
@@ -561,8 +572,9 @@ impl WindowModel {
         if s.mailbox.agents_paused {
             parts.push("Agents paused".into());
         }
-        if let Some(a) = &s.mailbox.last_agent_action {
-            parts.push(a.clone());
+        if s.mailbox.mcp_enabled {
+            let k = s.mailbox.agents.iter().filter(|a| a.live).count();
+            parts.push(format!("MCP: {k} agent{} connected", if k == 1 { "" } else { "s" }));
         }
         parts.join(" · ")
     }
@@ -1858,6 +1870,19 @@ fn unavailable_reason(id: &str, st: &MenuState) -> Option<String> {
 }
 
 /// A short title for footer hints ("Done", "Reply").
+/// A footer hint's label: the design's word where it differs from the
+/// command's title (D135).
+pub fn hint_label(cmd: &str) -> String {
+    match cmd {
+        "riffle.view.metadata" => "Headers".into(),
+        "riffle.palette" => "Commands".into(),
+        "riffle.reply_all" => "Reply all".into(),
+        "riffle.compose" => "Compose".into(),
+        "riffle.search" => "Search".into(),
+        _ => short_title(cmd),
+    }
+}
+
 pub fn short_title(cmd: &str) -> String {
     let t = commands::title(cmd);
     t.split(" / ").next().unwrap_or(&t).trim_end_matches('…').to_string()

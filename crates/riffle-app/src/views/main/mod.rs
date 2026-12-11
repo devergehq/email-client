@@ -590,7 +590,67 @@ impl MainView {
             }));
             col = col.child(row);
         }
+        if !rail {
+            col = col.child(self.agents_card(t, cx));
+        }
         col.into_any_element()
+    }
+
+    /// AGENTS: one card per agent, from the inbox design frame (D135). Absent
+    /// when no agent is connected or waiting for review.
+    fn agents_card(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let agents = self.model.shared.borrow().mailbox.agents.clone();
+        if agents.is_empty() {
+            return div().into_any_element();
+        }
+        let mut sec = div()
+            .debug_selector(|| "sidebar-agents".into())
+            .flex()
+            .flex_col()
+            .pt(px(24.))
+            .child(div().pb(px(10.)).child(txt(t, "AGENTS", 11.0, 600.0, h(t, "text.tertiary"))));
+        for (k, a) in agents.into_iter().enumerate() {
+            let mut card = div()
+                .id(("agent-card", k))
+                .debug_selector(move || format!("agent-card-{k}"))
+                .role(Role::Group)
+                .aria_label(format!("{}: {}", a.name, a.summary))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                // The design strokes inside the card: pad 1 pt less.
+                .p(px(9.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(h(t, "border.subtle"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(7.)).rounded_full().bg(h(t, if a.live { "success.text" } else { "text.tertiary" })))
+                        .child(txt(t, a.name.clone(), 12.0, 600.0, h(t, "text.primary"))),
+                )
+                .child(div().font_family(t.font("font.ui").family).text_size(px(12.)).line_height(px(17.)).text_color(h(t, "text.secondary")).child(a.summary.clone()));
+            if a.to_review > 0 {
+                let n = a.to_review;
+                card = card.child(
+                    div()
+                        .id(("agent-review", k))
+                        .debug_selector(move || format!("agent-review-{k}"))
+                        .role(Role::Link)
+                        .aria_label(format!("Review {n} agent action{}", if n == 1 { "" } else { "s" }))
+                        .cursor_pointer()
+                        .child(txt(t, format!("Review {n} agent action{} →", if n == 1 { "" } else { "s" }), 12.0, 400.0, t.accent_hsla(AccentRole::Link)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.run("riffle.window.agent_activity");
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            sec = sec.child(card);
+        }
+        sec.into_any_element()
     }
 
     /// The first area that draws `slot`, if any.
@@ -994,12 +1054,39 @@ impl MainView {
 
     fn footer(&self, t: &Theme) -> AnyElement {
         let m = &self.model;
-        let hints = m.chord_hint(std::time::Instant::now()).map(|h| vec![h]).unwrap_or_else(|| m.footer_hints());
-        let mut left = div().flex().gap(px(SPACING[4]));
-        for hnt in hints {
-            left = left.child(label(t, hnt, "text.secondary", "font.footer"));
+        // The design frame's shortcut bar (D135): keycap + label pairs 18 apart,
+        // then the sync status with its dot at the right.
+        let mono = t.font("font.mono").family;
+        let mut left = div().flex().items_center().gap(px(18.)).min_w_0().overflow_hidden();
+        match m.chord_hint(std::time::Instant::now()) {
+            Some(c) => left = left.child(label(t, c, "text.secondary", "font.footer")),
+            None => {
+                for (k, (keys, name)) in m.footer_hint_pairs().into_iter().enumerate() {
+                    left = left.child(
+                        div()
+                            .debug_selector(move || format!("footer-hint-{k}"))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                // The design strokes inside the keycap: pad 1 pt less.
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(h(t, "bg.row.hover"))
+                                    .border_1()
+                                    .border_color(h(t, "border.subtle"))
+                                    .child(div().font_family(mono).text_size(px(11.)).line_height(px(15.)).text_color(h(t, "text.primary")).child(keys)),
+                            )
+                            .child(txt(t, name, 12.0, 400.0, h(t, "text.secondary"))),
+                    );
+                }
+            }
         }
         let hint = m.hint.clone();
+        let healthy = m.shared.borrow().mailbox.online;
         div()
             .id("footer")
             .debug_selector(|| "footer".into())
@@ -1009,13 +1096,24 @@ impl MainView {
             .flex_none()
             .flex()
             .items_center()
-            .justify_between()
-            .px(px(SPACING[4]))
+            .gap(px(18.))
+            .px(px(20.))
+            .bg(h(t, "bg.sidebar"))
             .border_t_1()
             .border_color(h(t, "border.subtle"))
             .child(left)
+            .child(div().flex_1())
             .when_some(hint, |d, s| d.child(label(t, s, "warning.text", "font.footer")))
-            .child(label(t, m.footer_status(), "text.secondary", "font.footer"))
+            .child(
+                div()
+                    .debug_selector(|| "footer-status".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().size(px(7.)).rounded_full().bg(h(t, if healthy { "success.text" } else { "warning.text" })))
+                    .child(txt(t, m.footer_status(), 12.0, 400.0, h(t, "text.tertiary"))),
+            )
             .into_any_element()
     }
 

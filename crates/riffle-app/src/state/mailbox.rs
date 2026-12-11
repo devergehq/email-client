@@ -230,6 +230,20 @@ impl Provider for RecordingProvider {
     }
 }
 
+/// One agent as the sidebar's Agents card shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPresence {
+    /// "Bob via MCP".
+    pub name: String,
+    /// Connected now (the green dot); a disconnected agent is still listed
+    /// while it has actions to review.
+    pub live: bool,
+    /// What it did lately, in one or two lines.
+    pub summary: String,
+    /// Audit-log actions not yet reviewed ("Review 3 agent actions").
+    pub to_review: usize,
+}
+
 #[derive(Default)]
 pub struct Mailbox {
     pub accounts: Vec<AccountEntry>,
@@ -244,8 +258,9 @@ pub struct Mailbox {
     pub redo: Vec<UndoEntry>,
     pub mcp_enabled: bool,
     pub agents_paused: bool,
-    /// The most recent MCP audit-log line ("Bob via MCP: labelled 3").
-    pub last_agent_action: Option<String>,
+    /// Agents connected over MCP, for the sidebar's Agents card and the
+    /// footer's "MCP: 1 agent connected" (D135).
+    pub agents: Vec<AgentPresence>,
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,

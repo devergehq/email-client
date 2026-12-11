@@ -54,7 +54,7 @@ fn t(mins_before_941: i64) -> i64 {
 /// The mailbox the design frames show (window-unified-inbox-*.png).
 pub fn mailbox(_scene: &str) -> Mailbox {
     use MailClass::*;
-    Builder::default()
+    let mut mb = Builder::default()
         .account("personal", "Personal", "patrick@personal.example")
         .account("deverge", "Deverge", "patrick@deverge.example")
         .account("client", "Client", "patrick@client.example")
@@ -90,7 +90,20 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .without("t-aws", &[riffle_core::label::Label::Unread])
         .saved_search("Invoices this month")
         .attachments("t-harbour", 1)
-        .build()
+        .build();
+    // The frame's footer and Agents card: every account synced, one agent
+    // connected over MCP with three actions to review.
+    for a in &mut mb.accounts {
+        a.last_sync = Some("09:40".into());
+    }
+    mb.mcp_enabled = true;
+    mb.agents = vec![crate::state::mailbox::AgentPresence {
+        name: "Bob via MCP".into(),
+        live: true,
+        summary: "Marked 12 newsletters done, starred 1 contract, drafted 2 replies for review.".into(),
+        to_review: 3,
+    }];
+    mb
 }
 
 /// Harbour Legal's message as the frame's reader shows it: the body, the

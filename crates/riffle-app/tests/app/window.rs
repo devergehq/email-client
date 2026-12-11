@@ -519,15 +519,31 @@ fn win_12_full_screen_compose_is_a_card() {
 fn win_13_footer_hints_follow_keymap_and_focus() {
     let mut m = viewer(important(2));
     let h = m.footer_hints();
-    assert!((4..=7).contains(&h.len()), "{h:?}");
+    assert!((4..=9).contains(&h.len()), "{h:?}");
     assert!(h.contains(&"E Done".to_string()), "{h:?}");
+    // The design frame's shortcut bar, in its order, keyed by the binding a
+    // press in the list would reach (D135).
+    let labels: Vec<String> = m.footer_hint_pairs().into_iter().map(|(_, l)| l).collect();
+    assert_eq!(labels, ["Done", "Star", "Reply", "Reply all", "Forward", "Compose", "Headers", "Search", "Commands"]);
+    assert_eq!(h[2], "R Reply", "{h:?}");
+    assert_eq!(h[8], "⌘K Commands", "{h:?}");
+    // The status: accounts synced, then agents connected when MCP is on.
+    for a in &mut m.shared.borrow_mut().mailbox.accounts {
+        a.last_sync = Some("09:40".into());
+    }
+    let n = m.shared.borrow().mailbox.accounts.len();
+    assert_eq!(m.footer_status(), format!("{n} accounts synced"));
+    m.shared.borrow_mut().mailbox.mcp_enabled = true;
+    assert!(m.footer_status().ends_with("MCP: 0 agents connected"), "{}", m.footer_status());
+    m.shared.borrow_mut().mailbox.agents = vec![riffle_app::state::mailbox::AgentPresence { name: "Bob via MCP".into(), live: true, summary: "Starred 1".into(), to_review: 3 }];
+    assert!(m.footer_status().ends_with("MCP: 1 agent connected"), "{}", m.footer_status());
     let (km, _) = user::build(Platform::Mac, Preset::Riffle, Some(r#"[{"context":"Mail","bindings":{"y":"riffle.done","e":null}}]"#)).unwrap();
     m.shared.borrow_mut().keymap = km;
     let h = m.footer_hints();
     assert!(h.contains(&"Y Done".to_string()), "{h:?}");
     m.run("riffle.reply");
     let h = m.footer_hints();
-    assert!((4..=7).contains(&h.len()));
+    assert!((4..=9).contains(&h.len()));
     assert!(h.iter().any(|x| x.ends_with("Send")), "{h:?}");
     assert!(!h.contains(&"Y Done".to_string()));
 }
