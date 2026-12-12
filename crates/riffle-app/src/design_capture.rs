@@ -89,6 +89,21 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .without("t-github", &[riffle_core::label::Label::Unread])
         .without("t-aws", &[riffle_core::label::Label::Unread])
         .attachments("t-harbour", 1)
+        // The Screener frame's three new senders and a blocked one.
+        .thread("deverge", "t-olivia", "Olivia Park", "Intro: design partnership for Q1?", Important, &[riffle_core::label::Label::Screener])
+        .snippet("t-olivia", "Hi Patrick — I run a small product studio in Melbourne and saw your work on Allele.")
+        .from_addr("t-olivia", "olivia@northwind.example")
+        .at("t-olivia", t(-21))
+        .thread("personal", "t-deals", "deals@shopmail.example", "48 hours only: 40% off everything", Marketing, &[riffle_core::label::Label::Screener])
+        .snippet("t-deals", "List-Unsubscribe present · bulk sender")
+        .from_addr("t-deals", "deals@shopmail.example")
+        .at("t-deals", t(26))
+        .thread("client", "t-status", "noreply@status.example", "Scheduled maintenance 14 Dec", Notification, &[riffle_core::label::Label::Screener])
+        .snippet("t-status", "Planned maintenance window, 14 Dec 02:00–04:00 UTC.")
+        .from_addr("t-status", "noreply@status.example")
+        .at("t-status", t(61))
+        .thread("personal", "t-spam1", "promo@offers.example", "You have won", Marketing, &[riffle_core::label::Label::ScreenedOut])
+        .without("t-spam1", &[riffle_core::label::Label::Inbox])
         .build();
     // The frame's footer and Agents card: every account synced, one agent
     // connected over MCP with three actions to review.
@@ -96,6 +111,8 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         a.last_sync = Some("09:40".into());
     }
     mb.mcp_enabled = true;
+    // The Screener frame's Allowed tab: senders let through so far.
+    mb.screener_allowed.insert(riffle_core::ids::AccountId::new("deverge"), 212);
     mb.agents = vec![crate::state::mailbox::AgentPresence {
         name: "Bob via MCP".into(),
         live: true,
@@ -152,8 +169,12 @@ pub fn show_metadata() {
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
     model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
-    // The frame shows the Important tab of the inbox.
-    model.view = crate::state::mailbox::View::Important;
+    // The inbox frames show the Important tab; the Screener frame its list.
+    model.view = if req.scene == "screener" { crate::state::mailbox::View::Screener } else { crate::state::mailbox::View::Important };
+    if req.scene == "screener" {
+        // The cursor on the first new sender, below the Critical band's rows.
+        model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
+    }
     configure_reader();
     crate::app::open_main(cx, model).detach();
     cx.activate(true);

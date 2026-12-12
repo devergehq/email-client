@@ -125,6 +125,8 @@ impl Category {
             "riffle.spam",
             "riffle.screener.allow",
             "riffle.screener.block",
+            "riffle.screener.allow_notifications",
+            "riffle.screener.allow_marketing",
             "riffle.copy_thread",
             "riffle.copy_message_id",
             "riffle.copy_gmail_link",

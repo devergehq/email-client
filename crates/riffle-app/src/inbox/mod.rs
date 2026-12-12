@@ -73,10 +73,10 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
     let targets = w.targets();
     let mut t = hub.triage.lock().unwrap();
     let keys: Vec<ThreadKey> = targets.iter().filter_map(|id| key_for(&t, id)).collect();
-    const ON_THREADS: [&str; 12] = [
+    const ON_THREADS: [&str; 14] = [
         "riffle.done", "riffle.undone", "riffle.star", "riffle.mute", "riffle.toggle_read", "riffle.classify.critical",
         "riffle.classify.important", "riffle.classify.notification", "riffle.classify.marketing", "riffle.classify.sender",
-        "riffle.screener.allow", "riffle.screener.block",
+        "riffle.screener.allow", "riffle.screener.block", "riffle.screener.allow_notifications", "riffle.screener.allow_marketing",
     ];
     if ON_THREADS.contains(&cmd) && keys.is_empty() {
         return Some(true);
@@ -107,11 +107,17 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
             }
             None => None,
         },
-        "riffle.screener.allow" | "riffle.screener.block" => {
+        "riffle.screener.allow" | "riffle.screener.block" | "riffle.screener.allow_notifications" | "riffle.screener.allow_marketing" => {
             let Some(k) = keys.first() else { return Some(true) };
             let Some(sender) = sender_of(&t, k) else { return Some(true) };
-            if cmd.ends_with("allow") {
-                let class = arg.and_then(|a| MailClass::ALL.into_iter().find(|c| c.short_name().eq_ignore_ascii_case(a))).unwrap_or(MailClass::Important);
+            if cmd != "riffle.screener.block" {
+                // The lane: P and M pick Notifications and Marketing (D138).
+                let lane = match cmd {
+                    "riffle.screener.allow_notifications" => Some(MailClass::Notification),
+                    "riffle.screener.allow_marketing" => Some(MailClass::Marketing),
+                    _ => None,
+                };
+                let class = lane.or_else(|| arg.and_then(|a| MailClass::ALL.into_iter().find(|c| c.short_name().eq_ignore_ascii_case(a)))).unwrap_or(MailClass::Important);
                 Some(t.screen_in(&k.account, &sender, class, now))
             } else {
                 Some(t.screen_out(&k.account, &sender, now))

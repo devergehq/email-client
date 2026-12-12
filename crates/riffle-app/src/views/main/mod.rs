@@ -692,6 +692,17 @@ impl MainView {
         .flex_1()
         .min_h_0();
         let band: Vec<_> = rows.iter().filter(|r| r.critical_band).cloned().collect();
+        // The Screener's cursor row grows its decision chips, so its rows are
+        // not uniform; a new-senders list is short enough to lay out whole.
+        let list = if m.view == View::Screener {
+            let mut col = div().id("screener-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.));
+            for (i, r) in rows.iter().enumerate() {
+                col = col.child(self.row(t, i, r, None, row_h, focused_list, cx));
+            }
+            col.into_any_element()
+        } else {
+            list.into_any_element()
+        };
         div()
             .id("thread-list")
             .debug_selector(|| "list".into())
@@ -717,20 +728,35 @@ impl MainView {
             .into_any_element()
     }
 
-    /// The Important / Other / Agent drafts tabs over an inbox view (design frame, D133).
+    /// The tabs over a list: Important / Other / Agent drafts over an inbox
+    /// view (design frame, D133); New senders / Allowed / Blocked over the
+    /// Screener (window-screener frame, D138). A tab with no view is inert.
     fn list_tabs(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = &self.model;
-        let active = match m.view {
-            View::Inbox | View::Important => 0,
-            View::Other | View::Notifications | View::Marketing => 1,
-            View::AgentDrafts => 2,
+        let s = m.shared.borrow();
+        let mb = &s.mailbox;
+        let (active, tabs): (usize, Vec<(Option<View>, &str, usize)>) = match m.view {
+            View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::AgentDrafts => {
+                let active = match m.view {
+                    View::Inbox | View::Important => 0,
+                    View::AgentDrafts => 2,
+                    _ => 1,
+                };
+                let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
+                (active, tabs.into_iter().map(|(v, n)| (Some(v.clone()), n, mb.count(&v, &m.filter))).collect())
+            }
+            View::Screener | View::ScreenedOut => (
+                if m.view == View::Screener { 0 } else { 2 },
+                vec![
+                    (Some(View::Screener), "New senders", mb.count(&View::Screener, &m.filter)),
+                    (None, "Allowed", mb.allowed_senders(&m.filter)),
+                    (Some(View::ScreenedOut), "Blocked", mb.count(&View::ScreenedOut, &m.filter)),
+                ],
+            ),
             _ => return None,
         };
-        let s = m.shared.borrow();
-        let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
         let mut row = div().flex().items_end().gap(px(20.)).px(px(20.)).pt(px(16.));
-        for (k, (v, name)) in tabs.into_iter().enumerate() {
-            let count = s.mailbox.count(&v, &m.filter);
+        for (k, (v, name, count)) in tabs.into_iter().enumerate() {
             let on = k == active;
             let label_color = if on { h(t, "text.primary") } else { h(t, "text.secondary") };
             let count_color = if on { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
@@ -753,10 +779,12 @@ impl MainView {
                             .when(count > 0, |d| d.child(txt(t, count.to_string(), 12.0, if on { 600.0 } else { 400.0 }, count_color))),
                     )
                     .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.model.go(v.clone());
-                        this.after_change(window, cx);
-                    })),
+                    .when_some(v, |d, v| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            this.model.go(v.clone());
+                            this.after_change(window, cx);
+                        }))
+                    }),
             );
         }
         drop(s);
@@ -884,6 +912,39 @@ impl MainView {
             None => a11y::row_label(mb, &r.thread),
         };
         let done_key = s.keymap.bindings_for("riffle.done").into_iter().next().map(|b| b.keys.display(s.keymap.platform));
+        // The Screener draws "Name <address>", the lane the sender would land
+        // in, and on the cursor row the four decisions (window-screener, D138).
+        // A critical row above the Screener's list is the band's, not a new sender's.
+        let screener = m.view == View::Screener && remote.is_none() && !r.critical_band;
+        let sender = match (screener, msg) {
+            (true, Some(msg)) => match &msg.from.name {
+                Some(n) if !n.eq_ignore_ascii_case(&msg.from.email) => format!("{n} <{}>", msg.from.email),
+                _ => msg.from.email.clone(),
+            },
+            _ => sender,
+        };
+        let lane = screener.then(|| match mb.display_class(&r.thread) {
+            riffle_core::MailClass::Notification => "Notification",
+            riffle_core::MailClass::Marketing => "Marketing",
+            _ => "New",
+        });
+        let decisions: Vec<(usize, Option<String>, &'static str, &'static str)> = if screener && i == m.cursor {
+            [
+                ("riffle.screener.allow", "Allow → Inbox"),
+                ("riffle.screener.allow_notifications", "Allow → Notifications"),
+                ("riffle.screener.allow_marketing", "Allow → Marketing"),
+                ("riffle.screener.block", "Block"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(k, (cmd, text))| {
+                let key = s.keymap.bindings_for(cmd).into_iter().find(|b| b.context == "Screener").map(|b| b.keys.display(s.keymap.platform));
+                (k, key, cmd, text)
+            })
+            .collect()
+        } else {
+            vec![]
+        };
         drop(s);
         let (hl_subject, hl_snippet) = m.row_highlights(i);
         let cursor = i == m.cursor;
@@ -899,6 +960,17 @@ impl MainView {
             .items_center()
             .gap(px(6.))
             .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color)))
+            .when_some(lane, |d, lane| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("row-lane-{i}"))
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(h(t, "bg.row.hover"))
+                        .child(txt(t, lane, 11.0, 400.0, h(t, "text.secondary"))),
+                )
+            })
             .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
             .child(div().flex_1())
             .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
@@ -909,6 +981,35 @@ impl MainView {
                 .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
                 .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis());
         }
+        if !decisions.is_empty() {
+            let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
+            for (k, key, cmd, text) in decisions {
+                chips = chips.child(
+                    div()
+                        .id(("screener-action", k))
+                        .debug_selector(move || format!("screener-action-{k}"))
+                        .role(Role::Button)
+                        .aria_label(text)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(9.))
+                        .py(px(4.))
+                        .rounded(px(5.))
+                        .bg(h(t, "bg.sidebar"))
+                        .border_1()
+                        .border_color(h(t, "border.subtle"))
+                        .when_some(key, |d, k| d.child(div().font_family(mono).text_size(px(10.)).text_color(h(t, "text.tertiary")).child(k)))
+                        .child(txt(t, text, 12.0, 400.0, h(t, "text.primary")))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.model.cursor = i;
+                            this.run(cmd, None, window, cx);
+                        })),
+                );
+            }
+            main = main.child(chips);
+        }
         div()
             .id(("row", i))
             .debug_selector(move || format!("row-{i}"))
@@ -916,7 +1017,8 @@ impl MainView {
             .aria_label(aria)
             .aria_selected(selected)
             .w_full()
-            .h(px(row_h))
+            .when(m.view != View::Screener, |d| d.h(px(row_h)))
+            .flex_none()
             .p(px(12.))
             .flex()
             .gap(px(12.))
@@ -946,7 +1048,7 @@ impl MainView {
                     ),
             )
             .child(main)
-            .when(cursor && snippet_lines > 0, |d| {
+            .when(cursor && snippet_lines > 0 && !screener, |d| {
                 d.when_some(done_key, |d, k| {
                     d.child(
                         div()

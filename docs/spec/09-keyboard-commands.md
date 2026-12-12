@@ -164,6 +164,8 @@ One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mec
 | List | `riffle.trash` | Move to Trash | `delete` | `delete` | = | AM |
 | Screener | `riffle.screener.allow` | Screen in (allow sender) | `y` | `y` | = | TRI, D71 |
 | Screener | `riffle.screener.block` | Screen out sender | `n` | `n` | = | TRI, D71 |
+| Screener | `riffle.screener.allow_notifications` | Screen in to Notifications | `p` | `p` | = | TRI, D138 |
+| Screener | `riffle.screener.allow_marketing` | Screen in to Marketing | `m` | `m` | = | TRI, D138 |
 | AgentDrafts | `riffle.agent_draft.approve` | Approve: open as a provider draft in compose | `enter` | `enter` | = | D79 |
 | AgentDrafts | `riffle.agent_draft.edit` | Edit the agent draft in place (stays in the queue) | `i` | `i` | = | D79 |
 | AgentDrafts | `riffle.agent_draft.discard` | Discard the agent draft | `delete` | `delete` | = | MNU, D79 |
@@ -588,11 +590,11 @@ Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on
 
 <!-- check-summary:begin -->
 ```
-contexts=18 table_rows=207
-bindings mac/riffle=209
-bindings mac/superhuman=209
-bindings win/riffle=195
-bindings win/superhuman=195
+contexts=18 table_rows=209
+bindings mac/riffle=211
+bindings mac/superhuman=211
+bindings win/riffle=197
+bindings win/superhuman=197
 reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=52
 win_exceptions=44 win_mechanical_mismatch=0
 preset_diff=5 keys h i shift-u u z (expected h i shift-u u z)

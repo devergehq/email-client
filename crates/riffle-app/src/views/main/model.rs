@@ -523,7 +523,16 @@ impl WindowModel {
             "SearchText" => &["riffle.search.run", "riffle.search.recent_next", "riffle.search.close", "riffle.palette"],
             "Banner" => &["riffle.reauth_account", "riffle.focus_next_pane", "riffle.palette", "riffle.shortcuts"],
             // REQ-USR-07: the Screener shows its own decision keys.
-            "Screener" => &["riffle.screener.allow", "riffle.screener.block", "riffle.open", "riffle.next", "riffle.palette"],
+            "Screener" => &[
+                "riffle.screener.allow",
+                "riffle.screener.allow_notifications",
+                "riffle.screener.allow_marketing",
+                "riffle.screener.block",
+                "riffle.open",
+                "riffle.next",
+                "riffle.search",
+                "riffle.palette",
+            ],
             "Palette" => &["palette.run", "palette.next", "palette.previous", "palette.close"],
             "Overlay" => &["overlay.close", "riffle.palette", "riffle.search", "riffle.compose"],
             // The inbox design frame's shortcut bar (D135).
@@ -1027,6 +1036,11 @@ impl WindowModel {
             "riffle.classify.notification" => self.triage(TriageAction::Reclassify(MailClass::Notification), targets),
             "riffle.classify.marketing" => self.triage(TriageAction::Reclassify(MailClass::Marketing), targets),
             "riffle.screener.allow" => self.triage(TriageAction::ScreenIn, targets),
+            "riffle.screener.allow_notifications" | "riffle.screener.allow_marketing" => {
+                let class = if cmd.ends_with("notifications") { MailClass::Notification } else { MailClass::Marketing };
+                self.triage(TriageAction::Reclassify(class), targets.clone());
+                self.triage(TriageAction::ScreenIn, targets);
+            }
             "riffle.screener.block" => self.triage(TriageAction::ScreenOut, targets),
             "riffle.trash" | "riffle.spam" => {
                 let label = if cmd == "riffle.trash" { Label::Trash } else { Label::Spam };
@@ -1880,6 +1894,11 @@ pub fn hint_label(cmd: &str) -> String {
         "riffle.reply_all" => "Reply all".into(),
         "riffle.compose" => "Compose".into(),
         "riffle.search" => "Search".into(),
+        // The Screener's decisions, as its row chips name them (D138).
+        "riffle.screener.allow" => "Allow".into(),
+        "riffle.screener.allow_notifications" => "To Notifications".into(),
+        "riffle.screener.allow_marketing" => "To Marketing".into(),
+        "riffle.screener.block" => "Block".into(),
         _ => short_title(cmd),
     }
 }

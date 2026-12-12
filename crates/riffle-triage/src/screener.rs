@@ -73,6 +73,15 @@ impl ScreenerBook {
         self.accounts.entry(a.0.clone()).or_default()
     }
 
+    /// Senders allowed on an account: the screened-in list plus Screen in
+    /// decisions, less any later Screen out (the Screener's Allowed tab).
+    pub fn allowed_count(&self, a: &AccountId) -> usize {
+        let Some(s) = self.account(a) else { return 0 };
+        let mut keys: BTreeSet<&SenderKey> = s.screened_in.iter().filter(|k| s.decision(k) != Some(Decision::Out)).collect();
+        keys.extend(s.decisions.values().filter(|(_, d)| matches!(d, Decision::In { .. })).map(|(k, _)| k));
+        keys.len()
+    }
+
     /// On the screened-in list, or screened in by decision.
     pub fn is_screened_in(&self, a: &AccountId, it: &MailItem) -> bool {
         let Some(s) = self.account(a) else { return false };

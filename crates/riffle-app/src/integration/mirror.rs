@@ -70,6 +70,7 @@ pub fn mirror_triage(t: &Triage, mb: &mut Mailbox) {
             }),
         }
     }
+    mb.screener_allowed = t.inbox.accounts.values().map(|i| (i.account.id.clone(), t.screener.allowed_count(&i.account.id))).collect();
     mb.threads.clear();
     mb.messages.clear();
     mb.possibly_critical.clear();
