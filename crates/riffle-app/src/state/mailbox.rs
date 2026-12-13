@@ -277,6 +277,11 @@ pub struct Mailbox {
     /// zero until reply tracking and done history land (M2).
     pub critical_waiting: usize,
     pub critical_done_today: usize,
+    /// Thread summaries to show above the messages (REQ-RDR-26; filled by
+    /// agents in M2, by the design capture until then).
+    pub summaries: BTreeMap<ThreadId, ThreadSummary>,
+    /// Who starred a thread, when an agent did ("Starred by Bob").
+    pub starred_by: BTreeMap<ThreadId, String>,
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,
@@ -706,4 +711,12 @@ pub fn action_name(a: &TriageAction) -> String {
         TriageAction::ScreenIn => "Allow Sender".into(),
         TriageAction::ScreenOut => "Screen Out".into(),
     }
+}
+
+/// A summary drawn in its own block above a thread, never as mail content.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadSummary {
+    /// Who produced it: "local model (llama3.1:8b)", "Bob via MCP".
+    pub by: String,
+    pub text: String,
 }

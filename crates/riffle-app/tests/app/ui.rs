@@ -473,3 +473,67 @@ fn lane_frames_critical_lane_and_notification_tabs(cx: &mut TestAppContext) {
     });
     assert!(vcx.debug_bounds("list-tab-2").is_some());
 }
+
+/// The thread-reading frame (D140): Reader Off on a wide window keeps the
+/// sidebar; the open thread shows "Thread" and its breadcrumb, the newest
+/// message's from-row under the subject, the summary, the earlier messages as
+/// rows that expand on click, and a reply prompt that starts the reply.
+#[gpui::test]
+fn reading_frame_full_width_thread(cx: &mut TestAppContext) {
+    use riffle_app::state::layout::ReaderPosition;
+    use riffle_app::views::main::model::Pane;
+    use riffle_core::ids::ThreadId;
+    let now = 1_796_942_460_000_i64;
+    let mut mb = Builder::default()
+        .account("me", "ME", "me@example.com")
+        .thread("me", "t-h", "Harbour Legal", "Countersign by Fri", MailClass::Important, &[riffle_core::label::Label::Starred])
+        .at("t-h", now)
+        .earlier("t-h", 1, "Jordan", "jordan@harbour.example", "Attaching v2", now - 5491 * 60_000)
+        .earlier("t-h", 2, "Patrick", "me@example.com", "Thanks", now - 5349 * 60_000)
+        .build();
+    mb.summaries.insert(ThreadId::new("t-h"), riffle_app::state::mailbox::ThreadSummary { by: "local model (test)".into(), text: "3 messages.".into() });
+    mb.starred_by.insert(ThreadId::new("t-h"), "Bob".into());
+    let (view, vcx, _shared) = open(cx, mb);
+    vcx.simulate_resize(size(px(1440.), px(900.)));
+    view.update(vcx, |v, cx| {
+        v.model.layout.reader = ReaderPosition::Off;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("stacked").is_some());
+    assert!(vcx.debug_bounds("sidebar").is_some(), "Reader Off on a wide window keeps the sidebar");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.focus, Pane::Reader);
+        assert_eq!(v.model.thread_breadcrumb().as_deref(), Some("Inbox › Harbour Legal"));
+        let labels: Vec<String> = v.model.footer_hint_pairs().into_iter().map(|(_, l)| l).collect();
+        assert_eq!(labels, ["Done", "Star", "Reply", "Reply all", "Forward", "Compose", "Headers", "Next message", "Commands"]);
+    });
+    assert!(vcx.debug_bounds("thread-breadcrumb").is_some());
+    // The column is the frame's 976 pt, centred in the pane.
+    let subject = vcx.debug_bounds("reader-subject").unwrap();
+    assert_eq!(f32::from(subject.size.width), 976.0);
+    // From-row (newest, index 2) above the summary, summary above the rows.
+    let from = vcx.debug_bounds("reader-from-2").expect("lifted from-row");
+    let summary = vcx.debug_bounds("thread-summary").expect("summary block");
+    let line0 = vcx.debug_bounds("reader-card-line-0").expect("collapsed row");
+    assert!(from.origin.y < summary.origin.y && summary.origin.y < line0.origin.y);
+    assert!(vcx.debug_bounds("reader-card-line-1").is_some());
+    let reply = vcx.debug_bounds("reply-prompt").expect("reply prompt");
+    assert!(reply.origin.y > line0.origin.y);
+    // A collapsed row still expands on click.
+    vcx.simulate_click(line0.center(), Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reader-card-line-0").is_none(), "expanded");
+    assert!(vcx.debug_bounds("reader-card-0").is_some());
+    // The prompt starts the reply.
+    let reply = vcx.debug_bounds("reply-prompt").unwrap();
+    vcx.simulate_click(reply.center(), Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert!(v.model.compose.is_some(), "reply opened"));
+    // Narrowed below 772 pt, stacked mode drops the sidebar again.
+    vcx.simulate_resize(size(px(700.), px(800.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("sidebar").is_none() && vcx.debug_bounds("icon-rail").is_none());
+}

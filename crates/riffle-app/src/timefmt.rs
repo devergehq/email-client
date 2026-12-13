@@ -60,6 +60,13 @@ pub fn reader_time(ms: i64, now_ms: i64, tz_min: i32) -> String {
     }
 }
 
+/// A collapsed message's time in the thread view: "9:41 am" today, else
+/// the list's day label and the clock ("Mon 2:10 pm", the thread-reading frame).
+pub fn card_time(ms: i64, now_ms: i64, tz_min: i32) -> String {
+    let full = reader_time(ms, now_ms, tz_min);
+    full.replacen(", ", " ", 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +79,13 @@ mod tests {
         assert_eq!(reader_time(NOW, NOW, AEDT), "9:41 am");
         assert_eq!(reader_time(NOW + 4 * 3_600_000, NOW, AEDT), "1:41 pm");
         assert_eq!(reader_time(NOW - 10 * 3_600_000, NOW, AEDT), "Yesterday, 11:41 pm");
+    }
+
+    #[test]
+    fn card_time_weekday_and_clock() {
+        assert_eq!(card_time(NOW, NOW, AEDT), "9:41 am");
+        assert_eq!(card_time(NOW - 5491 * 60_000, NOW, AEDT), "Mon 2:10 pm");
+        assert_eq!(card_time(NOW - 4356 * 60_000, NOW, AEDT), "Tue 9:05 am");
     }
 
     #[test]

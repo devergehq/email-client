@@ -159,6 +159,11 @@ fn lane_extras(b: Builder, scene: &str) -> Builder {
             .thread("deverge", "t-sentry", "Sentry", "New issue: TypeError in checkout.ts", Notification, &[Imp])
             .snippet("t-sentry", "12 events · 4 users")
             .at("t-sentry", t(166)),
+        // The thread-reading frame: three earlier messages above the newest.
+        "reading" => b
+            .earlier("t-harbour", 1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", t(5491))
+            .earlier("t-harbour", 2, "Patrick D'Orival", "patrick@deverge.example", "Thanks — happy with 9.2 if the cap is fees paid in the prior 12 months.", t(5349))
+            .earlier("t-harbour", 3, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Agreed. Sending v3 through DocuSign shortly.", t(4356)),
         _ => b,
     }
 }
@@ -173,6 +178,18 @@ fn lane_tags(mb: &mut Mailbox, scene: &str) {
     for (id, tag) in tags {
         mb.tags.insert(riffle_core::ids::ThreadId::new(*id), tag.to_string());
     }
+    if scene == "reading" {
+        mb.summaries.insert(
+            riffle_core::ids::ThreadId::new("t-harbour"),
+            crate::state::mailbox::ThreadSummary {
+                by: "local model (llama3.1:8b)".into(),
+                text: "4 messages. Contract v3 is signed by the other party; you must countersign by Fri 5pm AEDT. Only change: clause 9.2 liability cap.".into(),
+            },
+        );
+        mb.touch();
+    }
+    // Every frame that shows Harbour Legal names Bob as the one who starred it.
+    mb.starred_by.insert(riffle_core::ids::ThreadId::new("t-harbour"), "Bob".into());
     if scene == "critical" {
         if let Some(th) = mb.threads.iter_mut().find(|t| t.id.as_str() == "t-google") {
             th.subject = "Security alert: new sign-in on Windows".into();
@@ -237,6 +254,13 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         "notifications" => crate::state::mailbox::View::Notifications,
         _ => crate::state::mailbox::View::Important,
     };
+    if req.scene == "reading" {
+        // Reader Off (stacked) with Harbour Legal open full width.
+        model.layout.reader = crate::state::layout::ReaderPosition::Off;
+        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
+        model.stacked_open = true;
+        model.focus = crate::views::main::model::Pane::Reader;
+    }
     if matches!(req.scene.as_str(), "screener" | "notifications") {
         // The cursor on the first new sender, below the Critical band's rows.
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);

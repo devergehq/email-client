@@ -116,6 +116,11 @@ impl Layout {
         }
     }
 
+    /// The mode the width alone would give, as if the reader were showing.
+    pub fn mode_ignoring_reader(&self, window_width: f32) -> Mode {
+        Layout { reader: ReaderPosition::Right, ..self.clone() }.mode(window_width)
+    }
+
     /// The sidebar's drawn width at a window width.
     pub fn sidebar_drawn(&self, window_width: f32) -> f32 {
         match self.mode(window_width) {
@@ -128,7 +133,17 @@ impl Layout {
                     ICON_RAIL
                 }
             }
-            Mode::Stacked => 0.0,
+            // Reader Off on a wide window keeps the sidebar, as the
+            // thread-reading design frame draws it (D140); narrowed stacked
+            // mode does not.
+            Mode::Stacked => {
+                let natural = Layout { reader: ReaderPosition::Right, ..self.clone() };
+                if self.reader == ReaderPosition::Off && natural.mode(window_width) != Mode::Stacked {
+                    natural.sidebar_drawn(window_width)
+                } else {
+                    0.0
+                }
+            }
         }
     }
 }

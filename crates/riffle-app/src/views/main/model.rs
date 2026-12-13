@@ -516,6 +516,19 @@ impl WindowModel {
         format!("{t} — Riffle")
     }
 
+    /// "Important › Harbour Legal" while a thread is open full width in
+    /// stacked mode (the thread-reading frame's toolbar, D140).
+    pub fn thread_breadcrumb(&self) -> Option<String> {
+        if self.kind != WindowKind::Viewer || self.mode() != Mode::Stacked || !self.stacked_open {
+            return None;
+        }
+        let id = self.focused_thread()?;
+        let s = self.shared.borrow();
+        let m = s.mailbox.latest(&id)?;
+        let who = m.from.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| m.from.email.clone());
+        Some(format!("{} › {who}", self.view.title()))
+    }
+
     /// Footer hints for the focused pane, 4–7 of them, from the live keymap (REQ-WIN-13).
     pub fn footer_hints(&self) -> Vec<String> {
         self.footer_hint_pairs().into_iter().map(|(k, l)| format!("{k} {l}")).collect()
@@ -529,7 +542,9 @@ impl WindowModel {
                 &["riffle.send", "riffle.send_and_done", "riffle.compose.attach", "riffle.compose.pop_out", "riffle.compose.close"]
             }
             "Reader" | "AttachmentStrip" => {
-                &["riffle.done", "riffle.star", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.view.metadata", "riffle.next_message", "riffle.palette"]
+                // The thread-reading frame's bar, with Next message in Search's
+                // place so the reader's keys stay its own (REQ-USR-07, D140).
+                &["riffle.done", "riffle.star", "riffle.reply", "riffle.reply_all", "riffle.forward", "riffle.compose", "riffle.view.metadata", "riffle.next_message", "riffle.palette"]
             }
             "SearchText" => &["riffle.search.run", "riffle.search.recent_next", "riffle.search.close", "riffle.palette"],
             "Banner" => &["riffle.reauth_account", "riffle.focus_next_pane", "riffle.palette", "riffle.shortcuts"],
@@ -1509,7 +1524,7 @@ impl WindowModel {
 
     fn visible_panes(&self) -> Vec<Pane> {
         let mut p = Vec::new();
-        if self.mode() != Mode::Stacked && !self.layout.sidebar_hidden {
+        if self.layout.sidebar_drawn(self.width) > 0.0 {
             p.push(Pane::Sidebar);
         }
         p.push(Pane::List);
@@ -1909,6 +1924,7 @@ pub fn hint_label(cmd: &str) -> String {
         "riffle.reply_all" => "Reply all".into(),
         "riffle.compose" => "Compose".into(),
         "riffle.search" => "Search".into(),
+        "riffle.next_message" => "Next message".into(),
         // The Screener's decisions, as its row chips name them (D138).
         "riffle.screener.allow" => "Allow".into(),
         "riffle.screener.allow_notifications" => "To Notifications".into(),
