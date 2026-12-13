@@ -242,6 +242,8 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
     }
     configure_reader();
+    // Open with the panel showing: a late toggle may never be drawn.
+    crate::reader::configure(|s| s.metadata_on_open = true);
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
     cx.spawn(async move |cx| {
