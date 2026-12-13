@@ -1905,6 +1905,78 @@ impl WindowModel {
     }
 }
 
+/// The shortcut overlay's sections flowed into `n` columns, in order, each
+/// column filled to about an even share of the rows (the design frame's
+/// four-column sheet, D143). A heading counts as one row.
+pub fn overlay_columns(sections: Vec<OverlaySection>, n: usize) -> Vec<Vec<OverlaySection>> {
+    let n = n.max(1);
+    let weight = |s: &OverlaySection| s.rows.len() + 1;
+    let total: usize = sections.iter().map(weight).sum();
+    let target = total.div_ceil(n);
+    let mut cols: Vec<Vec<OverlaySection>> = vec![vec![]];
+    let mut used = 0;
+    let mut left = sections.len();
+    for sec in sections {
+        let w = weight(&sec);
+        let cols_left = n - cols.len();
+        // Start a new column once this one is full, keeping enough
+        // sections for the columns still to come.
+        if used > 0 && used + w / 2 > target && cols_left > 0 && left > 0 {
+            cols.push(vec![]);
+            used = 0;
+        }
+        used += w;
+        left -= 1;
+        cols.last_mut().unwrap().push(sec);
+    }
+    cols
+}
+
+/// A command's distinct bindings as one keycap label: "J / ↓", and a run of
+/// one modifier over 1 to 9 as "⌘1–9" (the frame's "1-9", D143).
+pub fn join_keys(keys: &[String]) -> String {
+    if keys.len() == 9 && keys[0].ends_with(|c: char| c.is_ascii_digit()) {
+        let prefix = &keys[0][..keys[0].len() - 1];
+        let run = keys.iter().enumerate().all(|(i, k)| k.strip_prefix(prefix) == Some(&(i + 1).to_string()));
+        if run {
+            return format!("{prefix}1–9");
+        }
+    }
+    keys.join(" / ")
+}
+
+/// The palette row's group label and icon (the design frame's right-hand
+/// "Message" / "Go" / "Settings" column, D143).
+pub fn palette_group(kind: &EntryKind) -> (&'static str, &'static str) {
+    match kind {
+        EntryKind::Command(id) => {
+            if id.contains("snooze") && !id.starts_with("riffle.go_to.") {
+                return ("Triage", "alarm-clock");
+            }
+            if id.starts_with("riffle.settings") || id.starts_with("riffle.preferences") {
+                return ("Settings", "settings");
+            }
+            let c = Category::of(id);
+            let icon = match c {
+                Category::Navigation => "chevron-right",
+                Category::Triage => "check",
+                Category::Classify => "zap",
+                Category::Compose => "square-pen",
+                Category::View => "layers",
+                Category::Search => "search",
+                Category::GoTo => "list-filter",
+                Category::Accounts => "at-sign",
+                Category::Attachments => "paperclip",
+                Category::Agents => "bot",
+            };
+            (c.title(), icon)
+        }
+        EntryKind::Label { .. } => ("Label", "layers-2"),
+        EntryKind::Account(_) => ("Account", "at-sign"),
+        EntryKind::SavedSearch(_) => ("Saved search", "search"),
+    }
+}
+
 /// Why a command cannot run now (shown dimmed in the palette).
 fn unavailable_reason(id: &str, st: &MenuState) -> Option<String> {
     let needs_sel = Category::of(id) == Category::Triage || Category::of(id) == Category::Classify;

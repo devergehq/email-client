@@ -913,3 +913,20 @@ fn draft_id_unique_and_kept_by_clone_and_pop_out() {
     });
     assert_eq!(popped, Some(id));
 }
+
+#[test]
+fn overlay_columns_flow_every_section_in_order_and_keys_join() {
+    use riffle_app::views::main::model::{join_keys, overlay_columns};
+    let mut m = viewer(important(2));
+    keys(&mut m, "?");
+    let secs = m.overlay_sections();
+    let titles: Vec<String> = secs.iter().map(|s| s.title.clone()).collect();
+    let cols = overlay_columns(secs, 4);
+    assert_eq!(cols.len(), 4, "four columns");
+    let flowed: Vec<String> = cols.iter().flatten().map(|s| s.title.clone()).collect();
+    assert_eq!(flowed, titles, "every section, in order (REQ-KEY-14)");
+    let s = |v: &[&str]| v.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    assert_eq!(join_keys(&s(&["J", "↓"])), "J / ↓");
+    assert_eq!(join_keys(&s(&["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"])), "⌘1–9");
+    assert_eq!(join_keys(&s(&["⌘K"])), "⌘K");
+}

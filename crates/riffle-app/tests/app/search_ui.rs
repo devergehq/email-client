@@ -196,3 +196,49 @@ fn search_operator_chips_read_like_the_frame() {
     assert_eq!(search::operator_chips(r#"invoice "due date" before:2026-02-28"#), ["invoice", "\"due date\"", "before: 28 Feb"]);
     assert_eq!(search::operator_chips("after:yesterday"), ["after: yesterday"]);
 }
+
+// ---- Command palette and shortcut overlay (command-palette, keyboard-shortcuts-overlay, D143)
+
+#[gpui::test]
+fn palette_and_shortcut_overlay_follow_the_frames(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(4));
+    vcx.simulate_keystrokes("cmd-k");
+    view.update(vcx, |v, cx| {
+        v.model.palette_type("go to");
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let sheet = vcx.debug_bounds("palette").expect("palette drawn");
+    assert_eq!(f32::from(sheet.size.width).round(), 600.0, "the frame's 600 pt sheet");
+    let query = vcx.debug_bounds("palette-query").expect("query row");
+    let rows = vcx.debug_bounds("palette-rows").expect("result rows");
+    assert!(query.bottom_left().y <= rows.origin.y + px(1.), "query row above the results");
+    // A row: title, then its group label, then its shortcut, at the right.
+    let group = vcx.debug_bounds("palette-group-0").expect("group label");
+    let keys = vcx.debug_bounds("palette-keys-0").expect("shortcut keycap");
+    assert!(group.origin.x < keys.origin.x, "group label before the keycap");
+    assert!(sheet.top_right().x - keys.top_right().x < px(24.), "keycap at the right edge");
+    let hints = vcx.debug_bounds("palette-hints").expect("hint row");
+    assert!(hints.origin.y >= rows.bottom_left().y - px(1.), "hints below the rows");
+    let (gl, title) = view.read_with(vcx, |v, _| {
+        let Some(riffle_app::views::main::model::Overlay::Palette(p)) = &v.model.overlay else { panic!("palette") };
+        let e = p.row(0).unwrap();
+        (riffle_app::views::main::model::palette_group(&e.kind).0, e.title.clone())
+    });
+    assert!(title.starts_with("Go to"), "{title}");
+    assert_eq!(gl, "Go to");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    // The overlay: a wide sheet, the close hint, sections in four columns.
+    vcx.simulate_keystrokes("?");
+    vcx.run_until_parked();
+    let sheet = vcx.debug_bounds("shortcut-overlay").expect("overlay drawn");
+    assert!(f32::from(sheet.size.width) >= 1000.0, "wide sheet: {sheet:?}");
+    let hint = vcx.debug_bounds("overlay-hint").expect("close hint");
+    assert!(hint.origin.x > sheet.origin.x + sheet.size.width / 2., "hint at the right");
+    let cols: Vec<_> = ["overlay-column-0", "overlay-column-1", "overlay-column-2", "overlay-column-3"].iter().map(|id| vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"))).collect();
+    for w in cols.windows(2) {
+        assert!(w[0].origin.x < w[1].origin.x, "columns left to right");
+        assert_eq!(w[0].origin.y, w[1].origin.y, "columns share a top edge");
+    }
+}

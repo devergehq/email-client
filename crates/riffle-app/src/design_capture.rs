@@ -320,6 +320,15 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     if req.scene == "search" {
         search_results(&mut model);
     }
+    // The palette and shortcut frames: open over the Important list, the
+    // palette with a query typed in (Snooze is unshipped in M1, so not the frame's "snooze").
+    if req.scene == "palette" {
+        model.run("riffle.palette");
+        model.palette_type("go to");
+    }
+    if req.scene == "shortcuts" {
+        model.run("riffle.shortcuts");
+    }
     if matches!(req.scene.as_str(), "screener" | "notifications") {
         // The cursor on the first new sender, below the Critical band's rows.
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);

@@ -1305,54 +1305,190 @@ impl MainView {
 
     fn overlay(&self, t: &Theme, _cx: &mut Context<Self>) -> Option<AnyElement> {
         let o = self.model.overlay.as_ref()?;
-        let mut sheet = div()
-            .id("overlay")
-            .w(px(640.))
-            .max_h(px(480.))
-            .rounded(px(RADIUS_POPOVER))
-            .bg(h(t, "bg.raised"))
-            .border_1()
-            .border_color(h(t, "border.subtle"))
-            .p(px(SPACING[3]))
-            .flex()
-            .flex_col()
-            .gap(px(SPACING[1]));
-        match o {
+        let mono = t.font("font.mono").family;
+        // A keycap: mono text on the row-hover fill, stroked (the frames').
+        let cap = |keys: String, framed: bool| {
+            div()
+                .flex_none()
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .when(framed, |d| d.bg(h(t, "bg.row.hover")).border_1().border_color(h(t, "border.subtle")))
+                .child(div().font_family(mono).text_size(px(10.)).line_height(px(14.)).text_color(h(t, if framed { "text.primary" } else { "text.secondary" })).child(keys))
+        };
+        let hint = |k: &str, what: &str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.secondary")).child(k.to_string()))
+                .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(what.to_string()))
+        };
+        let (sheet, top) = match o {
             Overlay::Palette(p) => {
-                sheet = sheet.debug_selector(|| "palette".into()).role(Role::Dialog).aria_label("Command palette");
-                if let Some(hd) = p.header() {
-                    sheet = sheet.child(label(t, hd, "text.secondary", "font.footer"));
-                }
-                sheet = sheet.child(div().id("palette-query").role(Role::SearchInput).aria_label("Command").child(label(t, p.query.text.clone(), "text.primary", "font.ui")));
+                // The command-palette frame (D143): query row with the
+                // command glyph, icon + title + group + keycap rows, hints.
+                let mut sheet = div()
+                    .id("overlay")
+                    .debug_selector(|| "palette".into())
+                    .role(Role::Dialog)
+                    .aria_label("Command palette")
+                    .w(px(600.))
+                    .rounded(px(RADIUS_POPOVER))
+                    .bg(h(t, "bg.raised"))
+                    .border_1()
+                    .border_color(h(t, "border.subtle"))
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col();
+                sheet = sheet.child(
+                    div()
+                        .id("palette-query")
+                        .debug_selector(|| "palette-query".into())
+                        .role(Role::SearchInput)
+                        .aria_label("Command")
+                        .h(px(46.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(16.))
+                        .border_b_1()
+                        .border_color(h(t, "border.subtle"))
+                        .child(crate::icons::icon("command", 15., h(t, "text.secondary")))
+                        .child(txt(t, p.query.text.clone(), 15.0, 400.0, h(t, "text.primary")).flex_1())
+                        // The captured selection (REQ-KEY-09), quiet at the right.
+                        .when_some(p.header(), |d, hd| d.child(div().debug_selector(|| "palette-header".into()).child(txt(t, hd, 11.0, 400.0, h(t, "text.tertiary"))))),
+                );
+                let mut list = div().debug_selector(|| "palette-rows".into()).flex_none().flex().flex_col().p(px(6.));
                 for (i, r) in p.results.iter().take(12).enumerate() {
                     let e = &p.entries[r.index];
                     let text = match &e.shortcut {
                         Some(s) => format!("{}  {s}", e.title),
                         None => e.title.clone(),
                     };
-                    let token = if r.dimmed.is_some() { "text.tertiary" } else { "text.primary" };
-                    sheet = sheet.child(
+                    let (group, glyph) = model::palette_group(&e.kind);
+                    let dim = r.dimmed.is_some();
+                    let fg = h(t, if dim { "text.tertiary" } else { "text.primary" });
+                    list = list.child(
                         div()
                             .id(("palette-row", i))
                             .role(Role::ListBoxOption)
-                            .aria_label(text.clone())
+                            .aria_label(text)
                             .aria_selected(i == p.cursor)
-                            .when(i == p.cursor, |d| d.bg(t.row_selected(true)))
-                            .child(label(t, text, token, "font.ui")),
+                            .h(px(34.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(10.))
+                            .rounded(px(6.))
+                            .when(i == p.cursor, |d| d.bg(h(t, "bg.row.hover")))
+                            .child(crate::icons::icon(glyph, 14., h(t, if dim { "text.tertiary" } else { "text.secondary" })))
+                            .child(txt(t, e.title.clone(), 13.0, 400.0, fg).flex_1().min_w_0().overflow_hidden().whitespace_nowrap())
+                            .child(div().debug_selector(move || format!("palette-group-{i}")).child(txt(t, group, 11.0, 400.0, h(t, "text.tertiary"))))
+                            .when_some(e.shortcut.clone(), |d, s| d.child(div().debug_selector(move || format!("palette-keys-{i}")).child(cap(s, false)))),
                     );
                 }
+                sheet = sheet.child(list).child(
+                    div()
+                        .debug_selector(|| "palette-hints".into())
+                        .h(px(30.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .px(px(14.))
+                        .border_t_1()
+                        .border_color(h(t, "border.subtle"))
+                        .child(hint("↑↓", "navigate"))
+                        .child(hint("⏎", "run"))
+                        .child(hint("Esc", "close")),
+                );
+                (sheet, 150.)
             }
-            Overlay::Shortcuts(_) => {
-                sheet = sheet.debug_selector(|| "shortcut-overlay".into()).role(Role::Dialog).aria_label("Keyboard shortcuts");
-                for (si, sec) in self.model.overlay_sections().into_iter().enumerate() {
-                    sheet = sheet.child(div().id(("overlay-heading", si)).role(Role::Heading).aria_label(sec.title.clone()).child(label(t, sec.title, "text.primary", "font.ui.emphasis")));
-                    for r in sec.rows.into_iter().take(40) {
-                        sheet = sheet.child(label(t, format!("{}  {}", r.keys, r.title), "text.secondary", "font.ui"));
+            Overlay::Shortcuts(so) => {
+                // The keyboard-shortcuts frame (D143): a wide sheet, title and
+                // close hint, REQ-KEY-14's sections flowed into four columns.
+                let close = if so.filter.text.is_empty() {
+                    "? or Esc to close · edit in Settings › Keyboard".to_string()
+                } else {
+                    format!("filter “{}” · Esc to close", so.filter.text)
+                };
+                let mut cols = div().id("overlay-columns").flex().items_start().gap(px(28.)).overflow_y_scroll().max_h(px(640.));
+                let mut si = 0usize;
+                for (ci, col) in model::overlay_columns(self.model.overlay_sections(), 4).into_iter().enumerate() {
+                    let mut c = div().debug_selector(move || format!("overlay-column-{ci}")).flex_1().min_w_0().flex().flex_col();
+                    for (n, sec) in col.into_iter().enumerate() {
+                        let k = si;
+                        si += 1;
+                        c = c.child(
+                            div()
+                                .id(("overlay-heading", k))
+                                .role(Role::Heading)
+                                .aria_label(sec.title.clone())
+                                .when(n > 0, |d| d.mt(px(14.)))
+                                .pb(px(6.))
+                                .child(txt(t, sec.title.to_uppercase(), 11.0, 600.0, h(t, "text.tertiary"))),
+                        );
+                        // One row per command, its bindings joined as the
+                        // frame's "J / K" (every binding still listed).
+                        let mut merged: Vec<(String, String, Vec<String>)> = vec![];
+                        for r in sec.rows {
+                            let keys = r.keys.replace(" then ", " ");
+                            match merged.iter_mut().find(|m| m.0 == r.command) {
+                                Some(m) if !m.2.contains(&keys) => m.2.push(keys),
+                                Some(_) => {}
+                                None => merged.push((r.command, r.title, vec![keys])),
+                            }
+                        }
+                        for (_, title, keys) in merged.into_iter().take(40) {
+                            let keys = model::join_keys(&keys);
+                            let r_title = title;
+                            c = c.child(
+                                div()
+                                    .h(px(29.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(txt(t, r_title, 13.0, 400.0, h(t, "text.primary")).flex_1().min_w_0().overflow_hidden().whitespace_nowrap())
+                                    .child(cap(keys, true)),
+                            );
+                        }
                     }
+                    cols = cols.child(c);
                 }
+                let sheet = div()
+                    .id("overlay")
+                    .debug_selector(|| "shortcut-overlay".into())
+                    .role(Role::Dialog)
+                    .aria_label("Keyboard shortcuts")
+                    .w(px(1100.))
+                    .max_w(gpui::relative(0.9))
+                    .rounded(px(14.))
+                    .bg(h(t, "bg.raised"))
+                    .border_1()
+                    .border_color(h(t, "border.subtle"))
+                    .shadow_lg()
+                    .px(px(28.))
+                    .pt(px(26.))
+                    .pb(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(txt(t, "Keyboard shortcuts", 18.0, 600.0, h(t, "text.primary")).flex_1())
+                            .child(div().debug_selector(|| "overlay-hint".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(close)),
+                    )
+                    .child(cols);
+                (sheet, 110.)
             }
-        }
-        Some(div().absolute().inset_0().flex().justify_center().pt(px(96.)).child(sheet).into_any_element())
+        };
+        Some(div().absolute().inset_0().bg(t.hsla("bg.overlay.scrim")).flex().justify_center().pt(px(top)).items_start().child(sheet).into_any_element())
     }
 
     fn dialog(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
