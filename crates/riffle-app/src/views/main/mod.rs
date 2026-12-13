@@ -258,10 +258,14 @@ impl MainView {
             .border_color(h(t, "border.subtle"));
         // The title starts over the list column: the sidebar (and its divider) or
         // the traffic lights, whichever is wider.
-        let lead = if m.kind == WindowKind::Viewer && mode == Mode::ThreePane && sidebar_w > 0.0 { sidebar_w } else { sidebar_w.max(traffic) };
+        let lead = if m.kind == WindowKind::Viewer && mode != Mode::IconRail && sidebar_w > crate::state::layout::ICON_RAIL { sidebar_w } else { sidebar_w.max(traffic) };
         bar = bar.child(div().w(px(lead.max(traffic))).flex_none());
         let mut title = div().id("list-segment").debug_selector(|| "list-segment".into()).flex_1().min_w_0().flex().items_center().gap(px(8.));
-        if m.kind == WindowKind::Viewer {
+        if let Some(crumb) = m.thread_breadcrumb() {
+            // A thread open full width: "Thread  Important › Harbour Legal" (D140).
+            title = title.child(div().debug_selector(|| "view-title".into()).child(text("Thread".into(), h(t, "text.primary"), 600.0)));
+            title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0)));
+        } else if m.kind == WindowKind::Viewer {
             title = title.child(div().debug_selector(|| "view-title".into()).child(text(m.view.title(), h(t, "text.primary"), 600.0)));
             let tokens = m.filter_tokens();
             if tokens.is_empty() {
@@ -376,11 +380,18 @@ impl MainView {
         let m = &self.model;
         let mode = m.mode();
         let mut row = div().size_full().flex();
+        let sw = m.layout.sidebar_drawn(m.width);
         if mode == Mode::Stacked {
             let pane = if m.stacked_open { self.reader(t, cx) } else { self.list(t, cx) };
-            return row.child(div().debug_selector(|| "stacked".into()).size_full().child(pane)).into_any_element();
+            if sw > 0.0 {
+                let rail = m.layout.mode_ignoring_reader(m.width) == Mode::IconRail;
+                row = row.child(self.sidebar(t, sw, rail, cx));
+                if !rail {
+                    row = row.child(self.divider(t, Column::Sidebar, cx));
+                }
+            }
+            return row.child(div().debug_selector(|| "stacked".into()).flex_1().min_w_0().h_full().child(pane)).into_any_element();
         }
-        let sw = m.layout.sidebar_drawn(m.width);
         if sw > 0.0 {
             row = row.child(self.sidebar(t, sw, mode == Mode::IconRail, cx));
             if mode == Mode::ThreePane {

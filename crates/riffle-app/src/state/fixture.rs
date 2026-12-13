@@ -120,6 +120,30 @@ impl Builder {
         self
     }
 
+    /// An earlier, read message in a thread (oldest first as called), so the
+    /// reader has collapsed cards above the newest.
+    pub fn earlier(mut self, thread: &str, n: usize, sender: &str, addr: &str, snippet: &str, ms: i64) -> Self {
+        let Some(latest) = self.mb.messages.values().find(|m| m.thread_id.as_str() == thread).cloned() else { return self };
+        let mid = MessageId::new(format!("{thread}-r{n}"));
+        let mut labels = latest.labels.clone();
+        labels.remove(&Label::Unread);
+        let msg = Message {
+            id: mid.clone(),
+            rfc822_id: Some(format!("<{thread}-r{n}@fixture.example>")),
+            from: Address::new(Some(sender), addr),
+            snippet: snippet.to_string(),
+            date_ms: ms,
+            labels,
+            ..latest
+        };
+        if let Some(t) = self.mb.threads.iter_mut().find(|t| t.id.as_str() == thread) {
+            let at = t.messages.len() - 1;
+            t.messages.insert(at, mid.clone());
+        }
+        self.mb.messages.insert(mid, msg);
+        self
+    }
+
     pub fn attachments(mut self, thread: &str, n: u8) -> Self {
         let mid = MessageId::new(format!("{thread}-m1"));
         self.mb.attachments.insert(mid, n);

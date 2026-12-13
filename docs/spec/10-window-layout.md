@@ -80,7 +80,7 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
   1. Below 224 + 600 + 420 + 2 = 1246 pt, the sidebar auto-collapses into a 52 pt icon rail (view icons with counts as badges).
   2. Below 52 + 300 + 420 = 772 pt, the layout switches to **stacked mode**: one pane at a time, as in Superhuman's list → thread. `Enter` opens and `Esc` goes back.
   3. Widening the window reverses each step. The person's explicit collapse choices are remembered separately from the automatic ones.
-- **Reader position:** Right (default), Below (list on top at 40 %, reader below, for portrait or narrow displays), or Off (stacked mode at any width).
+- **Reader position:** Right (default), Below (list on top at 40 %, reader below, for portrait or narrow displays), or Off (stacked mode at any width). With the reader Off on a window wide enough for three panes, the sidebar stays and the open thread fills the rest: toolbar "Thread" and a "view › sender" breadcrumb, a 976 pt content column centred in the pane (D140).
 
 ## Minimum sizes
 

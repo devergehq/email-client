@@ -131,7 +131,12 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
 
     // Layout from the inbox design frame ("Reading Pane", D134): the
     // message scrolls in a 28/40-padded column; the metadata panel (H) docks
-    // under it at full width.
+    // under it at full width. Open full width in stacked mode, the column is
+    // the thread-reading frame's 976 pt, centred (D140).
+    let wide = w.mode() == crate::state::layout::Mode::Stacked && w.stacked_open;
+    let pane_w = w.width - w.layout.sidebar_drawn(w.width);
+    let pad_x = if wide { t.metrics().reader_padding_x.max((pane_w - THREAD_COLUMN) / 2.0) } else { t.metrics().reader_padding_x };
+    let body_max = if wide { THREAD_COLUMN } else { READER_BODY_MAX };
     let mut col = div()
         .id("reader-scroll")
         .flex_1()
@@ -141,14 +146,20 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         .flex_col()
         .gap(px(20.))
         .overflow_y_scroll()
-        .px(px(t.metrics().reader_padding_x))
+        .px(px(pad_x))
         .pt(px(28.))
         .pb(px(SPACING[3]));
     let mut panel = None;
+    let mut inline_compose = false;
+    if let Some(c) = &w.compose {
+        if c.placement == Placement::Inline {
+            inline_compose = true;
+        }
+    }
     if let Some(tid) = &thread {
-        col = col.child(message_header(w, tid, &t));
         let raw_open = area.state.borrow().raw.is_some();
         if raw_open {
+            col = col.child(message_header(w, tid, &t, None));
             col = col.child(raw_view(area, &t, cx));
         } else {
             let n = area.state.borrow().cards.len();
@@ -157,19 +168,40 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
                 let s = w.shared.borrow();
                 (s.clock_ms(), s.tz_offset_min)
             };
-            for i in 0..n {
-                col = col.child(card(area, i, &t, dark, clock, cx));
+            // The thread-reading frame: the newest message's from-row under
+            // the subject, the summary, the earlier messages, then its body.
+            let lift = n > 0 && area.state.borrow().cards[n - 1].state == CardState::Expanded;
+            let from_row = lift.then(|| card(area, n - 1, &t, dark, clock, body_max, Part::Header, cx));
+            col = col.child(message_header(w, tid, &t, from_row));
+            let summary = w.shared.borrow().mailbox.summaries.get(tid).cloned();
+            if let Some(sm) = summary {
+                col = col.child(summary_block(&t, &sm));
+            }
+            let earlier = if lift { n - 1 } else { n };
+            if earlier > 0 {
+                let mut stack = div().id("thread-stack").debug_selector(|| "thread-stack".into()).flex().flex_col().gap(px(8.));
+                for i in 0..earlier {
+                    stack = stack.child(card(area, i, &t, dark, clock, body_max, Part::Whole, cx));
+                }
+                col = col.child(stack);
+            }
+            if lift {
+                col = col.child(card(area, n - 1, &t, dark, clock, body_max, Part::Body, cx));
+            }
+            // The full-width thread's reply prompt; the inbox frame's
+            // reading pane draws none (D140).
+            if wide && !inline_compose && n > 0 {
+                let to = area.state.borrow().cards[n - 1].sender.clone();
+                col = col.child(reply_prompt(w, &t, to, cx));
             }
             if area.state.borrow().metadata {
                 panel = Some(metadata_panel(area, &t, w, class, cx));
             }
         }
     }
-    if let Some(c) = &w.compose {
-        if c.placement == Placement::Inline {
-            if let Some(e) = w.areas.iter().find_map(|a| a.render(Slot::Compose, w, cx)) {
-                col = col.child(e);
-            }
+    if inline_compose {
+        if let Some(e) = w.areas.iter().find_map(|a| a.render(Slot::Compose, w, cx)) {
+            col = col.child(e);
         }
     }
     let mut root = div()
@@ -210,8 +242,21 @@ fn chip(t: &Theme, lead: AnyElement, label: impl Into<SharedString>) -> gpui::Di
     div().flex().items_center().gap(px(6.)).px(px(8.)).py(px(4.)).rounded(px(5.)).bg(t.hsla("bg.row.hover")).child(lead).child(tx(label, 12., 15., 400., t.hsla("text.secondary"), false))
 }
 
-/// Chips and subject over the thread (the frame's "Message Header").
-fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme) -> AnyElement {
+/// The thread-reading frame's content column (D140).
+const THREAD_COLUMN: f32 = 976.0;
+
+/// Which part of a message card to draw: the whole card, or (for the newest
+/// message under the subject) its from-row and the rest apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Whole,
+    Header,
+    Body,
+}
+
+/// Chips, subject and (when lifted) the newest message's from-row over the
+/// thread (the frame's "Message Header").
+fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme, from_row: Option<AnyElement>) -> AnyElement {
     let s = w.shared.borrow();
     let mb = &s.mailbox;
     let thread = mb.thread(tid);
@@ -226,14 +271,83 @@ fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme) -> AnyElement {
         chips = chips.child(chip(t, crate::icons::icon("zap", 12., link).into_any_element(), "Important"));
     }
     if mb.is_starred(tid) {
-        chips = chips.child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), "Starred"));
+        // "Starred by Bob" when an agent starred it (the thread-reading frame).
+        let l = mb.starred_by.get(tid).map(|who| format!("Starred by {who}")).unwrap_or_else(|| "Starred".into());
+        chips = chips.child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), l));
     }
-    div()
+    let mut head = div()
         .flex()
         .flex_col()
         .gap(px(12.))
         .child(chips)
-        .child(div().id("reader-subject").debug_selector(|| "reader-subject".into()).w_full().child(text(t, subject, "text.primary", "font.reader.subject")))
+        .child(div().id("reader-subject").debug_selector(|| "reader-subject".into()).w_full().child(text(t, subject, "text.primary", "font.reader.subject")));
+    if let Some(f) = from_row {
+        head = head.child(f);
+    }
+    head.into_any_element()
+}
+
+/// The summary block (REQ-RDR-26): its own tinted card above the messages,
+/// labelled as untrusted, plain text only (the thread-reading frame).
+fn summary_block(t: &Theme, s: &crate::state::mailbox::ThreadSummary) -> AnyElement {
+    let label = format!("Summary · by {} · untrusted content", s.by);
+    div()
+        .id("thread-summary")
+        .debug_selector(|| "thread-summary".into())
+        .role(Role::Note)
+        .aria_label(format!("{label}: {}", s.text))
+        .w_full()
+        .flex()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .bg(t.hsla("bg.row.hover"))
+        .child(div().flex_none().pt(px(0.)).child(crate::icons::icon("sparkles", 14., t.accent_hsla(AccentRole::Link))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(tx(label, 11., 13., 400., t.hsla("text.tertiary"), false))
+                .child(tx(s.text.clone(), 13., 20., 400., t.hsla("text.sender.read"), false)),
+        )
+        .into_any_element()
+}
+
+/// The inline reply prompt under the thread: "Reply to Jordan…" and the
+/// reply keys from the live keymap; a click starts the reply.
+fn reply_prompt(w: &WindowModel, t: &Theme, to: String, cx: &mut Context<MainView>) -> AnyElement {
+    let keys = {
+        let s = w.shared.borrow();
+        [("riffle.reply", "reply"), ("riffle.reply_all", "all"), ("riffle.forward", "forward")]
+            .iter()
+            .filter_map(|(c, l)| s.keymap.bindings_for(c).into_iter().find(|b| b.context == "Mail").or_else(|| s.keymap.bindings_for(c).into_iter().next()).map(|b| format!("{} {l}", b.keys.display(s.keymap.platform))))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    div()
+        .id("reply-prompt")
+        .debug_selector(|| "reply-prompt".into())
+        .role(Role::Button)
+        .aria_label(format!("Reply to {to}"))
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(13.))
+        .py(px(11.))
+        .rounded(px(8.))
+        .bg(t.hsla("bg.sidebar"))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .cursor_pointer()
+        .child(crate::icons::icon("reply", 14., t.hsla("text.secondary")))
+        .child(div().flex_1().min_w_0().child(tx(format!("Reply to {to}…"), 13., 16., 400., t.hsla("text.tertiary"), false)))
+        .child(tx(keys, 11., 15., 400., t.hsla("text.tertiary"), true))
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.run("riffle.reply", None, window, cx)))
         .into_any_element()
 }
 
@@ -264,26 +378,37 @@ fn ensure_quit_hook(cx: &mut Context<MainView>) {
     .detach();
 }
 
-fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), cx: &mut Context<MainView>) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), body_max: f32, part: Part, cx: &mut Context<MainView>) -> AnyElement {
     let st = area.state.clone();
     let mut s = area.state.borrow_mut();
     let focus = s.focus;
     let multi = s.cards.len() > 1;
     let c = &mut s.cards[i];
     if c.state == CardState::Collapsed {
+        // The thread-reading frame's "Collapsed Message": a bordered row of
+        // sender (180 pt), snippet and day-and-time.
         let label = format!("{}, {}", c.sender, c.snippet);
+        let when = crate::timefmt::card_time(c.date_ms, clock.0, clock.1);
         return div()
             .id(("reader-card-line", i))
             .debug_selector(move || format!("reader-card-line-{i}"))
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_expanded(false)
-            .px(px(SPACING[3]))
-            .py(px(SPACING[1]))
-            .rounded(px(RADIUS_CARD))
-            .bg(t.hsla("bg.raised"))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(13.))
+            .py(px(9.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(t.hsla("border.subtle"))
             .cursor_pointer()
-            .child(text(t, label, "text.secondary", "font.list.snippet"))
+            .child(div().w(px(180.)).flex_none().overflow_hidden().child(tx(c.sender.clone(), 13., 16., 500., t.hsla("text.primary"), false)))
+            .child(div().flex_1().min_w_0().overflow_hidden().child(tx(c.snippet.clone(), 13., 16., 400., t.hsla("text.secondary"), false)))
+            .child(div().flex_none().child(tx(when, 12., 15., 400., t.hsla("text.tertiary"), false)))
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 st.borrow_mut().expand(i, dark);
                 cx.notify();
@@ -333,6 +458,9 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), c
                 .child(text(t, l, "warning.text", "font.ui")),
         );
     }
+    if part == Part::Header {
+        return header.into_any_element();
+    }
     let html = c.is_html();
     let has_plain = !c.parsed.text_bodies.is_empty() && !c.parsed.html_bodies.is_empty();
     let showing_plain = c.body.as_ref().is_some_and(|b| b.showing_plain);
@@ -370,9 +498,9 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), c
         .flex()
         .flex_col()
         .gap(px(20.))
-        .when(i == 0, |d| d.mt(px(-8.)))
-        .when(multi && i == focus, |d| d.pl(px(12.)).border_l_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
-        .child(header);
+        .when(i == 0 && part == Part::Whole, |d| d.mt(px(-8.)))
+        .when(multi && i == focus && part == Part::Whole, |d| d.pl(px(12.)).border_l_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+        .when(part == Part::Whole, |d| d.child(header));
     if has_actions {
         card = card.child(actions);
     }
@@ -416,7 +544,7 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), c
         );
     }
     let body_text = c.body_text();
-    let body = body_view(&mut s, i, t, area, body_text, cx);
+    let body = body_view(&mut s, i, t, area, body_text, body_max, cx);
     drop(s);
     let mut body_col = div().flex().flex_col().gap(px(14.)).child(body);
     if !atts.is_empty() {
@@ -450,14 +578,14 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), c
     card.into_any_element()
 }
 
-fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_text: String, cx: &mut Context<MainView>) -> AnyElement {
+fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_text: String, body_max: f32, cx: &mut Context<MainView>) -> AnyElement {
     let base = div()
         .id(("reader-body", i))
         .debug_selector(move || format!("reader-body-{i}"))
         .role(Role::Document)
         .aria_label("Message body")
         .aria_value(body_text.clone())
-        .max_w(px(READER_BODY_MAX));
+        .max_w(px(body_max));
     let c: &Card = &s.cards[i];
     let (id, gen) = (c.id.clone(), c.generation);
     match c.body.as_ref().map(|b| &b.body) {
