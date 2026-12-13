@@ -28,25 +28,130 @@ fn left(w: &WindowModel) -> f32 {
 
 pub fn overlay(a: &SearchArea, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
     let t = w.shared.borrow().theme();
-    if w.focus == Pane::Search {
-        return Some(dropdown(a, w, &t, cx));
-    }
+    (w.focus == Pane::Search).then(|| dropdown(a, w, &t, cx))
+}
+
+fn mono(t: &Theme, text: impl Into<SharedString>, color: gpui::Hsla) -> gpui::Div {
+    div().font_family(t.font("font.mono").family).text_size(px(11.)).line_height(px(14.)).text_color(color).child(text.into())
+}
+
+/// The header over a search's results (window-search-results): tabs for
+/// all accounts, the account with the most results and the results with
+/// attachments; then the query's operators as chips and "+ operator". The
+/// per-account status chips (REQ-SRC-05/06) join the chip row while any
+/// account is loading or failed; once all have answered, the footer names them.
+pub fn list_header(a: &SearchArea, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
     let q = a.query_of(&w.view)?;
-    let chips = a.chips(&q);
-    if chips.is_empty() {
-        return None;
+    let t = w.shared.borrow().theme();
+    let link = t.accent_hsla(crate::theme::AccentRole::Link);
+    let rows = a.results.get(&q).map(|l| l.rows.clone()).unwrap_or_default();
+    let (top, attach) = {
+        let s = w.shared.borrow();
+        let mb = &s.mailbox;
+        let mut per: std::collections::BTreeMap<String, usize> = Default::default();
+        for h in &rows {
+            let name = mb.account(&h.account).map(|a| a.short_label.clone()).unwrap_or_else(|| h.account.to_string());
+            *per.entry(name).or_default() += 1;
+        }
+        let top = per.into_iter().max_by(|x, y| x.1.cmp(&y.1).then_with(|| y.0.cmp(&x.0)));
+        let attach = rows.iter().filter(|h| mb.attachments.get(&h.message).is_some_and(|n| *n > 0)).count();
+        (top, attach)
+    };
+    let mut tabs = vec![("All accounts".to_string(), rows.len())];
+    if let Some(top) = top.filter(|_| a.merges.get(&q).is_some_and(|m| m.accounts.len() > 1)) {
+        tabs.push(top);
     }
+    tabs.push(("Attachments".to_string(), attach));
+    let mut row = div().flex().items_end().gap(px(20.)).px(px(20.)).pt(px(16.));
+    for (k, (name, count)) in tabs.into_iter().enumerate() {
+        let on = k == 0;
+        let (lc, cc) = if on { (t.hsla("text.primary"), link) } else { (t.hsla("text.secondary"), t.hsla("text.tertiary")) };
+        let w8 = gpui::FontWeight(if on { 600.0 } else { 400.0 });
+        row = row.child(
+            div()
+                .id(("search-tab", k))
+                .debug_selector(move || format!("search-tab-{k}"))
+                .role(Role::Tab)
+                .aria_label(format!("{name}, {count}"))
+                .aria_selected(on)
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().text_size(px(13.)).font_weight(w8).text_color(lc).child(name))
+                        .child(div().text_size(px(12.)).font_weight(w8).text_color(cc).child(count.to_string())),
+                )
+                .child(div().h(px(2.)).when(on, |d| d.bg(link))),
+        );
+    }
+    let tabs = div()
+        .h(px(46.))
+        .flex_none()
+        .flex()
+        .justify_between()
+        .items_end()
+        .pr(px(20.))
+        .border_b_1()
+        .border_color(t.hsla("border.subtle"))
+        .child(row)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .pb(px(12.))
+                .child(crate::icons::icon("search", 14.0, t.hsla("text.tertiary")))
+                .child(mono(&t, "/", t.hsla("text.tertiary"))),
+        );
     let mut bar = div()
         .id("search-chips")
         .debug_selector(|| "search-chips".into())
         .role(Role::Group)
         .aria_label("Search scope")
-        .absolute()
-        .top(px(TOOLBAR_HEIGHT + SPACING[1]))
-        .left(px(left(w)))
+        .flex_none()
         .flex()
-        .gap(px(SPACING[1]));
-    for (i, c) in chips.into_iter().enumerate() {
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .px(px(20.))
+        .py(px(8.))
+        .border_b_1()
+        .border_color(t.hsla("border.subtle"));
+    for (i, op) in crate::search::operator_chips(&q).into_iter().enumerate() {
+        bar = bar.child(
+            div()
+                .debug_selector(move || format!("search-operator-{i}"))
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(RADIUS_CHIP))
+                .bg(t.hsla("bg.row.hover"))
+                .border_1()
+                .border_color(t.hsla("border.subtle"))
+                .child(mono(&t, op, t.hsla("text.primary"))),
+        );
+    }
+    bar = bar.child(
+        div()
+            .id("search-add-operator")
+            .debug_selector(|| "search-add-operator".into())
+            .role(Role::Button)
+            .aria_label("Add operator")
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(RADIUS_CHIP))
+            .border_1()
+            .border_color(t.hsla("border.subtle"))
+            .cursor_pointer()
+            .child(mono(&t, "+ operator", t.hsla("text.secondary")))
+            .on_click(cx.listener(|this, _, window, cx| this.run("riffle.search", None, window, cx))),
+    );
+    let chips = a.chips(&q);
+    let settled = chips.iter().all(|c| !c.error && !c.pending);
+    for (i, c) in chips.into_iter().enumerate().filter(|_| !settled) {
         let token = if c.error { "critical.text" } else if c.pending { "text.tertiary" } else { "text.secondary" };
         let mut chip = div()
             .id(("search-chip", i))
@@ -62,7 +167,7 @@ pub fn overlay(a: &SearchArea, w: &WindowModel, cx: &mut Context<MainView>) -> O
         }
         bar = bar.child(chip);
     }
-    Some(bar.into_any_element())
+    Some(div().flex_none().flex().flex_col().child(tabs).child(bar).into_any_element())
 }
 
 fn dropdown(a: &SearchArea, w: &WindowModel, t: &Theme, _cx: &mut Context<MainView>) -> AnyElement {

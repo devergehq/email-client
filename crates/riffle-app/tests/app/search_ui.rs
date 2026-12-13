@@ -139,3 +139,60 @@ fn src_05_error_chip_drawn_and_retry_clickable(cx: &mut TestAppContext) {
         assert_eq!(r.1, vec![("hello".to_string(), "b".to_string())], "retry requested");
     });
 }
+
+// ---- Search results header and footer (window-search-results, D141) -------
+
+#[gpui::test]
+fn search_results_header_tabs_operator_chips_and_footer(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(4));
+    vcx.simulate_keystrokes("/");
+    view.update(vcx, |v, _| v.model.search.insert("from:sender after:2026/11/01"));
+    vcx.simulate_keystrokes("enter");
+    let hit = |acct: &str, t: &str, d: i64| Hit { account: AccountId::new(acct), thread: ThreadId::new(t), message: MessageId::new(format!("{t}-m1")), date_ms: d, subject: "s".into(), from: "x".into(), snippet: "s".into() };
+    let mut m = Merge::new([AccountId::new("a"), AccountId::new("b")]);
+    m.page(&AccountId::new("a"), Page { hits: vec![hit("a", "t0", 9), hit("a", "t2", 7)], next: None });
+    m.state(&AccountId::new("b")).pending = true;
+    view.update(vcx, |v, cx| {
+        search::deliver(&mut v.model, "from:sender after:2026/11/01", &m);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    // While B is loading its status chip sits in the chip row, after the operators.
+    let op0 = vcx.debug_bounds("search-operator-0").expect("first operator chip");
+    let op1 = vcx.debug_bounds("search-operator-1").expect("second operator chip");
+    assert!(op0.origin.x < op1.origin.x, "operators in query order");
+    let add = vcx.debug_bounds("search-add-operator").expect("+ operator");
+    let pending = vcx.debug_bounds("search-chip-1").expect("B's loading chip while pending");
+    assert!(add.origin.x < pending.origin.x, "status chips after + operator");
+    // The header sits above the rows, never over them.
+    let chips = vcx.debug_bounds("search-chips").unwrap();
+    let rows = vcx.debug_bounds("list-rows").unwrap();
+    assert!(chips.origin.y + chips.size.height <= rows.origin.y + px(1.), "chip row above the results");
+    for id in ["search-tab-0", "search-tab-1", "search-tab-2"] {
+        assert!(vcx.debug_bounds(id).is_some(), "{id}");
+    }
+    // Once every account has answered, the chips give way to the footer line.
+    m.page(&AccountId::new("b"), Page { hits: vec![hit("b", "t1", 8)], next: None });
+    view.update(vcx, |v, cx| {
+        search::deliver(&mut v.model, "from:sender after:2026/11/01", &m);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-chip-0").is_none(), "no status chips once settled");
+    assert!(vcx.debug_bounds("search-operator-0").is_some(), "operators stay");
+    view.update(vcx, |v, _| {
+        let line = search::area(&mut v.model, |s, _| search::footer_line(s, "from:sender after:2026/11/01", &[riffle_core::account::ProviderKind::Gmail; 2])).unwrap();
+        assert_eq!(line, "3 results · Gmail server search (2 accounts)");
+    });
+    // + operator reopens the search box.
+    let add = vcx.debug_bounds("search-add-operator").unwrap();
+    vcx.simulate_click(add.center(), Modifiers::default());
+    view.read_with(vcx, |v, _| assert_eq!(v.model.focus, Pane::Search));
+}
+
+#[test]
+fn search_operator_chips_read_like_the_frame() {
+    assert_eq!(search::operator_chips("from:harbourlegal has:attachment after:2026/11/01"), ["from: harbourlegal", "has: attachment", "after: 1 Nov"]);
+    assert_eq!(search::operator_chips(r#"invoice "due date" before:2026-02-28"#), ["invoice", "\"due date\"", "before: 28 Feb"]);
+    assert_eq!(search::operator_chips("after:yesterday"), ["after: yesterday"]);
+}

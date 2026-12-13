@@ -90,6 +90,8 @@ pub struct Running {
     abort: tokio::task::AbortHandle,
     /// A Load more is in flight; the next delivery clears it.
     pub loading: bool,
+    /// When the run started (the results footer's time).
+    pub started: std::time::Instant,
 }
 
 impl Running {
@@ -209,7 +211,7 @@ pub fn start(area: &mut SearchArea, w: &mut crate::views::main::model::WindowMod
             send(&session.merge);
         }
     });
-    area.current = Some(Running { id, view: view.to_string(), query: text.to_string(), ctl: ctl_tx, abort: handle.abort_handle(), loading: false });
+    area.current = Some(Running { id, view: view.to_string(), query: text.to_string(), ctl: ctl_tx, abort: handle.abort_handle(), loading: false, started: std::time::Instant::now() });
     let q = text.to_string();
     d.acx
         .spawn(async move |cx| loop {

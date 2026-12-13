@@ -266,7 +266,9 @@ impl MainView {
             title = title.child(div().debug_selector(|| "view-title".into()).child(text("Thread".into(), h(t, "text.primary"), 600.0)));
             title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0)));
         } else if m.kind == WindowKind::Viewer {
-            title = title.child(div().debug_selector(|| "view-title".into()).child(text(m.view.title(), h(t, "text.primary"), 600.0)));
+            // A search's title is "Search"; its query stays in the search box (window-search-results).
+            let name = if matches!(m.view, View::Search(_)) { "Search".to_string() } else { m.view.title() };
+            title = title.child(div().debug_selector(|| "view-title".into()).child(text(name, h(t, "text.primary"), 600.0)));
             let tokens = m.filter_tokens();
             if tokens.is_empty() {
                 title = title.child(text("All accounts".into(), h(t, "text.tertiary"), 400.0));
@@ -724,6 +726,7 @@ impl MainView {
             .flex()
             .flex_col()
             .when_some(self.list_tabs(t, cx), |d, e| d.child(e))
+            .when_some(crate::areas::area_ref::<crate::search::SearchArea>(m).and_then(|a| crate::views::search::list_header(a, m, cx)), |d, e| d.child(e))
             .child(
                 div()
                     .debug_selector(|| "list-rows".into())
@@ -909,6 +912,11 @@ impl MainView {
         let s = m.shared.borrow();
         let imp = s.mailbox.count(&View::Important, &m.filter);
         let other = s.mailbox.count(&View::Other, &m.filter);
+        let search = crate::areas::area_ref::<crate::search::SearchArea>(m).and_then(|a| {
+            let q = a.query_of(&m.view)?;
+            let kinds: Vec<_> = a.merges.get(&q).map(|mg| mg.accounts.keys().filter_map(|id| s.mailbox.account(id).map(|x| x.account.provider)).collect()).unwrap_or_default();
+            Some(crate::search::footer_line(a, &q, &kinds))
+        });
         div()
             .debug_selector(|| "list-footer".into())
             .flex_none()
@@ -917,7 +925,7 @@ impl MainView {
             .pb(px(12.))
             .border_t_1()
             .border_color(h(t, "border.subtle"))
-            .child(txt(t, format!("{imp} important · {other} other"), 12.0, 400.0, h(t, "text.tertiary")))
+            .child(txt(t, search.unwrap_or_else(|| format!("{imp} important · {other} other")), 12.0, 400.0, h(t, "text.tertiary")))
             .into_any_element()
     }
 
