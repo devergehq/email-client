@@ -164,6 +164,12 @@ fn lane_extras(b: Builder, scene: &str) -> Builder {
             .earlier("t-harbour", 1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", t(5491))
             .earlier("t-harbour", 2, "Patrick D'Orival", "patrick@deverge.example", "Thanks — happy with 9.2 if the cap is fees paid in the prior 12 months.", t(5349))
             .earlier("t-harbour", 3, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Agreed. Sending v3 through DocuSign shortly.", t(4356)),
+        // The search frame's last result: a starred booking from Monday.
+        "search" => b
+            .thread("personal", "t-qantas", "Qantas", "Your booking is confirmed — SYD to MEL", Important, &[riffle_core::label::Label::Starred])
+            .snippet("t-qantas", "Booking reference QF7K2P. Check in opens 24 hours before departure.")
+            .without("t-qantas", &[riffle_core::label::Label::Unread])
+            .at("t-qantas", t(4 * 60 * 24)),
         _ => b,
     }
 }
@@ -243,6 +249,55 @@ pub fn show_metadata() {
     }
 }
 
+/// The search frame's query (window-search-results).
+pub const SEARCH_QUERY: &str = "from:harbourlegal has:attachment after:2026/11/01";
+
+/// Show the search frame's results: the query in the box and seven rows,
+/// every account answered by the server.
+pub fn search_results(model: &mut WindowModel) {
+    use crate::search::source::{Hit, Page};
+    let ids = ["t-harbour", "t-sam", "t-mia", "t-xero", "t-github", "t-aws", "t-qantas"];
+    let (accounts, hits): (Vec<_>, Vec<Hit>) = {
+        let s = model.shared.borrow();
+        let mb = &s.mailbox;
+        let accounts = mb.accounts.iter().map(|a| (a.account.id.clone(), a.short_label.clone())).collect();
+        let hits = ids
+            .iter()
+            .filter_map(|id| mb.threads.iter().find(|t| t.id.as_str() == *id))
+            .map(|t| {
+                let m = t.messages.last().and_then(|m| mb.messages.get(m));
+                Hit {
+                    account: t.account_id.clone(),
+                    thread: t.id.clone(),
+                    message: m.map(|m| m.id.clone()).unwrap_or_else(|| riffle_core::ids::MessageId::new(format!("{}-m1", t.id.as_str()))),
+                    date_ms: t.last_date_ms,
+                    subject: t.subject.clone(),
+                    from: m.map(|m| m.from.name.clone().unwrap_or_default()).unwrap_or_default(),
+                    snippet: m.map(|m| m.snippet.clone()).unwrap_or_default(),
+                }
+            })
+            .collect();
+        (accounts, hits)
+    };
+    let mut merge = crate::search::merge::Merge::new(accounts.iter().map(|(a, _): &(riffle_core::ids::AccountId, String)| a.clone()));
+    for (a, _) in &accounts {
+        let page = hits.iter().filter(|h| &h.account == a).cloned().collect();
+        merge.page(a, Page { hits: page, next: None });
+    }
+    // The frame's footer: the local index answered too, in 84 ms overall.
+    merge.local = hits.iter().filter(|h| h.thread.as_str() == "t-harbour").cloned().collect();
+    model.search.text = SEARCH_QUERY.into();
+    model.go(crate::state::mailbox::View::Search(SEARCH_QUERY.into()));
+    crate::search::area(model, |a, w| {
+        for (id, name) in &accounts {
+            a.account_names.insert(id.to_string(), name.clone());
+        }
+        crate::search::deliver_into(a, w, SEARCH_QUERY, &merge);
+        a.timings.insert(SEARCH_QUERY.into(), 84);
+    });
+    model.cursor = 0;
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
@@ -260,6 +315,9 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
         model.stacked_open = true;
         model.focus = crate::views::main::model::Pane::Reader;
+    }
+    if req.scene == "search" {
+        search_results(&mut model);
     }
     if matches!(req.scene.as_str(), "screener" | "notifications") {
         // The cursor on the first new sender, below the Critical band's rows.

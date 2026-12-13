@@ -60,6 +60,11 @@ pub trait Area {
         None
     }
 
+    /// This area as `Any`, read-only (drawing code that holds `&WindowModel`).
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
     /// Add this area's facts to the menu predicate state (11 "Enabled when").
     fn menu_state(&self, _w: &WindowModel, _state: &mut MenuState) {}
 }
@@ -71,6 +76,11 @@ pub fn with_area<T: 'static, R>(w: &mut WindowModel, f: impl FnOnce(&mut T, &mut
     let r = areas.iter_mut().find_map(|a| a.as_any_mut().and_then(|x| x.downcast_mut::<T>())).map(|a| f(a, w));
     w.areas = areas;
     r
+}
+
+/// The window's area of type `T`, read-only.
+pub fn area_ref<T: 'static>(w: &WindowModel) -> Option<&T> {
+    w.areas.iter().find_map(|a| a.as_any().and_then(|x| x.downcast_ref::<T>()))
 }
 
 /// Every area, in the order they are asked. One line per area.

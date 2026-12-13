@@ -83,6 +83,9 @@ pub struct SearchArea {
     /// The live search behind the result list (`live::start`); replacing it
     /// cancels the previous one.
     pub current: Option<live::Running>,
+    /// Milliseconds from a query's start until every account had answered
+    /// (or failed), for the results footer.
+    pub timings: BTreeMap<String, u64>,
 }
 
 impl SearchArea {
@@ -227,7 +230,80 @@ pub fn deliver_into(a: &mut SearchArea, w: &mut WindowModel, q: &str, m: &Merge)
         w.cursor = list.cursor;
         w.scroll_top = list.scroll_top;
     }
+    if !a.timings.contains_key(q) && !m.accounts.is_empty() && m.accounts.values().all(|s| s.answered || s.error.is_some()) {
+        if let Some(r) = a.current.as_ref().filter(|r| r.query == q) {
+            a.timings.insert(q.to_string(), r.started.elapsed().as_millis() as u64);
+        }
+    }
     a.merges.insert(q.to_string(), m.clone());
+}
+
+/// The results footer (window-search-results): "12 results · Gmail server
+/// search (3 accounts) + local index · 84 ms".
+pub fn footer_line(a: &SearchArea, q: &str, providers: &[riffle_core::account::ProviderKind]) -> String {
+    let n = a.results.get(q).map(|l| l.rows.len()).unwrap_or(0);
+    let mut s = format!("{n} result{}", if n == 1 { "" } else { "s" });
+    if let Some(m) = a.merges.get(q) {
+        let k = m.accounts.len();
+        let kind = match providers.first() {
+            Some(p) if providers.iter().all(|x| x == p) => format!("{p:?} server search"),
+            _ => "Server search".to_string(),
+        };
+        if k > 0 {
+            s.push_str(&format!(" · {kind} ({k} account{})", if k == 1 { "" } else { "s" }));
+        }
+        if !m.local.is_empty() {
+            s.push_str(if k > 0 { " + local index" } else { " · local index" });
+        }
+    }
+    if let Some(ms) = a.timings.get(q) {
+        s.push_str(&format!(" · {ms} ms"));
+    }
+    s
+}
+
+/// The query's terms as the chips above the results show them:
+/// `from:harbourlegal` as "from: harbourlegal", dates as "after: 1 Nov".
+pub fn operator_chips(q: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quoted = false;
+    for c in q.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && !quoted => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out.into_iter()
+        .map(|tok| match tok.split_once(':') {
+            Some((k, v)) if !k.is_empty() && !v.is_empty() && !k.starts_with('"') => {
+                let v = if matches!(k, "after" | "before" | "older" | "newer") { short_date(v).unwrap_or_else(|| v.to_string()) } else { v.to_string() };
+                format!("{k}: {v}")
+            }
+            _ => tok,
+        })
+        .collect()
+}
+
+/// "2026/11/01" (or 2026-11-01) as "1 Nov".
+fn short_date(v: &str) -> Option<String> {
+    let parts: Vec<&str> = v.split(['/', '-']).collect();
+    let [_, m, d] = parts.as_slice() else { return None };
+    let m: usize = m.parse().ok()?;
+    let d: u32 = d.parse().ok()?;
+    let name = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].get(m.checked_sub(1)?)?;
+    Some(format!("{d} {name}"))
 }
 
 /// The current search view's result rows by thread (the row data for
@@ -353,6 +429,10 @@ impl Area for SearchArea {
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 }

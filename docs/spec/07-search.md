@@ -117,7 +117,7 @@ Modelled on Superhuman, where `/` opens search and common operators are shown be
 - **Matched terms are highlighted** in result snippets and in the reader when a result is opened.
 - **`Esc`** closes search and returns to the previous view with its selection intact.
 - **Find in thread** (`⌘F` in the reader) searches the open thread's text, including collapsed messages and quoted text, which it expands to show the match.
-- **Scope chips** above the results show which accounts answered, which are still loading, which failed, and which engine (server, local) contributed.
+- **Scope chips** above the results show which accounts answered, which are still loading, which failed, and which engine (server, local) contributed. Above them sit tabs (All accounts, the account with the most results, Attachments) and the query's operators as chips with "+ operator"; once every account has answered without error, the scope chips give way to the results footer ("12 results · Gmail server search (3 accounts) + local index · 84 ms"), and they return while any account is loading or failed (D141).
 
 ## Decisions
 
