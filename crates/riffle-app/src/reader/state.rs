@@ -54,6 +54,8 @@ pub struct ReaderShared {
     /// Readers open with the metadata panel showing (design capture: an
     /// occluded window may never redraw after a late toggle).
     pub metadata_on_open: bool,
+    /// Readers open on the raw source view (design capture, same reason).
+    pub raw_on_open: bool,
 }
 
 impl ReaderShared {
@@ -85,6 +87,7 @@ impl ReaderShared {
             dark_default: DarkToggle::default(),
             remote: Default::default(),
             metadata_on_open: false,
+            raw_on_open: false,
             scale: 2.0,
             width: 640,
             deadline: RENDER_DEADLINE,
@@ -130,6 +133,33 @@ pub struct RawView {
     pub card: usize,
     pub source: RawSource,
     pub mode: RawMode,
+    /// The tab showing (window-metadata-and-raw-source, D142).
+    pub tab: RawTab,
+}
+
+/// The raw source view's tabs: the header section as written, the whole
+/// source (decoded or exact), the MIME part tree and the parsed
+/// authentication results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RawTab {
+    #[default]
+    Headers,
+    Source,
+    MimeTree,
+    Auth,
+}
+
+impl RawTab {
+    pub const ALL: [RawTab; 4] = [RawTab::Headers, RawTab::Source, RawTab::MimeTree, RawTab::Auth];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            RawTab::Headers => "Headers",
+            RawTab::Source => "Source",
+            RawTab::MimeTree => "MIME tree",
+            RawTab::Auth => "Auth",
+        }
+    }
 }
 
 /// What a click asks the GPUI layer to do.
@@ -508,7 +538,13 @@ impl ReaderState {
         if self.raw.is_some() {
             self.raw = None;
         } else if let Some(c) = self.cards.get(self.focus) {
-            self.raw = Some(RawView { card: self.focus, source: RawSource::from_bytes(c.parsed.raw.clone()), mode: RawMode::Decoded });
+            self.raw = Some(RawView { card: self.focus, source: RawSource::from_bytes(c.parsed.raw.clone()), mode: RawMode::Decoded, tab: RawTab::Headers });
+        }
+    }
+
+    pub fn set_raw_tab(&mut self, tab: RawTab) {
+        if let Some(r) = self.raw.as_mut() {
+            r.tab = tab;
         }
     }
 

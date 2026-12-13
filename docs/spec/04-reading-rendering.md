@@ -184,7 +184,7 @@ Every value has a copy button.
 
 ## Raw source
 
-`⌥⌘U` (Apple Mail's shortcut for raw source) opens the raw RFC 5322 source, fetched with Gmail's `format=raw` on demand. Gmail returns it base64url-encoded in the `raw` field of the response; Riffle decodes it and the exact view shows those decoded bytes. It is shown in a monospaced, read-only, searchable view with a toggle for "decoded" (quoted-printable and base64 text parts decoded) and "exact".
+`⌥⌘U` (Apple Mail's shortcut for raw source) opens the raw RFC 5322 source, fetched with Gmail's `format=raw` on demand. Gmail returns it base64url-encoded in the `raw` field of the response; Riffle decodes it and the exact view shows those decoded bytes. It is shown in a monospaced, read-only, searchable view with a toggle for "decoded" (quoted-printable and base64 text parts decoded) and "exact". The view takes the list and reader columns, titled "Raw source", with four tabs over one bordered card: Headers (each field as written, one line per fold, Authentication-Results lines green on pass and red on fail), Source (the whole message, decoded or exact), MIME tree (the parts with filename, transfer encoding and size) and Auth (the parsed results); the decoded/exact toggle and Copy sit at its right (D142).
 
 - **At rest.** The fetched raw source is cached encrypted under the SEC cache key (AES-256-GCM, the same protection as cached HTML and attachments, REQ-SEC-06). No plaintext copy is written to disk.
 - **Save as .eml** writes the decoded bytes to the location the user picks. The file carries the `com.apple.quarantine` attribute (and the Mark of the Web on Windows), like every file Riffle writes outside its cache (REQ-ATT-10), because a `.eml` can contain attachments.

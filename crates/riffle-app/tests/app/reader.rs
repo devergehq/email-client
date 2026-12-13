@@ -687,3 +687,50 @@ fn src_12_search_terms_drawn_highlighted_in_rows_and_reader(cx: &mut TestAppCont
     drop(s);
     assert!(o.vcx.debug_bounds("reader-body-0").is_some(), "the highlighted body is drawn");
 }
+
+#[gpui::test]
+fn raw_source_frame_tabs_full_width_and_copy(cx: &mut TestAppContext) {
+    let auth = "Authentication-Results: mx.google.com;\r\n\tdkim=pass header.i=@vendor.com;\r\n\tspf=fail smtp.mailfrom=vendor.com\r\n";
+    let raw = html("Vendor <billing@vendor.com>", "Raw tabs", auth, "<p>Body</p>");
+    let mut o = open(cx, std::slice::from_ref(&raw), "rawtabs");
+    assert!(o.vcx.debug_bounds("list").is_some(), "the list shows before");
+    o.vcx.simulate_keystrokes("cmd-alt-u");
+    redraw(&mut o);
+    // D142: the raw view takes the list and reader columns, opening on Headers.
+    assert!(o.vcx.debug_bounds("raw-full").is_some(), "raw view spans list and reader");
+    assert!(o.vcx.debug_bounds("list").is_none(), "the list gives way");
+    let side = o.vcx.debug_bounds("sidebar").expect("sidebar stays");
+    let card = o.vcx.debug_bounds("raw-card").unwrap();
+    assert!(card.origin.x < side.origin.x + side.size.width + px(60.), "card starts beside the sidebar");
+    let h0 = o.vcx.debug_bounds("raw-header-0").expect("first header row");
+    let h1 = o.vcx.debug_bounds("raw-header-1").expect("second header row");
+    assert!(h0.origin.y < h1.origin.y, "headers top-down");
+    // The folded Authentication-Results value keeps one line per fold.
+    let ar = o.vcx.debug_bounds("raw-header-4").unwrap(); // From, To, Subject, Message-ID, then the extra header
+    assert!(ar.size.height > h1.size.height * 2.5, "three folded lines");
+    // Copy on Headers copies the header section exactly.
+    let copy = o.vcx.debug_bounds("raw-copy").unwrap();
+    o.vcx.simulate_click(copy.center(), Modifiers::none());
+    let clip = o.vcx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    let head = String::from_utf8_lossy(&raw[..riffle_mime::headers::body_offset(&raw)]).into_owned();
+    assert_eq!(clip, head, "the header section as written");
+    // MIME tree and Auth tabs.
+    let tab = o.vcx.debug_bounds("raw-tab-2").unwrap();
+    o.vcx.simulate_click(tab.center(), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("raw-part-0").is_some(), "MIME tree lists the root part");
+    assert!(o.vcx.debug_bounds("raw-header-0").is_none(), "headers replaced");
+    let tab = o.vcx.debug_bounds("raw-tab-3").unwrap();
+    o.vcx.simulate_click(tab.center(), Modifiers::none());
+    redraw(&mut o);
+    {
+        let st = state();
+        let st = st.borrow();
+        assert_eq!(st.raw.as_ref().unwrap().tab, riffle_app::reader::state::RawTab::Auth);
+    }
+    // Esc closes it and the list returns.
+    o.vcx.simulate_keystrokes("escape");
+    redraw(&mut o);
+    assert!(o.vcx.debug_bounds("raw-full").is_none());
+    assert!(o.vcx.debug_bounds("list").is_some(), "the list is back");
+}

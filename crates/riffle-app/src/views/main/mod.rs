@@ -267,7 +267,13 @@ impl MainView {
             title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0)));
         } else if m.kind == WindowKind::Viewer {
             // A search's title is "Search"; its query stays in the search box (window-search-results).
-            let name = if matches!(m.view, View::Search(_)) { "Search".to_string() } else { m.view.title() };
+            let name = if self.raw_open() {
+                "Raw source".to_string()
+            } else if matches!(m.view, View::Search(_)) {
+                "Search".to_string()
+            } else {
+                m.view.title()
+            };
             title = title.child(div().debug_selector(|| "view-title".into()).child(text(name, h(t, "text.primary"), 600.0)));
             let tokens = m.filter_tokens();
             if tokens.is_empty() {
@@ -378,13 +384,22 @@ impl MainView {
         div().relative().w(px(0.)).flex_none().h_full().child(handle).into_any_element()
     }
 
+    /// The raw source view is open: it takes the list and reader columns
+    /// (window-metadata-and-raw-source, D142).
+    fn raw_open(&self) -> bool {
+        crate::areas::area_ref::<crate::reader::ReaderArea>(&self.model).is_some_and(|a| a.state.borrow().raw.is_some())
+            // The design capture opens it before the reader has drawn.
+            || (crate::reader::shared().borrow().raw_on_open && self.model.focused_thread().is_some())
+    }
+
     fn columns(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.model;
         let mode = m.mode();
         let mut row = div().size_full().flex();
         let sw = m.layout.sidebar_drawn(m.width);
+        let raw = self.raw_open();
         if mode == Mode::Stacked {
-            let pane = if m.stacked_open { self.reader(t, cx) } else { self.list(t, cx) };
+            let pane = if m.stacked_open || raw { self.reader(t, cx) } else { self.list(t, cx) };
             if sw > 0.0 {
                 let rail = m.layout.mode_ignoring_reader(m.width) == Mode::IconRail;
                 row = row.child(self.sidebar(t, sw, rail, cx));
@@ -399,6 +414,9 @@ impl MainView {
             if mode == Mode::ThreePane {
                 row = row.child(self.divider(t, Column::Sidebar, cx));
             }
+        }
+        if raw {
+            return row.child(div().debug_selector(|| "raw-full".into()).flex_1().min_w_0().h_full().child(self.reader(t, cx))).into_any_element();
         }
         match m.layout.reader {
             ReaderPosition::Right => {

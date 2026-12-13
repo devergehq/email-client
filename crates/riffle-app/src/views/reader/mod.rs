@@ -104,6 +104,9 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         let mut s = area.state.borrow_mut();
         let opened = s.thread != thread;
         let mut marked = s.show(thread.clone(), messages, dark, now);
+        if opened && s.raw.is_none() && crate::reader::shared().borrow().raw_on_open {
+            s.toggle_raw();
+        }
         marked.extend(s.tick(now));
         s.set_dark(dark);
         if mark_read(w, &marked) {
@@ -159,7 +162,6 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     if let Some(tid) = &thread {
         let raw_open = area.state.borrow().raw.is_some();
         if raw_open {
-            col = col.child(message_header(w, tid, &t, None));
             col = col.child(raw_view(area, &t, cx));
         } else {
             let n = area.state.borrow().cards.len();
@@ -946,26 +948,183 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
 /// The metadata panel's docked height in the inbox design frame.
 const METADATA_PANEL_H: f32 = 210.;
 
+/// The raw source view (REQ-RDR-25) as the design frame
+/// window-metadata-and-raw-source draws it (D142): tabs for the header
+/// section, the whole source, the MIME tree and the authentication results
+/// over one bordered monospaced card; the decoded/exact toggle and copy on
+/// the right.
 fn raw_view(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElement {
+    use crate::reader::state::RawTab;
     let s = area.state.borrow();
     let Some(r) = s.raw.as_ref() else { return div().into_any_element() };
     let other = if r.mode == RawMode::Exact { RawMode::Decoded } else { RawMode::Exact };
     let body = r.source.view(r.mode);
+    let exact = r.source.exact().to_vec();
+    let tab = r.tab;
+    let mono = t.font("font.mono").family;
+    let link = t.accent_hsla(AccentRole::Link);
+    let line = {
+        let mono = mono.clone();
+        move |s: String, c: Hsla| div().font_family(mono.clone()).text_size(px(12.)).line_height(px(19.)).text_color(c).whitespace_normal().child(s)
+    };
+    let hint = {
+        let mono = mono.clone();
+        move |s: String, c: Hsla| div().font_family(mono.clone()).text_size(px(11.)).text_color(c).child(s)
+    };
+
+    let mut tabs = div().flex().items_center().gap(px(4.));
+    for (k, rt) in RawTab::ALL.into_iter().enumerate() {
+        let on = rt == tab;
+        let st = area.state.clone();
+        tabs = tabs.child(
+            div()
+                .id(("raw-tab", k))
+                .debug_selector(move || format!("raw-tab-{k}"))
+                .role(Role::Tab)
+                .aria_label(rt.title())
+                .aria_selected(on)
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.hsla("bg.row.hover")))
+                .child(div().text_size(px(13.)).font_weight(gpui::FontWeight(if on { 500.0 } else { 400.0 })).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).child(rt.title()))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    st.borrow_mut().set_raw_tab(rt);
+                    cx.notify();
+                })),
+        );
+    }
     let st = area.state.clone();
+    let copy_text = match tab {
+        RawTab::Headers => String::from_utf8_lossy(&exact[..riffle_mime::headers::body_offset(&exact).min(exact.len())]).into_owned(),
+        _ => body.clone(),
+    };
+    let tertiary = t.hsla("text.tertiary");
+    let hints = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .id("raw-mode")
+                .debug_selector(|| "raw-mode".into())
+                .role(Role::Button)
+                .aria_label(format!("Show {}", raw_mode_label(other)))
+                .cursor_pointer()
+                .child(hint(format!("{} ⇄ {}", raw_mode_label(r.mode).to_lowercase(), raw_mode_label(other).to_lowercase()), tertiary))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    st.borrow_mut().set_raw_mode(other);
+                    cx.notify();
+                })),
+        )
+        .child(hint("·".into(), tertiary))
+        .child(
+            div()
+                .id("raw-copy")
+                .debug_selector(|| "raw-copy".into())
+                .role(Role::Button)
+                .aria_label(format!("Copy {}", tab.title()))
+                .cursor_pointer()
+                .child(hint("copy".into(), tertiary))
+                .on_click(move |_: &ClickEvent, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))),
+        )
+        .child(hint("· ⌥⌘U close".into(), tertiary));
+
+    let mut card = div()
+        .id("raw-card")
+        .debug_selector(|| "raw-card".into())
+        .flex_1()
+        .min_h(px(240.))
+        .flex()
+        .flex_col()
+        .p(px(14.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .bg(t.hsla("bg.sidebar"));
+    let primary = t.hsla("text.primary");
+    match tab {
+        RawTab::Headers => {
+            for (i, h) in riffle_mime::headers::parse_header_section(&exact).into_iter().enumerate() {
+                let auth = h.is("Authentication-Results") || h.is("ARC-Authentication-Results");
+                let mut vals = div().flex_1().min_w_0().flex().flex_col();
+                for (j, l) in h.raw_value.split('\n').map(|l| l.trim_end_matches('\r').trim_start()).enumerate() {
+                    let lower = l.to_ascii_lowercase();
+                    let c = if auth && j > 0 && lower.contains("=pass") {
+                        t.hsla("success.text")
+                    } else if auth && j > 0 && (lower.contains("=fail") || lower.contains("=softfail")) {
+                        t.hsla("critical.text")
+                    } else {
+                        primary
+                    };
+                    vals = vals.child(line(l.to_string(), c));
+                }
+                card = card.child(
+                    div()
+                        .debug_selector(move || format!("raw-header-{i}"))
+                        .flex()
+                        .gap(px(16.))
+                        .child(div().w(px(176.)).flex_none().child(line(h.name.clone(), link)))
+                        .child(vals),
+                );
+            }
+        }
+        RawTab::Source => card = card.child(line(body.clone(), primary)),
+        RawTab::MimeTree => {
+            for (i, n) in riffle_mime::raw::mime_tree(&exact).into_iter().enumerate() {
+                card = card.child(
+                    div()
+                        .debug_selector(move || format!("raw-part-{i}"))
+                        .flex()
+                        .gap(px(16.))
+                        .pl(px(20. * n.depth as f32))
+                        .child(line(n.content_type, link))
+                        .child(line(n.detail, t.hsla("text.secondary"))),
+                );
+            }
+        }
+        RawTab::Auth => {
+            let headers = riffle_mime::headers::parse_header_section(&exact);
+            let mut any = false;
+            for h in headers.iter().filter(|h| h.is("Authentication-Results")) {
+                let ar = riffle_mime::authres::parse_auth_results(&h.value);
+                card = card.child(line(format!("Authentication-Results · {}", ar.authserv_id.clone().unwrap_or_else(|| "(no authserv-id)".into())), link));
+                for m in &ar.results {
+                    any = true;
+                    let c = match m.status {
+                        riffle_mime::authres::AuthStatus::Pass => t.hsla("success.text"),
+                        riffle_mime::authres::AuthStatus::Fail | riffle_mime::authres::AuthStatus::SoftFail => t.hsla("critical.text"),
+                        _ => primary,
+                    };
+                    let props: Vec<String> = m.props.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    card = card.child(
+                        div()
+                            .flex()
+                            .gap(px(16.))
+                            .child(div().w(px(176.)).flex_none().child(line(format!("{} {}", m.method, m.status.label()), c)))
+                            .child(div().flex_1().min_w_0().child(line(props.join(" "), primary))),
+                    );
+                }
+            }
+            if !any {
+                card = card.child(line("No Authentication-Results header in this message.".into(), t.hsla("text.secondary")));
+            }
+        }
+    }
     div()
         .id("raw-source")
         .debug_selector(|| "raw-source".into())
         .role(Role::Document)
         .aria_label(format!("Raw source, {}", raw_mode_label(r.mode)))
         .aria_value(body.clone())
+        .flex_1()
+        .mt(px(-3.))
         .flex()
         .flex_col()
-        .gap(px(SPACING[2]))
-        .child(button(t, "raw-mode", "raw-mode".into(), format!("Show {}", raw_mode_label(other))).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-            st.borrow_mut().set_raw_mode(other);
-            cx.notify();
-        })))
-        .child(text(t, body, "text.primary", "font.mono").whitespace_normal())
+        .gap(px(8.))
+        .child(div().flex().items_center().justify_between().child(tabs).child(hints))
+        .child(card)
         .into_any_element()
 }
 
