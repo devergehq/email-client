@@ -307,6 +307,7 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         "screener" => crate::state::mailbox::View::Screener,
         "critical" => crate::state::mailbox::View::Critical,
         "notifications" => crate::state::mailbox::View::Notifications,
+        "raw" => crate::state::mailbox::View::Inbox,
         _ => crate::state::mailbox::View::Important,
     };
     if req.scene == "reading" {
@@ -324,14 +325,18 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
     }
     configure_reader();
-    // Open with the panel showing: a late toggle may never be drawn.
-    crate::reader::configure(|s| s.metadata_on_open = true);
+    // Open with the panel showing: a late toggle may never be drawn. The
+    // raw source frame shows the raw view instead (opened once painted).
+    let raw = req.scene == "raw";
+    crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_millis(1000)).await;
         let _ = cx.update(|cx| {
-            show_metadata();
+            if !raw {
+                show_metadata();
+            }
             cx.refresh_windows();
         });
         cx.background_executor().timer(Duration::from_millis(1500)).await;
