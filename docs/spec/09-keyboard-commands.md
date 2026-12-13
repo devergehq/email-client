@@ -546,10 +546,11 @@ The rule: `Cmd` → `Ctrl`, `Opt` → `Alt`, `Shift` → `Shift`. Keys with no m
 - **Aliases carry other clients' vocabulary:** `archive` → Done, `remind` / `later` → Snooze, `trash` / `delete` → Trash, `headers` / `source` → Metadata / Raw source, `inbox` / `important` → Inbox, `files` → Attachment library, `reclassify` / `class` → Classify.
 - **Unavailable commands** are hidden unless the query matches their title or alias exactly. Then they are shown dimmed with the reason ("Needs a selected thread").
 - **Every row shows its shortcut** on the active platform, so the palette teaches the keys (Superhuman and Linear do the same).
+- **Look (D143):** a 600 pt sheet near the top of the window over a dimmed window. The query sits in its own row after the command glyph, with "Acting on N threads" quiet at its right. Each row has an icon, the title, the command's group (its category, or Label, Account, Saved search) and its shortcut keycap. A hint row closes it: ↑↓ navigate, ⏎ run, Esc close.
 
 ## Shortcut overlay (`?`)
 
-A sheet over the main window lists every binding in the active keymap, user overrides included, grouped by category (Navigation, Triage, Classify, Compose, View, Search, Go to, Accounts, Attachments, Agents). The section for the focused context comes first. Chords are written "G then I". Typing filters the list by action or key; `Esc` or `?` closes it.
+A sheet over the main window lists every binding in the active keymap, user overrides included, grouped by category (Navigation, Triage, Classify, Compose, View, Search, Go to, Accounts, Attachments, Agents). The section for the focused context comes first. Chords are written "G I" in one keycap, and a command with several bindings shows them in one row ("J / ↓"; ⌘1 to ⌘9 as "⌘1–9"). Typing filters the list by action or key; `Esc` or `?` closes it. The sheet follows the design frame keyboard-shortcuts-overlay (D143): 1100 pt wide, titled "Keyboard shortcuts" with "? or Esc to close · edit in Settings › Keyboard" at its right, the sections flowed in order into four columns, each row its title with the keycap at the right.
 
 ## User keymap
 
