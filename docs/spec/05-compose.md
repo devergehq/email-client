@@ -38,6 +38,8 @@ v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Gra
 
 **Chosen:** replies and forwards open inline at the foot of the thread, so the message being answered stays visible above them. A new message opens in its own compose window, which can sit beside the main window, and several can be open at once. Any inline draft can be popped out into a window (`Cmd-Shift-O`).
 
+The compose window follows the design frames compose-new-message-light and -dark (D144). Its title band shows "New message" (a reply or forward shows its subject) centred, with "Draft saved 9:52" at the right once the provider holds the draft ("Saving…" while a save is out). Under it are hairline-separated header rows: From as a pill with the account dot, To with recipients as name chips, a row naming the keys that show Cc and Bcc while they are hidden, and Subject. Then come the body, the signature captioned "Signature · <account> (from Gmail)", and the attachment chips. An action bar replaces the window footer: Send with its keys, Attach, Preview, and "Undo send: 10 s" at the right.
+
 **Rejected:**
 - *Always a separate window (Apple Mail).* Each reply covers the thread it answers and adds a window to manage. It is slower for the short replies that make up most of Patrick's writing.
 - *Always inline or modal over the reader (Superhuman).* While writing a new message you cannot look at another thread, which you often need to do (finding an invoice number, copying a link).

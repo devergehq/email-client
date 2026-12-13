@@ -537,3 +537,48 @@ fn reading_frame_full_width_thread(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("sidebar").is_none() && vcx.debug_bounds("icon-rail").is_none());
 }
+
+// ---- Compose window (compose-new-message frames, D144) ---------------------
+
+#[gpui::test]
+fn compose_window_follows_the_new_message_frame(cx: &mut TestAppContext) {
+    use riffle_app::design_capture;
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(design_capture::mailbox("compose"), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    shared.borrow_mut().now_ms = design_capture::NOW;
+    shared.borrow_mut().tz_offset_min = design_capture::TZ;
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let model = design_capture::compose_window(&shared);
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(model, None, window, cx));
+    vcx.simulate_resize(size(px(821.), px(721.)));
+    vcx.run_until_parked();
+    // The band: the title centred, the draft status at the right, no buttons.
+    let title = vcx.debug_bounds("view-title").expect("title");
+    let mid = x(title) + f32::from(title.size.width) / 2.;
+    assert!((mid - 410.5).abs() < 8., "title centred: {mid}");
+    let status = vcx.debug_bounds("draft-status").expect("draft status");
+    assert!(x(status) > 600., "status at the right");
+    assert!(vcx.debug_bounds("compose").is_none(), "no Compose button in a compose window");
+    // Header rows top to bottom: From, To, the Cc/Bcc hint, Subject.
+    let ys: Vec<f32> = ["compose-from", "compose-to", "compose-cc-hint", "compose-subject"].iter().map(|id| f32::from(vcx.debug_bounds(id).unwrap_or_else(|| panic!("{id}")).origin.y)).collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "rows in order: {ys:?}");
+    // Recipient chips show the display name; the aria label keeps the address.
+    assert!(vcx.debug_bounds("compose-to-token-0").is_some() && vcx.debug_bounds("compose-to-token-1").is_some());
+    // Body, signature with its caption, then the attachment chip.
+    let body = vcx.debug_bounds("compose-body").expect("body");
+    let sig = vcx.debug_bounds("compose-signature").expect("signature");
+    assert!(vcx.debug_bounds("compose-signature-caption").is_some());
+    let att = vcx.debug_bounds("attachment-Services_Agreement_v3_countersigned.pdf").expect("attachment chip");
+    assert!(body.origin.y < sig.origin.y && sig.origin.y < att.origin.y);
+    // The action bar at the bottom edge, in place of the footer.
+    let bar = vcx.debug_bounds("compose-actions").expect("action bar");
+    assert!((f32::from(bar.bottom_left().y) - 721.).abs() < 2., "bar at the bottom: {bar:?}");
+    assert!(vcx.debug_bounds("footer").is_none(), "no window footer");
+    let send = vcx.debug_bounds("compose-send").expect("Send");
+    let undo = vcx.debug_bounds("compose-undo").expect("undo-send label");
+    assert!(x(send) < 40. && x(undo) > 600.);
+    assert!(vcx.debug_bounds("compose-hint-attach").is_some() && vcx.debug_bounds("compose-hint-preview").is_some());
+    let status_text = view.read_with(vcx, |v, _| riffle_app::views::compose::window_title(&v.model)).expect("title");
+    assert_eq!(status_text.0, "New message");
+    assert_eq!(status_text.1.as_deref(), Some("Draft saved 9:52"));
+}

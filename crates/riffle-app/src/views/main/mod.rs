@@ -200,7 +200,8 @@ impl Render for MainView {
             _ => self.columns(&t, cx).into_any_element(),
         };
         root = root.child(div().flex_1().min_h_0().flex().child(body));
-        if self.model.layout.footer_visible {
+        // A compose window has its own action bar in place of the footer (D144).
+        if self.model.layout.footer_visible && kind != WindowKind::Compose {
             root = root.child(self.footer(&t));
         }
         if let Some(o) = self.overlay(&t, cx) {
@@ -256,6 +257,17 @@ impl MainView {
             .bg(h(t, "bg.sidebar"))
             .border_b_1()
             .border_color(h(t, "border.subtle"));
+        if m.kind == WindowKind::Compose {
+            // The compose window's band (compose-new-message, D144): the title
+            // centred, the draft status at the right, no toolbar buttons.
+            let (title, status) = crate::views::compose::window_title(m).unwrap_or_else(|| ("New message".into(), None));
+            return bar
+                .relative()
+                .child(div().absolute().inset_0().flex().items_center().justify_center().child(div().debug_selector(|| "view-title".into()).child(text(title, h(t, "text.primary"), 600.0))))
+                .child(div().flex_1())
+                .when_some(status, |d, s| d.child(div().debug_selector(|| "draft-status".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(s)))
+                .into_any_element();
+        }
         // The title starts over the list column: the sidebar (and its divider) or
         // the traffic lights, whichever is wider.
         let lead = if m.kind == WindowKind::Viewer && mode != Mode::IconRail && sidebar_w > crate::state::layout::ICON_RAIL { sidebar_w } else { sidebar_w.max(traffic) };

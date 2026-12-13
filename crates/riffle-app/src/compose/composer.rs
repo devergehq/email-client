@@ -87,6 +87,8 @@ pub struct Composer {
     pub rev: u64,
     pub saved_rev: u64,
     pub saving: bool,
+    /// When the provider draft last took a save (the window's "Draft saved 9:52").
+    pub saved_at_ms: Option<i64>,
     pub edited_at_ms: Option<i64>,
     pub warnings: Vec<String>,
     /// Reply-all to a message the user got only as Bcc (REQ-CMP-07).
@@ -118,6 +120,7 @@ impl Composer {
             signature_html: None,
             sig: SigState::Block,
             sig_undo: false,
+            saved_at_ms: None,
             quote: None,
             quote_removed: false,
             forward_headers: vec![],
@@ -212,6 +215,19 @@ impl Composer {
 
     pub fn dirty(&self) -> bool {
         self.rev != self.saved_rev
+    }
+
+    /// The compose window's draft status: "Saving…" while a save is out,
+    /// else "Draft saved 9:52" once the provider holds one (D144).
+    pub fn save_status(&self, tz_min: i32) -> Option<String> {
+        if self.saving {
+            return Some("Saving…".into());
+        }
+        let at = self.saved_at_ms?;
+        let local = at + tz_min as i64 * 60_000;
+        let mins = local.rem_euclid(86_400_000) / 60_000;
+        let h = (mins / 60) % 12;
+        Some(format!("Draft saved {}:{:02}", if h == 0 { 12 } else { h }, mins % 60))
     }
 
     pub fn touch(&mut self, now_ms: i64) {

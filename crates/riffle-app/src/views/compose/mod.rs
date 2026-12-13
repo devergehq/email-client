@@ -138,6 +138,50 @@ fn button(t: &Theme, id: &'static str, text: &str, cmd: &'static str, arg: Optio
         .into_any_element()
 }
 
+/// A quiet × that removes something (the frames draw no remove control,
+/// so it stays tertiary until hovered).
+fn remove_x(t: &Theme, id: &'static str, aria: &str, cmd: &'static str, arg: Option<String>, cx: &mut Context<MainView>) -> AnyElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .aria_label(SharedString::from(aria.to_string()))
+        .px(px(5.))
+        .rounded(px(4.))
+        .hover(|d| d.bg(h(t, "bg.row.hover")))
+        .child(txt(t, "×", 13.0, 400.0, h(t, "text.tertiary")))
+        .on_click(cx.listener(move |v, _, window, cx| v.run(cmd, arg.as_deref(), window, cx)))
+        .into_any_element()
+}
+
+/// UI text at a size and weight (the design frames' sizes, D144).
+fn txt(t: &Theme, text: impl Into<SharedString>, size: f32, weight: f32, color: Hsla) -> gpui::Div {
+    let f = t.font("font.ui");
+    div().font_family(f.family).font_weight(gpui::FontWeight(weight)).text_size(px(size)).line_height(px((size * 1.35).round())).text_color(color).child(text.into())
+}
+
+/// A header row of the compose-new-message frame: the field name in a 76 pt
+/// column, the value after it, a hairline under it.
+fn header_row(t: &Theme, name: &str, min_h: f32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .min_h(px(min_h))
+        .pt(px(6.))
+        .pb(px(3.))
+        .border_b_1()
+        .border_color(h(t, "border.subtle"))
+        .child(div().w(px(76.)).flex_none().child(txt(t, name.to_string(), 13.0, 400.0, h(t, "text.tertiary"))))
+}
+
+/// A token's chip text: the display name, else the address.
+fn chip_text(tok: &addr::Token) -> String {
+    match tok {
+        addr::Token::Valid(a) => a.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| a.email.clone()),
+        addr::Token::Invalid(s) => s.clone(),
+    }
+}
+
 fn field_row(t: &Theme, c: &Composer, f: Field, editing: Option<&str>) -> AnyElement {
     let (id, name): (&'static str, &str) = match f {
         Field::To => ("compose-to", "To"),
@@ -146,77 +190,134 @@ fn field_row(t: &Theme, c: &Composer, f: Field, editing: Option<&str>) -> AnyEle
         Field::Subject => ("compose-subject", "Subject"),
     };
     let text = editing.map(str::to_string).unwrap_or_else(|| c.field_text(f).to_string());
-    let mut row = div().id(id).debug_selector(move || id.into()).role(Role::TextInput).aria_label(name).flex().gap(px(SPACING[2])).child(label(t, format!("{name}:"), "text.secondary", "font.ui"));
+    let focused = c.field == f && editing.is_some();
+    let caret = || div().w(px(1.)).h(px(17.)).bg(h(t, "text.primary"));
     if f == Field::Subject {
-        return row.child(label(t, text, "text.primary", "font.ui")).into_any_element();
+        return header_row(t, name, 36.)
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::TextInput)
+            .aria_label(name)
+            .child(txt(t, text, 13.0, 600.0, h(t, "text.primary")))
+            .when(focused, |d| d.child(caret()))
+            .into_any_element();
     }
-    // Recipient tokens; an invalid one is red (REQ-CMP-26).
+    let mut chips = div().flex().flex_wrap().items_center().gap(px(8.)).flex_1().min_w_0();
+    // Recipient chips; an invalid one is red (REQ-CMP-26).
     for (i, tok) in addr::parse_list(&text).into_iter().enumerate() {
-        let token = if tok.is_valid() { "text.primary" } else { "critical.text" };
         let tid = SharedString::from(format!("{id}-token-{i}"));
         let sel = format!("{id}-token-{i}{}", if tok.is_valid() { "" } else { "-invalid" });
-        row = row.child(
+        chips = chips.child(
             div()
                 .id(tid)
                 .debug_selector(move || sel.clone())
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(format!("{}{}", tok.text(), if tok.is_valid() { "" } else { ", invalid address" })))
-                .px(px(SPACING[1]))
-                .rounded(px(RADIUS_CHIP))
-                .bg(h(t, if tok.is_valid() { "bg.badge" } else { "bg.critical.tint" }))
-                .child(label(t, tok.text(), token, "font.ui")),
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(12.))
+                .bg(h(t, if tok.is_valid() { "bg.row.hover" } else { "bg.critical.tint" }))
+                .child(txt(t, chip_text(&tok), 12.0, 400.0, h(t, if tok.is_valid() { "text.primary" } else { "critical.text" }))),
         );
     }
-    row.into_any_element()
+    if focused {
+        chips = chips.child(caret());
+    }
+    header_row(t, name, if f == Field::To { 41. } else { 37. }).id(id).debug_selector(move || id.into()).role(Role::TextInput).aria_label(name).child(chips).into_any_element()
+}
+
+/// The compose window's title and draft status for the toolbar
+/// ("New message" … "Draft saved 9:52", compose-new-message, D144).
+pub fn window_title(w: &WindowModel) -> Option<(String, Option<String>)> {
+    let host = w.compose.as_ref()?;
+    let eng = crate::compose::engine(&w.shared);
+    let e = eng.borrow();
+    let id = e.hosts.get(&host.draft.id).copied()?;
+    let c = e.get(id)?;
+    let title = match c.kind {
+        crate::compose::composer::Kind::New => "New message".to_string(),
+        crate::compose::composer::Kind::Reply | crate::compose::composer::Kind::ReplyAll => {
+            if c.subject.is_empty() { "Reply".into() } else { c.subject.clone() }
+        }
+        crate::compose::composer::Kind::Forward => {
+            if c.subject.is_empty() { "Forward".into() } else { c.subject.clone() }
+        }
+    };
+    let s = w.shared.borrow();
+    Some((title, c.save_status(s.tz_offset_min)))
 }
 
 fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer, cx: &mut Context<MainView>) -> AnyElement {
     let host = w.compose.as_ref();
     let card = host.is_some_and(|h| h.placement == Placement::Card);
+    let window = host.is_some_and(|h| h.placement == Placement::Window);
+    let mono = t.font("font.mono").family;
+    let keys = |cmd: &str| w.shared.borrow().keymap.shortcut_label(cmd);
     let acc = e.identities.account(&c.account);
     let colour = acc.map(|a| t.account_color(a.colour)).map(crate::theme::to_hsla).unwrap_or_else(|| h(t, "text.secondary"));
-    let mut col = div()
+    let mut outer = div()
         .id("composer")
         .debug_selector(|| "composer".into())
         .role(Role::Form)
         .aria_label(if card { "Compose message, full-screen card" } else { "Compose message" })
         .flex()
         .flex_col()
-        .gap(px(SPACING[2]))
-        .p(px(SPACING[4]))
-        .rounded(px(RADIUS_POPOVER))
-        .bg(h(t, "bg.raised"))
-        .border_1()
-        .border_color(h(t, "border.subtle"))
         .on_drop(cx.listener(|v, paths: &ExternalPaths, window, cx| {
             let list: Vec<String> = paths.paths().iter().map(|p| p.to_string_lossy().into_owned()).collect();
             v.run("riffle.compose.attach", Some(&list.join("\n")), window, cx);
         }));
+    outer = if window {
+        // The compose window is the composer, edge to edge (compose-new-message).
+        outer.size_full().bg(h(t, "bg.window"))
+    } else {
+        outer.rounded(px(RADIUS_POPOVER)).bg(h(t, "bg.raised")).border_1().border_color(h(t, "border.subtle")).overflow_hidden()
+    };
+    let mut col = div().id("compose-scroll").flex().flex_col().px(px(24.)).flex_1().min_h_0().overflow_y_scroll();
     // From: always visible, in the account colour (REQ-CMP-12).
     let from_text = match &c.from_name {
         Some(n) => format!("{n} <{}>", c.from),
         None => c.from.clone(),
     };
     col = col.child(
-        div()
-            .id("compose-from")
-            .debug_selector(|| "compose-from".into())
-            .role(Role::ComboBox)
-            .aria_label(SharedString::from(format!("From {from_text}, {}", acc.map(|a| a.label.clone()).unwrap_or_default())))
-            .flex()
-            .gap(px(SPACING[2]))
-            .child(label(t, "From:", "text.secondary", "font.ui"))
-            .child(div().w(px(SPACING[2])).h(px(SPACING[2])).rounded(px(RADIUS_CHIP)).bg(colour))
-            .child(label(t, from_text, "text.primary", "font.ui"))
-            .on_click(cx.listener(|v, _, window, cx| v.run("riffle.compose.from", None, window, cx))),
+        header_row(t, "From", 46.).child(
+            div()
+                .id("compose-from")
+                .debug_selector(|| "compose-from".into())
+                .role(Role::ComboBox)
+                .aria_label(SharedString::from(format!("From {from_text}, {}", acc.map(|a| a.label.clone()).unwrap_or_default())))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(26.))
+                .px(px(9.))
+                .rounded(px(6.))
+                .bg(h(t, "bg.row.hover"))
+                .child(div().size(px(8.)).rounded_full().bg(colour))
+                .child(txt(t, from_text, 13.0, 400.0, h(t, "text.primary")))
+                .child(crate::icons::icon("chevrons-up-down", 12.0, h(t, "text.tertiary")))
+                .on_click(cx.listener(|v, _, window, cx| v.run("riffle.compose.from", None, window, cx))),
+        ),
     );
     let editing = host.map(|h| h.draft.recipients.text.as_str());
     col = col.child(field_row(t, c, Field::To, (c.field == Field::To).then_some(editing).flatten()));
-    if c.show_cc || !c.cc.is_empty() {
+    let cc = c.show_cc || !c.cc.is_empty();
+    let bcc = c.show_bcc || !c.bcc.is_empty();
+    if cc {
         col = col.child(field_row(t, c, Field::Cc, (c.field == Field::Cc).then_some(editing).flatten()));
     }
-    if c.show_bcc || !c.bcc.is_empty() {
+    if bcc {
         col = col.child(field_row(t, c, Field::Bcc, (c.field == Field::Bcc).then_some(editing).flatten()));
+    }
+    if !cc || !bcc {
+        // The hidden fields, and the keys that show them (the frame's Cc row).
+        let mut hints = vec![];
+        if !cc {
+            hints.push(format!("{} add Cc", keys("riffle.compose.cc").unwrap_or_default()));
+        }
+        if !bcc {
+            hints.push(format!("{} add Bcc", keys("riffle.compose.bcc").unwrap_or_default()));
+        }
+        col = col.child(header_row(t, if cc { "Bcc" } else { "Cc" }, 37.).debug_selector(|| "compose-cc-hint".into()).child(txt(t, hints.join(" · "), 12.0, 400.0, h(t, "text.tertiary"))));
     }
     col = col.child(field_row(t, c, Field::Subject, (c.field == Field::Subject).then_some(editing).flatten()));
     // Suggestions or the From picker.
@@ -232,7 +333,7 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                     .collect()
             }
         };
-        let mut list = div().id("compose-picker").debug_selector(|| "compose-picker".into()).role(Role::ListBox).aria_label(if p.kind == PickerKind::From { "From addresses" } else { "Suggestions" }).bg(h(t, "bg.raised")).rounded(px(RADIUS_POPOVER)).border_1().border_color(h(t, "border.subtle"));
+        let mut list = div().id("compose-picker").debug_selector(|| "compose-picker".into()).role(Role::ListBox).aria_label(if p.kind == PickerKind::From { "From addresses" } else { "Suggestions" }).mt(px(4.)).p(px(4.)).bg(h(t, "bg.raised")).rounded(px(RADIUS_POPOVER)).border_1().border_color(h(t, "border.subtle"));
         for (i, (text, col_i)) in items.into_iter().enumerate() {
             let sel = i == p.index;
             let dot = col_i.map(|n| crate::theme::to_hsla(t.account_color(n))).unwrap_or_else(|| h(t, "text.secondary"));
@@ -242,17 +343,20 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                     .role(Role::ListBoxOption)
                     .aria_label(SharedString::from(text.clone()))
                     .flex()
+                    .items_center()
                     .gap(px(SPACING[2]))
+                    .h(px(28.))
                     .px(px(SPACING[2]))
-                    .when(sel, |d| d.bg(t.row_selected(true)))
-                    .child(div().w(px(SPACING[2])).h(px(SPACING[2])).rounded(px(RADIUS_CHIP)).bg(dot))
-                    .child(label(t, text, "text.primary", "font.ui")),
+                    .rounded(px(5.))
+                    .when(sel, |d| d.bg(h(t, "bg.row.hover")))
+                    .child(div().size(px(8.)).rounded_full().bg(dot))
+                    .child(txt(t, text, 13.0, 400.0, h(t, "text.primary"))),
             );
         }
         col = col.child(list);
     }
     for (i, warn) in c.warnings.iter().enumerate() {
-        col = col.child(div().id(SharedString::from(format!("compose-warning-{i}"))).role(Role::Alert).aria_label(SharedString::from(warn.clone())).p(px(SPACING[2])).rounded(px(RADIUS_INPUT)).bg(h(t, "bg.warning.tint")).child(label(t, warn.clone(), "warning.text", "font.ui")));
+        col = col.child(div().id(SharedString::from(format!("compose-warning-{i}"))).role(Role::Alert).aria_label(SharedString::from(warn.clone())).mt(px(8.)).p(px(SPACING[2])).rounded(px(RADIUS_INPUT)).bg(h(t, "bg.warning.tint")).child(label(t, warn.clone(), "warning.text", "font.ui")));
     }
     if let Some(conf) = &c.conflict {
         col = col.child(
@@ -263,6 +367,7 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                 .aria_label("This draft was changed on another device")
                 .flex()
                 .gap(px(SPACING[2]))
+                .mt(px(8.))
                 .p(px(SPACING[2]))
                 .bg(h(t, "bg.warning.tint"))
                 .child(label(t, format!("Changed on another device: “{}”", conf.other_body.lines().next().unwrap_or("")), "text.primary", "font.ui"))
@@ -273,11 +378,11 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
     // Body, or the preview of the exact HTML that will be sent (REQ-CMP-18).
     if c.preview {
         let html = if c.plain_only { mime::plain_part(c) } else { mime::html_part(c) };
-        col = col.child(div().id("compose-preview").debug_selector(|| "compose-preview".into()).role(Role::Document).aria_label("Preview of the message as sent").child(label(t, html, "text.primary", "font.reader.body")));
+        col = col.child(div().id("compose-preview").debug_selector(|| "compose-preview".into()).role(Role::Document).aria_label("Preview of the message as sent").pt(px(20.)).child(label(t, html, "text.primary", "font.reader.body")));
     } else {
         let body = host.map(|h| h.draft.body.text.clone()).unwrap_or_else(|| c.body.clone());
         let misspelt = spell::check(crate::platform::spelling::current().as_ref(), &body, e.settings.spellcheck && w.spellcheck);
-        let mut b = div().id("compose-body").debug_selector(|| "compose-body".into()).role(Role::MultilineTextInput).aria_label("Message body").min_h(px(120.)).child(label(t, body.clone(), "text.primary", "font.reader.body"));
+        let mut b = div().id("compose-body").debug_selector(|| "compose-body".into()).role(Role::MultilineTextInput).aria_label("Message body").pt(px(20.)).pb(px(14.)).min_h(px(120.)).child(txt(t, body.clone(), 14.0, 400.0, h(t, "text.primary")).line_height(px(22.)));
         for (i, m) in misspelt.into_iter().enumerate() {
             let word = body[m.range.clone()].to_string();
             let sel = format!("spelling-{word}");
@@ -306,8 +411,10 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
         }
         col = col.child(b);
     }
-    // Signature block (05 D3): read-only, removable, convertible.
+    // Signature block (05 D3): read-only, removable, convertible. Its
+    // caption names where it came from (the frame's "Signature · Deverge (from Gmail)").
     if let (SigState::Block, Some(sig)) = (c.sig, c.live_signature()) {
+        let from = acc.map(|a| a.label.clone()).unwrap_or_default();
         col = col.child(
             div()
                 .id("compose-signature")
@@ -315,19 +422,30 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                 .role(Role::Group)
                 .aria_label("Signature")
                 .flex()
-                .justify_between()
-                .child(label(t, crate::compose::signature::html_to_text(sig), "text.secondary", "font.ui"))
-                .child(button(t, "signature-remove", "×", "riffle.signature.remove", None, cx)),
+                .items_start()
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(h(t, "border.subtle"))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().debug_selector(|| "compose-signature-caption".into()).child(txt(t, format!("Signature · {from} (from Gmail)"), 11.0, 400.0, h(t, "text.tertiary"))))
+                        .child(txt(t, crate::compose::signature::html_to_text(sig), 13.0, 400.0, h(t, "text.secondary")).line_height(px(20.))),
+                )
+                .child(remove_x(t, "signature-remove", "Remove signature", "riffle.signature.remove", None, cx)),
         );
     }
     if let Some(q) = c.live_quote() {
         let text = if q.expanded { q.text.clone() } else { "•••".into() };
-        col = col.child(div().id("quote").debug_selector(|| "quote".into()).role(Role::Button).aria_label(if q.expanded { "Quoted text, expanded" } else { "Quoted text, collapsed" }).child(label(t, text, "text.secondary", "font.ui")));
+        col = col.child(div().id("quote").debug_selector(|| "quote".into()).role(Role::Button).aria_label(if q.expanded { "Quoted text, expanded" } else { "Quoted text, collapsed" }).pt(px(8.)).child(label(t, text, "text.secondary", "font.ui")));
     }
     // Attachments, each removable (REQ-CMP-08), and the running size (REQ-CMP-23).
     let files: Vec<_> = c.attachments.iter().filter(|a| a.inline_cid.is_none()).collect();
     if !files.is_empty() {
-        let mut row = div().id("compose-attachments").role(Role::List).aria_label("Attachments").flex().flex_wrap().gap(px(SPACING[2]));
+        let mut row = div().id("compose-attachments").role(Role::List).aria_label("Attachments").flex().flex_wrap().gap(px(SPACING[2])).pt(px(14.));
         for (i, a) in files.iter().enumerate() {
             let sel = format!("attachment-{}", a.name);
             row = row.child(
@@ -337,12 +455,18 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                     .role(Role::ListItem)
                     .aria_label(SharedString::from(a.name.clone()))
                     .flex()
-                    .gap(px(SPACING[1]))
-                    .px(px(SPACING[2]))
-                    .rounded(px(RADIUS_CHIP))
-                    .bg(h(t, "bg.badge"))
-                    .child(label(t, a.name.clone(), "text.primary", "font.ui"))
-                    .child(button(t, "attachment-remove", "×", "riffle.compose.remove_attachment", Some(i.to_string()), cx)),
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .pl(px(10.))
+                    .pr(px(4.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(h(t, "border.subtle"))
+                    .child(crate::icons::icon("paperclip", 13.0, h(t, "text.secondary")))
+                    .child(txt(t, a.name.clone(), 12.0, 400.0, h(t, "text.primary")))
+                    .child(txt(t, riffle_mime::raw::size_label(a.bytes.len()), 11.0, 400.0, h(t, "text.tertiary")))
+                    .child(remove_x(t, "attachment-remove", &format!("Remove {}", a.name), "riffle.compose.remove_attachment", Some(i.to_string()), cx)),
             );
         }
         col = col.child(row);
@@ -350,12 +474,59 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
     let size = c.encoded_attachment_bytes();
     if size > 0 {
         let over = size > engine::GMAIL_LIMIT;
-        col = col.child(div().id("compose-size").debug_selector(|| "compose-size".into()).role(Role::Status).aria_label(SharedString::from(engine::size_line(size))).child(label(t, engine::size_line(size), if over { "critical.text" } else { "text.secondary" }, "font.footer")));
+        col = col.child(div().id("compose-size").debug_selector(|| "compose-size".into()).role(Role::Status).aria_label(SharedString::from(engine::size_line(size))).pt(px(6.)).child(label(t, engine::size_line(size), if over { "critical.text" } else { "text.secondary" }, "font.footer")));
     }
     if c.plain_only {
-        col = col.child(label(t, "Plain text only", "text.secondary", "font.footer"));
+        col = col.child(div().pt(px(6.)).child(label(t, "Plain text only", "text.secondary", "font.footer")));
     }
-    col.into_any_element()
+    col = col.child(div().h(px(16.)).flex_none());
+    // The action bar: Send with its keys, the working shortcuts, and the
+    // undo-send window at the right (the frame's bottom bar, D144).
+    let hint = |id: &'static str, k: Option<String>, what: &'static str, cmd: &'static str, cx: &mut Context<MainView>| {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::Button)
+            .aria_label(what)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().font_family(mono).text_size(px(10.)).text_color(h(t, "text.tertiary")).child(k.unwrap_or_default()))
+            .child(txt(t, what, 12.0, 400.0, h(t, "text.secondary")))
+            .on_click(cx.listener(move |v, _, window, cx| v.run(cmd, None, window, cx)))
+    };
+    let bar = div()
+        .debug_selector(|| "compose-actions".into())
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .h(px(54.))
+        .px(px(24.))
+        .border_t_1()
+        .border_color(h(t, "border.subtle"))
+        .child(
+            div()
+                .id("compose-send")
+                .debug_selector(|| "compose-send".into())
+                .role(Role::Button)
+                .aria_label("Send")
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(30.))
+                .px(px(14.))
+                .rounded(px(6.))
+                .bg(t.accent_hsla(crate::theme::AccentRole::DefaultButton))
+                .child(txt(t, "Send", 13.0, 600.0, h(t, "accent.on")))
+                .child(div().font_family(mono).text_size(px(10.)).text_color(h(t, "accent.on")).opacity(0.8).child(keys("riffle.send").unwrap_or_default()))
+                .on_click(cx.listener(|v, _, window, cx| v.run("riffle.send", None, window, cx))),
+        )
+        .child(hint("compose-hint-attach", keys("riffle.compose.attach"), "Attach", "riffle.compose.attach", cx))
+        .child(hint("compose-hint-preview", keys("riffle.compose.preview"), "Preview", "riffle.compose.preview", cx))
+        .child(div().flex_1())
+        .child(div().debug_selector(|| "compose-undo".into()).child(txt(t, format!("Undo send: {} s", e.settings.undo_secs), 12.0, 400.0, h(t, "text.tertiary"))));
+    outer.child(col).child(bar).into_any_element()
 }
 
 fn overlay(t: &Theme, eng: &EngineRef, cx: &mut Context<MainView>) -> Option<AnyElement> {
