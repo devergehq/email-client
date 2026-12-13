@@ -453,7 +453,8 @@ impl MainView {
         }
         let mut accounts_started = false;
         for (i, (label_text, view)) in entries.into_iter().enumerate() {
-            let selected = view.as_ref() == Some(&self.model.view);
+            // The Critical lane is the Inbox's band opened out: Inbox stays lit (D139).
+            let selected = view.as_ref() == Some(&self.model.view) || (self.model.view == View::Critical && view == Some(View::Inbox));
             let account_id = if view.is_none() { self.model.sidebar_account(i) } else { None };
             let account = account_id.is_some();
             let heading_row = view.is_none() && !account;
@@ -721,7 +722,7 @@ impl MainView {
                     .pt(px(6.))
                     .flex()
                     .flex_col()
-                    .when(!band.is_empty(), |d| d.child(self.critical_band(t, &band)))
+                    .when(!band.is_empty(), |d| d.child(self.critical_band(t, &band, cx)))
                     .child(list),
             )
             .child(self.list_footer(t))
@@ -736,7 +737,7 @@ impl MainView {
         let s = m.shared.borrow();
         let mb = &s.mailbox;
         let (active, tabs): (usize, Vec<(Option<View>, &str, usize)>) = match m.view {
-            View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::AgentDrafts => {
+            View::Inbox | View::Important | View::Other | View::AgentDrafts => {
                 let active = match m.view {
                     View::Inbox | View::Important => 0,
                     View::AgentDrafts => 2,
@@ -745,6 +746,30 @@ impl MainView {
                 let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
                 (active, tabs.into_iter().map(|(v, n)| (Some(v.clone()), n, mb.count(&v, &m.filter))).collect())
             }
+            View::Notifications | View::Marketing => {
+                let (important, quiet) = mb.notification_split(&m.filter);
+                let active = match (&m.view, m.notif_quiet) {
+                    (View::Marketing, _) => 2,
+                    (_, true) => 1,
+                    _ => 0,
+                };
+                (
+                    active,
+                    vec![
+                        (Some(View::Notifications), "Important", important),
+                        (Some(View::Notifications), "Unimportant", quiet),
+                        (Some(View::Marketing), "Marketing", mb.count(&View::Marketing, &m.filter)),
+                    ],
+                )
+            }
+            View::Critical => (
+                0,
+                vec![
+                    (Some(View::Critical), "Critical", mb.count(&View::Critical, &m.filter)),
+                    (None, "Waiting on you", mb.critical_waiting),
+                    (None, "Done today", mb.critical_done_today),
+                ],
+            ),
             View::Screener | View::ScreenedOut => (
                 if m.view == View::Screener { 0 } else { 2 },
                 vec![
@@ -781,7 +806,11 @@ impl MainView {
                     .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
                     .when_some(v, |d, v| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
+                            let notifications = v == View::Notifications;
                             this.model.go(v.clone());
+                            if notifications {
+                                this.model.notif_quiet = k == 1;
+                            }
                             this.after_change(window, cx);
                         }))
                     }),
@@ -815,7 +844,7 @@ impl MainView {
     }
 
     /// The Critical band (03): a tinted card listing the Critical threads.
-    fn critical_band(&self, t: &Theme, band: &[crate::state::mailbox::Row]) -> AnyElement {
+    fn critical_band(&self, t: &Theme, band: &[crate::state::mailbox::Row], cx: &mut Context<Self>) -> AnyElement {
         let s = self.model.shared.borrow();
         let mb = &s.mailbox;
         let mut card = div()
@@ -833,6 +862,12 @@ impl MainView {
             .bg(h(t, "bg.critical.tint"))
             .border_l(px(3.))
             .border_color(h(t, "critical.bar"))
+            .cursor_pointer()
+            // The band opens out into the Critical lane (D139).
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.model.go(View::Critical);
+                this.after_change(window, cx);
+            }))
             .child(
                 div()
                     .flex()
@@ -928,6 +963,14 @@ impl MainView {
             riffle_core::MailClass::Marketing => "Marketing",
             _ => "New",
         });
+        // The reason chip: red "! Contract" on critical mail, a neutral chip
+        // ("Failed", "Needs you") elsewhere (window-*-lane, D139).
+        let tag = if remote.is_some() || screener {
+            None
+        } else {
+            mb.tags.get(&r.thread).cloned().or_else(|| (m.view == View::Notifications && !r.critical_band && mb.is_important(&r.thread)).then(|| "Needs you".to_string()))
+        };
+        let critical_tag = tag.is_some() && mb.display_class(&r.thread) == riffle_core::MailClass::Critical;
         let decisions: Vec<(usize, Option<String>, &'static str, &'static str)> = if screener && i == m.cursor {
             [
                 ("riffle.screener.allow", "Allow → Inbox"),
@@ -970,6 +1013,10 @@ impl MainView {
                         .bg(h(t, "bg.row.hover"))
                         .child(txt(t, lane, 11.0, 400.0, h(t, "text.secondary"))),
                 )
+            })
+            .when_some(tag, |d, tag| {
+                let (text, fg, bg) = if critical_tag { (format!("! {tag}"), h(t, "critical.text"), h(t, "bg.critical.tint")) } else { (tag, h(t, "text.secondary"), h(t, "bg.row.hover")) };
+                d.child(div().debug_selector(move || format!("row-tag-{i}")).flex_none().px(px(6.)).rounded(px(4.)).bg(bg).child(txt(t, text, 11.0, 400.0, fg)))
             })
             .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
             .child(div().flex_1())

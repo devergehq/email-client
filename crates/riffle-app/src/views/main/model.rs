@@ -272,6 +272,9 @@ pub struct WindowModel {
     pub hint: Option<String>,
     pub expanded_accounts: BTreeSet<AccountId>,
     pub spellcheck: bool,
+    /// The Notifications list shows its Unimportant tab, not Important
+    /// (window-notifications-lane, D139).
+    pub notif_quiet: bool,
     pub key_window: bool,
     /// The saved frame to reopen at (REQ-WIN-20).
     pub frame: Option<Frame>,
@@ -317,6 +320,7 @@ impl WindowModel {
             hint: None,
             expanded_accounts: BTreeSet::new(),
             spellcheck: true,
+            notif_quiet: false,
             key_window: true,
             frame: None,
             areas: crate::areas::all(),
@@ -392,7 +396,14 @@ impl WindowModel {
         if let Some(rows) = self.areas.iter().find_map(|a| a.rows(&self.view, self)) {
             return rows;
         }
-        self.shared.borrow().mailbox.rows(&self.view, &self.filter)
+        let s = self.shared.borrow();
+        let mut rows = s.mailbox.rows(&self.view, &self.filter);
+        if self.view == View::Notifications {
+            // The Important / Unimportant tabs split the list by Gmail's
+            // Important marker; the band above stays (D139).
+            rows.retain(|r| r.critical_band || s.mailbox.is_important(&r.thread) != self.notif_quiet);
+        }
+        rows
     }
 
     /// The focused row's thread without copying the list.
@@ -1479,6 +1490,10 @@ impl WindowModel {
     }
 
     pub fn go(&mut self, v: View) {
+        if v == View::Notifications && self.view != View::Notifications {
+            // Open on Important unless nothing there needs you (D139).
+            self.notif_quiet = self.shared.borrow().mailbox.notification_split(&self.filter).0 == 0;
+        }
         if v != self.view {
             self.back.push(std::mem::replace(&mut self.view, v));
             self.forward.clear();

@@ -75,6 +75,9 @@ pub enum View {
     ScreenedOut,
     AgentDrafts,
     PossiblyCritical,
+    /// The Critical lane: the band's threads as a list, opened from the
+    /// band header or `G C` (window-critical-lane, D139).
+    Critical,
     Drafts,
     Sent,
     AllMail,
@@ -113,6 +116,7 @@ impl View {
             View::ScreenedOut => "Screened Out".into(),
             View::AgentDrafts => "Agent Drafts".into(),
             View::PossiblyCritical => "Possibly Critical".into(),
+            View::Critical => "Critical".into(),
             View::Drafts => "Drafts".into(),
             View::Sent => "Sent".into(),
             View::AllMail => "All Mail".into(),
@@ -147,6 +151,7 @@ impl View {
             View::ScreenedOut => "riffle.go_to.screened_out",
             View::AgentDrafts => "riffle.go_to.agent_drafts",
             View::PossiblyCritical => "riffle.go_to.possibly_critical",
+            View::Critical => "riffle.go_to.critical",
             View::Drafts => "riffle.go_to.drafts",
             View::Sent => "riffle.go_to.sent",
             View::AllMail => "riffle.go_to.all_mail",
@@ -169,6 +174,7 @@ impl View {
             "riffle.go_to.screened_out" => View::ScreenedOut,
             "riffle.go_to.agent_drafts" => View::AgentDrafts,
             "riffle.go_to.possibly_critical" => View::PossiblyCritical,
+            "riffle.go_to.critical" => View::Critical,
             "riffle.go_to.drafts" => View::Drafts,
             "riffle.go_to.sent" => View::Sent,
             "riffle.go_to.all_mail" => View::AllMail,
@@ -264,6 +270,13 @@ pub struct Mailbox {
     pub agents: Vec<AgentPresence>,
     /// Allowed senders per account, for the Screener's Allowed tab (D138).
     pub screener_allowed: BTreeMap<AccountId, usize>,
+    /// A row's reason chip ("Contract", "Security", "Failed"), from the
+    /// detector or pack that classed it (window-critical-lane, D139).
+    pub tags: BTreeMap<ThreadId, String>,
+    /// The Critical lane's Waiting on you and Done today counts (D139);
+    /// zero until reply tracking and done history land (M2).
+    pub critical_waiting: usize,
+    pub critical_done_today: usize,
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,
@@ -414,6 +427,15 @@ impl Mailbox {
         Facts { class, labels }
     }
 
+    /// The Notifications list split by Gmail's Important marker: the
+    /// Important and Unimportant tabs (window-notifications-lane, D139).
+    pub fn notification_split(&self, filter: &[AccountId]) -> (usize, usize) {
+        let rows = self.rows_shared(&View::Notifications, filter);
+        let important = rows.iter().filter(|r| !r.critical_band && self.is_important(&r.thread)).count();
+        let all = rows.iter().filter(|r| !r.critical_band).count();
+        (important, all - important)
+    }
+
     /// Does a thread belong in `view` (ignoring the Critical band)?
     pub fn belongs(&self, view: &View, id: &ThreadId) -> bool {
         let Some(t) = self.thread(id) else { return false };
@@ -437,6 +459,7 @@ impl Mailbox {
             View::ScreenedOut => has(&Label::ScreenedOut),
             View::Snoozed => has(&Label::Snoozed),
             View::PossiblyCritical => self.possibly_critical.contains(id),
+            View::Critical => class == Some(MailClass::Critical),
             View::Sent => has(&Label::Sent),
             View::Drafts => has(&Label::Draft),
             View::AllMail => true,

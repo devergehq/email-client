@@ -38,6 +38,41 @@ pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
     mb.online = status.is_empty() || status.values().any(|s| s.state != SyncState::Offline);
 }
 
+/// A row's reason chip from what classed it (D139): a critical detector's
+/// kind ("Contract", "Money due", "Security") or a notification pack's
+/// ("Failed", "Invoice", "Digest", "Alert"). None when nothing named it.
+pub fn row_tag(c: &riffle_rules::pipeline::Classification) -> Option<&'static str> {
+    use riffle_rules::pipeline::Stage;
+    let name = match c.stage {
+        Stage::CriticalDetector if !c.auth_warning => c.detector.as_deref()?,
+        Stage::NotificationPack => c.reason.split_once("pack: ")?.1,
+        _ => return None,
+    }
+    .to_lowercase();
+    // Whole words by prefix ("fail" matches "failed"; "ato" is not "notification").
+    let tokens: Vec<&str> = name.split(|c: char| !c.is_alphanumeric() && c != '-').filter(|t| !t.is_empty()).collect();
+    let any = |words: &[&str]| words.iter().any(|w| tokens.iter().any(|t| t.starts_with(w)));
+    Some(if any(&["sign-in", "password", "security", "login", "verification", "2fa", "suspicious"]) {
+        "Security"
+    } else if any(&["sign", "agreement", "envelope", "contract"]) {
+        "Contract"
+    } else if c.stage == Stage::CriticalDetector && any(&["payment", "overdue", "due", "invoice", "tax", "bas", "lodge", "debt", "billing", "ato", "mygov"]) {
+        "Money due"
+    } else if any(&["fail", "error"]) {
+        "Failed"
+    } else if any(&["invoice", "receipt", "billing", "payment"]) {
+        "Invoice"
+    } else if any(&["digest", "weekly", "summary"]) {
+        "Digest"
+    } else if any(&["alert", "issue", "incident"]) {
+        "Alert"
+    } else if c.stage == Stage::CriticalDetector {
+        "Critical"
+    } else {
+        return None;
+    })
+}
+
 /// The triage half of [`mirror`] (no sync status).
 pub fn mirror_triage(t: &Triage, mb: &mut Mailbox) {
     for info in t.inbox.accounts.values() {
@@ -74,6 +109,7 @@ pub fn mirror_triage(t: &Triage, mb: &mut Mailbox) {
     mb.threads.clear();
     mb.messages.clear();
     mb.possibly_critical.clear();
+    mb.tags.clear();
     for k in t.inbox.thread_keys() {
         let Some(st) = t.inbox.thread(k) else { continue };
         let msgs = t.inbox.thread_messages(k);
@@ -92,8 +128,45 @@ pub fn mirror_triage(t: &Triage, mb: &mut Mailbox) {
         if t.inbox.possibly_critical(k) {
             mb.possibly_critical.insert(k.thread.clone());
         }
+        // The newest message a detector or pack named gives the row its chip.
+        let mut metas = t.inbox.meta_for_thread(k);
+        metas.sort_by_key(|(m, _)| std::cmp::Reverse(m.date_ms));
+        if let Some(tag) = metas.iter().find_map(|(_, meta)| row_tag(&meta.classification)) {
+            mb.tags.insert(k.thread.clone(), tag.to_string());
+        }
     }
     // The shell keeps no undo of its own while triage owns the loop.
     mb.redo.clear();
     mb.reindex();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_tag;
+    use riffle_core::class::MailClass;
+    use riffle_rules::pipeline::{Classification, Stage};
+
+    fn c(stage: Stage, detector: Option<&str>, reason: &str) -> Classification {
+        Classification { class: MailClass::Critical, stage, reason: reason.into(), detector: detector.map(Into::into), overridden: None, auth_warning: false, actions: vec![], matched_rules: vec![] }
+    }
+
+    /// The lane frames' chips come from the shipped detector and pack names (D139).
+    #[test]
+    fn row_tags_from_detector_and_pack_names() {
+        let d = |n: &str| row_tag(&c(Stage::CriticalDetector, Some(n), ""));
+        assert_eq!(d("DocuSign envelope to sign"), Some("Contract"));
+        assert_eq!(d("Google sign-in and security alert"), Some("Security"));
+        assert_eq!(d("ATO notice"), Some("Money due"));
+        assert_eq!(d("Stripe payment or account problem"), Some("Money due"));
+        let p = |n: &str| row_tag(&c(Stage::NotificationPack, None, &format!("Vercel pack: {n}")));
+        assert_eq!(p("Vercel deployment failed"), Some("Failed"));
+        assert_eq!(p("Slack digest or notice"), Some("Digest"));
+        assert_eq!(p("Invoice or statement sent through Xero"), Some("Invoice"));
+        assert_eq!(p("Google Calendar invitation"), None);
+        // A lookalike that failed authentication earns no critical chip.
+        let mut w = c(Stage::CriticalDetector, Some("GitHub security alert"), "");
+        w.auth_warning = true;
+        assert_eq!(row_tag(&w), None);
+        assert_eq!(row_tag(&c(Stage::Default, None, "")), None);
+    }
 }

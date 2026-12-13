@@ -51,6 +51,9 @@ pub struct ReaderShared {
     /// Threads fetched from a provider for search results that are not in
     /// the synced mailbox (`search::live::open_remote`).
     pub remote: super::source::RemoteThreads,
+    /// Readers open with the metadata panel showing (design capture: an
+    /// occluded window may never redraw after a late toggle).
+    pub metadata_on_open: bool,
 }
 
 impl ReaderShared {
@@ -81,6 +84,7 @@ impl ReaderShared {
             mark_read: MarkRead::default(),
             dark_default: DarkToggle::default(),
             remote: Default::default(),
+            metadata_on_open: false,
             scale: 2.0,
             width: 640,
             deadline: RENDER_DEADLINE,
@@ -324,7 +328,7 @@ impl ReaderState {
         if let Some(t) = self.tracker.as_mut() {
             t.thread_closed();
         }
-        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), highlight: std::mem::take(&mut self.highlight), ..ReaderState::default() };
+        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), highlight: std::mem::take(&mut self.highlight), metadata: shared().borrow().metadata_on_open, ..ReaderState::default() };
         self.thread = thread.clone();
         let Some(thread) = thread else { return vec![] };
         let sh = shared();

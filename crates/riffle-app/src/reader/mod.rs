@@ -63,6 +63,7 @@ pub struct ReaderArea {
 impl Default for ReaderArea {
     fn default() -> Self {
         let state = Rc::new(RefCell::new(ReaderState::default()));
+        state.borrow_mut().metadata = shared().borrow().metadata_on_open;
         shared().borrow_mut().windows.push(Rc::downgrade(&state));
         ReaderArea { state, images: Rc::default() }
     }

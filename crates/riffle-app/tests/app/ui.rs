@@ -395,3 +395,81 @@ fn screener_frame_tabs_lane_chips_and_decisions(cx: &mut TestAppContext) {
     assert_eq!(km.get("Screener", "p"), Some("riffle.screener.allow_notifications"));
     assert_eq!(km.get("Screener", "m"), Some("riffle.screener.allow_marketing"));
 }
+
+/// window-critical-lane and window-notifications-lane (D139): the band opens
+/// out into the Critical lane, and Notifications splits into Important /
+/// Unimportant / Marketing tabs, rows carrying their reason chips.
+#[gpui::test]
+fn lane_frames_critical_lane_and_notification_tabs(cx: &mut TestAppContext) {
+    use riffle_app::state::mailbox::View;
+    use riffle_core::ids::ThreadId;
+    use riffle_core::label::Label;
+    let mut mb = Builder::default()
+        .account("me", "ME", "me@example.com")
+        .thread("me", "t-crit", "Harbour Legal", "Countersign", MailClass::Critical, &[])
+        .at("t-crit", 5_000_000)
+        .thread("me", "t-imp", "Mia", "Dinner", MailClass::Important, &[])
+        .at("t-imp", 4_000_000)
+        .thread("me", "t-review", "GitHub", "Review requested", MailClass::Notification, &[Label::Important])
+        .at("t-review", 3_000_000)
+        .thread("me", "t-ci", "GitHub", "CI passed", MailClass::Notification, &[])
+        .at("t-ci", 2_000_000)
+        .thread("me", "t-sale", "Shop", "Sale", MailClass::Marketing, &[])
+        .at("t-sale", 1_000_000)
+        .build();
+    mb.tags.insert(ThreadId::new("t-crit"), "Contract".into());
+    mb.tags.insert(ThreadId::new("t-ci"), "Muted rule".into());
+    let (view, vcx, _shared) = open(cx, mb);
+    vcx.run_until_parked();
+    // The band header opens the Critical lane: only critical mail, no band.
+    let at = vcx.debug_bounds("critical-band").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Critical);
+        let rows = v.model.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].thread.as_str(), "t-crit");
+        assert!(!rows[0].critical_band);
+        assert_eq!(v.model.title(), "Critical — Riffle");
+    });
+    assert!(vcx.debug_bounds("critical-band").is_none(), "the lane has no band over it");
+    for k in ["list-tab-0", "list-tab-1", "list-tab-2"] {
+        assert!(vcx.debug_bounds(k).is_some(), "{k}");
+    }
+    assert!(vcx.debug_bounds("row-tag-0").is_some(), "the critical row's reason chip");
+    // Waiting on you has no list yet: clicking it stays in the lane.
+    let at = vcx.debug_bounds("list-tab-1").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Critical));
+    // Notifications opens on Important: the marked notification only.
+    view.update(vcx, |v, cx| {
+        v.model.go(View::Notifications);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let ids = |v: &MainView| v.model.rows().iter().filter(|r| !r.critical_band).map(|r| r.thread.as_str().to_string()).collect::<Vec<_>>();
+    view.read_with(vcx, |v, _| assert_eq!(ids(v), vec!["t-review"]));
+    // Unimportant lists the rest.
+    let at = vcx.debug_bounds("list-tab-1").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Notifications);
+        assert_eq!(ids(v), vec!["t-ci"]);
+    });
+    // Back to Important.
+    let at = vcx.debug_bounds("list-tab-0").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert_eq!(ids(v), vec!["t-review"]));
+    // Marketing is the third tab of the same strip.
+    let at = vcx.debug_bounds("list-tab-2").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| {
+        assert_eq!(v.model.view, View::Marketing);
+        assert_eq!(ids(v), vec!["t-sale"]);
+    });
+    assert!(vcx.debug_bounds("list-tab-2").is_some());
+}
