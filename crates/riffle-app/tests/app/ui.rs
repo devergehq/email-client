@@ -334,3 +334,64 @@ fn win_13_agents_card_shows_presence_and_opens_activity(cx: &mut TestAppContext)
     vcx.simulate_click(link.center(), Modifiers::default());
     view.read_with(vcx, |v, _| assert!(v.model.ran.iter().any(|c| c == "riffle.window.agent_activity"), "{:?}", v.model.ran));
 }
+
+/// The Screener frame (D138): New senders / Allowed / Blocked tabs, a lane
+/// chip per new sender, and the cursor row's four decisions, which act.
+#[gpui::test]
+fn screener_frame_tabs_lane_chips_and_decisions(cx: &mut TestAppContext) {
+    use riffle_app::state::mailbox::View;
+    use riffle_core::ids::{AccountId, ThreadId};
+    use riffle_core::label::Label;
+    let mut mb = Builder::default()
+        .account("me", "ME", "me@example.com")
+        .thread("me", "t-new", "Olivia Park", "Intro", MailClass::Important, &[Label::Screener])
+        .from_addr("t-new", "olivia@northwind.example")
+        .at("t-new", 2_000_000)
+        .thread("me", "t-feed", "status", "Maintenance", MailClass::Notification, &[Label::Screener])
+        .at("t-feed", 1_000_000)
+        .thread("me", "t-out", "promo", "Won", MailClass::Marketing, &[Label::ScreenedOut])
+        .without("t-out", &[Label::Inbox])
+        .build();
+    mb.screener_allowed.insert(AccountId::new("me"), 7);
+    let (view, vcx, shared) = open(cx, mb);
+    view.update(vcx, |v, cx| {
+        v.model.go(View::Screener);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    for k in ["list-tab-0", "list-tab-1", "list-tab-2"] {
+        assert!(vcx.debug_bounds(k).is_some(), "{k}");
+    }
+    assert!(vcx.debug_bounds("row-lane-0").is_some() && vcx.debug_bounds("row-lane-1").is_some(), "lane chips");
+    for k in ["screener-action-0", "screener-action-1", "screener-action-2", "screener-action-3"] {
+        assert!(vcx.debug_bounds(k).is_some(), "{k}");
+    }
+    // Only the cursor row carries the decisions.
+    let chips = vcx.debug_bounds("screener-action-0").unwrap();
+    let row0 = vcx.debug_bounds("row-0").unwrap();
+    assert!(row0.contains(&chips.origin));
+    // Allowed has no list of its own yet: clicking it stays put.
+    let at = vcx.debug_bounds("list-tab-1").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Screener));
+    // Allow → Notifications screens the sender into Notifications.
+    let at = vcx.debug_bounds("screener-action-1").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert!(v.model.ran.iter().any(|c| c == "riffle.screener.allow_notifications"), "{:?}", v.model.ran));
+    {
+        let s = shared.borrow();
+        let id = ThreadId::new("t-new");
+        assert!(!s.mailbox.belongs(&View::Screener, &id), "left the Screener");
+        assert!(s.mailbox.belongs(&View::Notifications, &id), "landed in Notifications");
+        assert_eq!(s.mailbox.allowed_senders(&[]), 7);
+    }
+    // Blocked opens Screened Out.
+    let at = vcx.debug_bounds("list-tab-2").unwrap().center();
+    vcx.simulate_click(at, Modifiers::default());
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::ScreenedOut));
+    // P and M are the Screener's lane keys (09, D138).
+    let km = Keymap::defaults(Platform::Mac, Preset::Riffle);
+    assert_eq!(km.get("Screener", "p"), Some("riffle.screener.allow_notifications"));
+    assert_eq!(km.get("Screener", "m"), Some("riffle.screener.allow_marketing"));
+}

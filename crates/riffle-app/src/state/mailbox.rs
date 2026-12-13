@@ -262,6 +262,8 @@ pub struct Mailbox {
     /// Agents connected over MCP, for the sidebar's Agents card and the
     /// footer's "MCP: 1 agent connected" (D135).
     pub agents: Vec<AgentPresence>,
+    /// Allowed senders per account, for the Screener's Allowed tab (D138).
+    pub screener_allowed: BTreeMap<AccountId, usize>,
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,
@@ -548,6 +550,11 @@ impl Mailbox {
     }
 
     /// Threads counted for a view's sidebar badge (unread in the view).
+    /// Senders allowed through the Screener on the filtered accounts (D138).
+    pub fn allowed_senders(&self, filter: &[AccountId]) -> usize {
+        self.screener_allowed.iter().filter(|(a, _)| filter.is_empty() || filter.contains(a)).map(|(_, n)| n).sum()
+    }
+
     pub fn count(&self, view: &View, filter: &[AccountId]) -> usize {
         self.rows_shared(view, filter).iter().filter(|r| !r.critical_band).count()
     }
