@@ -148,6 +148,7 @@ One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mec
 | Mail | `riffle.go_to.snoozed` | Go to Snoozed *(Later)* | `g z` | `g z` | = | D73 |
 | Mail | `riffle.go_to.outbox` | Go to Outbox (REQ-CMP-31) | `g q` | `g q` | = | D73 |
 | Mail | `riffle.go_to.possibly_critical` | Open Possibly critical (REQ-TRI-39) | `w` | `w` | = | D73 |
+| Mail | `riffle.go_to.critical` | Go to the Critical lane (the band opened out) | `g c` | `g c` | = | D139 |
 | Mail | `riffle.go_to.label` | Go to any label or view (picker) | `g l` | `g l` | = | New |
 | List | `riffle.open` | Open thread | `enter` | `enter` | = | SH |
 | List | `riffle.open` | Open thread | `o` | `o` | = | SH |
@@ -590,11 +591,11 @@ Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on
 
 <!-- check-summary:begin -->
 ```
-contexts=18 table_rows=209
-bindings mac/riffle=211
-bindings mac/superhuman=211
-bindings win/riffle=197
-bindings win/superhuman=197
+contexts=18 table_rows=210
+bindings mac/riffle=212
+bindings mac/superhuman=212
+bindings win/riffle=198
+bindings win/superhuman=198
 reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=52
 win_exceptions=44 win_mechanical_mismatch=0
 preset_diff=5 keys h i shift-u u z (expected h i shift-u u z)

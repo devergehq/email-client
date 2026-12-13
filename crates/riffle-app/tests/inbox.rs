@@ -1002,6 +1002,7 @@ fn tri_44_go_to_keys_open_each_view_and_other_cycles() {
         ("g n", View::Notifications, "riffle.go_to.notifications"),
         ("g p", View::Marketing, "riffle.go_to.marketing"),
         ("g y", View::Screener, "riffle.go_to.screener"),
+        ("g c", View::Critical, "riffle.go_to.critical"),
         ("g s", View::Starred, "riffle.go_to.starred"),
         ("g m", View::Muted, "riffle.go_to.muted"),
         ("g e", View::AllMail, "riffle.go_to.all_mail"),

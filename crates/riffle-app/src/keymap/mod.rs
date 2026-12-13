@@ -455,9 +455,9 @@ mod tests {
 
     #[test]
     fn counts_match_check_summary() {
-        // 09's check-summary: bindings mac/riffle=211, win/riffle=197.
-        assert_eq!(Keymap::defaults(Platform::Mac, Preset::Riffle).len(), 211);
-        assert_eq!(Keymap::defaults(Platform::Windows, Preset::Riffle).len(), 197);
+        // 09's check-summary: bindings mac/riffle=212, win/riffle=198.
+        assert_eq!(Keymap::defaults(Platform::Mac, Preset::Riffle).len(), 212);
+        assert_eq!(Keymap::defaults(Platform::Windows, Preset::Riffle).len(), 198);
     }
 }
 

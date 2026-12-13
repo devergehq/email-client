@@ -52,9 +52,9 @@ fn t(mins_before_941: i64) -> i64 {
 }
 
 /// The mailbox the design frames show (window-unified-inbox-*.png).
-pub fn mailbox(_scene: &str) -> Mailbox {
+pub fn mailbox(scene: &str) -> Mailbox {
     use MailClass::*;
-    let mut mb = Builder::default()
+    let b = Builder::default()
         .account("personal", "Personal", "patrick@personal.example")
         .account("deverge", "Deverge", "patrick@deverge.example")
         .account("client", "Client", "patrick@client.example")
@@ -103,8 +103,9 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         .from_addr("t-status", "noreply@status.example")
         .at("t-status", t(61))
         .thread("personal", "t-spam1", "promo@offers.example", "You have won", Marketing, &[riffle_core::label::Label::ScreenedOut])
-        .without("t-spam1", &[riffle_core::label::Label::Inbox])
-        .build();
+        .without("t-spam1", &[riffle_core::label::Label::Inbox]);
+    let mut mb = lane_extras(b, scene).build();
+    lane_tags(&mut mb, scene);
     // The frame's footer and Agents card: every account synced, one agent
     // connected over MCP with three actions to review.
     for a in &mut mb.accounts {
@@ -120,6 +121,66 @@ pub fn mailbox(_scene: &str) -> Mailbox {
         to_review: 3,
     }];
     mb
+}
+
+/// The lane frames' extra threads: the Critical lane's four
+/// (window-critical-lane) and the Notifications lane's six
+/// (window-notifications-lane). Other scenes keep the inbox frame's mail.
+fn lane_extras(b: Builder, scene: &str) -> Builder {
+    use riffle_core::label::Label::Important as Imp;
+    use MailClass::*;
+    match scene {
+        "critical" => b
+            .snippet("t-harbour", "Deadline Fri 5:00 pm AEDT · DocuSign")
+            .thread("deverge", "t-ato", "ATO", "Your BAS for Oct–Dec is due 28 Feb", Critical, &[])
+            .snippet("t-ato", "Amount payable $4,812.00 · lodge via Xero")
+            .at("t-ato", t(81))
+            .snippet("t-google", "If this wasn't you, secure your account now")
+            .at("t-google", t(159))
+            .thread("client", "t-sam-cr", "Sam Okafor", "Change request: refund flow into Sprint 12", Critical, &[])
+            .snippet("t-sam-cr", "Needs your yes/no before Thursday standup")
+            .at("t-sam-cr", t(60 * 24)),
+        "notifications" => b
+            .thread("client", "t-gh-review", "GitHub", "Review requested: tc-portal #9512", Notification, &[Imp])
+            .snippet("t-gh-review", "You were requested by a teammate · 3 files")
+            .at("t-gh-review", t(11))
+            .thread("deverge", "t-vercel", "Vercel", "Deploy failed: pn-website production", Notification, &[Imp])
+            .snippet("t-vercel", "Build error in app/layout.tsx")
+            .at("t-vercel", t(39))
+            .thread("deverge", "t-aws-inv", "AWS Billing", "November invoice available — USD 412.88", Notification, &[Imp])
+            .snippet("t-aws-inv", "")
+            .at("t-aws-inv", t(90))
+            .thread("client", "t-gh-ci", "GitHub", "[tc-portal] CI passed on dev", Notification, &[Imp])
+            .snippet("t-gh-ci", "")
+            .at("t-gh-ci", t(103))
+            .thread("personal", "t-linear-d", "Linear", "3 issues assigned to you this week", Notification, &[Imp])
+            .snippet("t-linear-d", "")
+            .at("t-linear-d", t(121))
+            .thread("deverge", "t-sentry", "Sentry", "New issue: TypeError in checkout.ts", Notification, &[Imp])
+            .snippet("t-sentry", "12 events · 4 users")
+            .at("t-sentry", t(166)),
+        _ => b,
+    }
+}
+
+/// The lane frames' reason chips and the Critical lane's tab counts.
+fn lane_tags(mb: &mut Mailbox, scene: &str) {
+    let tags: &[(&str, &str)] = match scene {
+        "critical" => &[("t-harbour", "Contract"), ("t-ato", "Money due"), ("t-google", "Security"), ("t-sam-cr", "Decision")],
+        "notifications" => &[("t-vercel", "Failed"), ("t-aws-inv", "Invoice"), ("t-gh-ci", "Muted rule"), ("t-linear-d", "Digest"), ("t-sentry", "Alert")],
+        _ => &[],
+    };
+    for (id, tag) in tags {
+        mb.tags.insert(riffle_core::ids::ThreadId::new(*id), tag.to_string());
+    }
+    if scene == "critical" {
+        if let Some(th) = mb.threads.iter_mut().find(|t| t.id.as_str() == "t-google") {
+            th.subject = "Security alert: new sign-in on Windows".into();
+        }
+        mb.critical_waiting = 2;
+        mb.critical_done_today = 9;
+        mb.touch();
+    }
 }
 
 /// Harbour Legal's message as the frame's reader shows it: the body, the
@@ -170,8 +231,13 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
     model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
     // The inbox frames show the Important tab; the Screener frame its list.
-    model.view = if req.scene == "screener" { crate::state::mailbox::View::Screener } else { crate::state::mailbox::View::Important };
-    if req.scene == "screener" {
+    model.view = match req.scene.as_str() {
+        "screener" => crate::state::mailbox::View::Screener,
+        "critical" => crate::state::mailbox::View::Critical,
+        "notifications" => crate::state::mailbox::View::Notifications,
+        _ => crate::state::mailbox::View::Important,
+    };
+    if matches!(req.scene.as_str(), "screener" | "notifications") {
         // The cursor on the first new sender, below the Critical band's rows.
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
     }
