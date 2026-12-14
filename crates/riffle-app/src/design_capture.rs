@@ -160,7 +160,7 @@ fn lane_extras(b: Builder, scene: &str) -> Builder {
             .snippet("t-sentry", "12 events · 4 users")
             .at("t-sentry", t(166)),
         // The thread-reading frame: three earlier messages above the newest.
-        "reading" => b
+        "reading" | "reply" => b
             .earlier("t-harbour", 1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", t(5491))
             .earlier("t-harbour", 2, "Patrick D'Orival", "patrick@deverge.example", "Thanks — happy with 9.2 if the cap is fees paid in the prior 12 months.", t(5349))
             .earlier("t-harbour", 3, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Agreed. Sending v3 through DocuSign shortly.", t(4356)),
@@ -331,6 +331,24 @@ pub fn compose_window(shared: &SharedRef) -> WindowModel {
     m
 }
 
+/// The compose-reply-inline frame: a reply open at the foot of the thread
+/// with the frame's sentence typed, the body focused.
+pub fn open_reply(model: &mut WindowModel) {
+    model.run("riffle.reply");
+    const BODY: &str = "Thanks Jordan — countersigned just now. Please send the executed copy to accounts@.";
+    let eng = crate::compose::engine(&model.shared);
+    if let Some(host) = model.compose.as_mut() {
+        host.draft.body = crate::state::text::TextBuffer::new(BODY);
+        host.draft.focus = crate::state::compose::ComposeFocus::Body;
+        let mut e = eng.borrow_mut();
+        if let Some(id) = e.hosts.get(&host.draft.id).copied() {
+            if let Some(c) = e.get_mut(id) {
+                c.body = BODY.into();
+            }
+        }
+    }
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     if req.scene == "compose" {
@@ -349,7 +367,7 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         "raw" => crate::state::mailbox::View::Inbox,
         _ => crate::state::mailbox::View::Important,
     };
-    if req.scene == "reading" {
+    if matches!(req.scene.as_str(), "reading" | "reply") {
         // Reader Off (stacked) with Harbour Legal open full width.
         model.layout.reader = crate::state::layout::ReaderPosition::Off;
         model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
@@ -358,6 +376,9 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     }
     if req.scene == "search" {
         search_results(&mut model);
+    }
+    if req.scene == "reply" {
+        open_reply(&mut model);
     }
     // The palette and shortcut frames: open over the Important list, the
     // palette with a query typed in (Snooze is unshipped in M1, so not the frame's "snooze").

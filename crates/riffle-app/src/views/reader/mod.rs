@@ -140,8 +140,10 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     let pane_w = w.width - w.layout.sidebar_drawn(w.width);
     let pad_x = if wide { t.metrics().reader_padding_x.max((pane_w - THREAD_COLUMN) / 2.0) } else { t.metrics().reader_padding_x };
     let body_max = if wide { THREAD_COLUMN } else { READER_BODY_MAX };
+    let scroll = area.state.borrow().scroll.clone();
     let mut col = div()
         .id("reader-scroll")
+        .track_scroll(&scroll)
         .flex_1()
         .min_h_0()
         .w_full()
@@ -205,6 +207,15 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         if let Some(e) = w.areas.iter().find_map(|a| a.render(Slot::Compose, w, cx)) {
             col = col.child(e);
         }
+        // A reply just opened: bring its card, Send included, into view.
+        let draft = w.compose.as_ref().map(|c| c.draft.id);
+        let mut st = area.state.borrow_mut();
+        if st.scrolled_for != draft {
+            st.scrolled_for = draft;
+            st.scroll.scroll_to_bottom();
+        }
+    } else {
+        area.state.borrow_mut().scrolled_for = None;
     }
     let mut root = div()
         .id("reader")

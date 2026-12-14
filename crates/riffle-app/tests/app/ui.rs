@@ -582,3 +582,57 @@ fn compose_window_follows_the_new_message_frame(cx: &mut TestAppContext) {
     assert_eq!(status_text.0, "New message");
     assert_eq!(status_text.1.as_deref(), Some("Draft saved 9:52"));
 }
+
+// ---- Inline reply (compose-reply-inline frame, D145) -------------------------
+
+#[gpui::test]
+fn inline_reply_follows_the_reply_frame(cx: &mut TestAppContext) {
+    use riffle_app::design_capture;
+    use riffle_app::views::main::model::Pane;
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(design_capture::mailbox("reply"), Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    shared.borrow_mut().now_ms = design_capture::NOW;
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let mut model = WindowModel::new(shared.clone(), WindowKind::Viewer);
+    model.view = riffle_app::state::mailbox::View::Important;
+    model.layout.reader = riffle_app::state::layout::ReaderPosition::Off;
+    model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap();
+    model.stacked_open = true;
+    model.focus = Pane::Reader;
+    design_capture::open_reply(&mut model);
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(model, None, window, cx));
+    vcx.simulate_resize(size(px(1440.), px(944.)));
+    vcx.run_until_parked();
+    // One header line with From in it, and the pop-out key at its right.
+    let header = vcx.debug_bounds("compose-inline-header").expect("header line");
+    let from = vcx.debug_bounds("compose-from").expect("From stays visible (REQ-CMP-12)");
+    assert!(header.contains(&from.origin), "From sits in the header line");
+    let pop = vcx.debug_bounds("compose-popout-hint").expect("pop-out hint");
+    assert!(x(pop) > x(from), "pop-out at the right");
+    // While the body has focus the recipient rows give way.
+    assert!(vcx.debug_bounds("compose-to").is_none(), "no To row while writing");
+    assert!(vcx.debug_bounds("compose-subject").is_none());
+    let body = vcx.debug_bounds("compose-body").expect("body");
+    assert!(body.origin.y > header.origin.y);
+    // Send and the key line under the body.
+    let send = vcx.debug_bounds("compose-send").expect("Send");
+    let hints = vcx.debug_bounds("compose-inline-hints").expect("key hints");
+    assert!(send.origin.y > body.origin.y && x(hints) > x(send));
+    // The card sits inside the reader, under the thread.
+    let reader = vcx.debug_bounds("reader").expect("reader");
+    let composer = vcx.debug_bounds("composer").expect("composer");
+    assert!(reader.contains(&composer.origin));
+    // The reply opened scrolled into view: Send is inside the reader, whole.
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let send = vcx.debug_bounds("compose-send").expect("Send");
+    assert!(send.bottom_left().y <= reader.bottom_left().y, "Send in view: {send:?} vs {reader:?}");
+    // Focusing recipients brings the rows back.
+    view.update(vcx, |v, cx| {
+        v.model.compose.as_mut().unwrap().draft.focus = riffle_app::state::compose::ComposeFocus::Recipients;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("compose-to").is_some(), "To row while editing recipients");
+    assert!(vcx.debug_bounds("compose-inline-header").is_none());
+}
