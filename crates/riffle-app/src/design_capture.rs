@@ -298,8 +298,47 @@ pub fn search_results(model: &mut WindowModel) {
     model.cursor = 0;
 }
 
+/// The compose-new-message frames: a new message from Deverge to Jordan
+/// and Sam, with body, signature and one attachment. Returns the compose
+/// window's model, sized as the frame.
+pub fn compose_window(shared: &SharedRef) -> WindowModel {
+    let mut viewer = WindowModel::new(shared.clone(), WindowKind::Viewer);
+    viewer.view = crate::state::mailbox::View::Important;
+    viewer.cursor = viewer.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
+    viewer.run("riffle.compose");
+    let eng = crate::compose::engine(shared);
+    let draft = {
+        let mut e = eng.borrow_mut();
+        let id = *e.hosts.values().next().expect("a composer");
+        let c = e.get_mut(id).expect("composer");
+        c.account = riffle_core::ids::AccountId::new("deverge");
+        c.from = "patrick@deverge.example".into();
+        c.saved_at_ms = Some(NOW + 11 * 60_000);
+        c.from_name = Some("Patrick D'Orival".into());
+        c.to = "Jordan Lee <jordan@harbourlegal.example>, Sam Okafor <sam@deverge.example>".into();
+        c.subject = "Re: Services Agreement v3".into();
+        c.body = "Hi Jordan,\n\nCountersigned — you should have the completed envelope now. Thanks for turning 9.2 around quickly.\n\n**Next:** can you send the executed PDF to accounts@ for our records?".into();
+        c.signature_html = Some("Patrick D'Orival<br>Director, Deverge Consulting".into());
+        c.attachments.push(crate::compose::original::Attachment { name: "Services_Agreement_v3_countersigned.pdf".into(), mime: "application/pdf".into(), bytes: vec![0; 418 * 1024], inline_cid: None });
+        c.field = crate::compose::composer::Field::To;
+        let d = crate::compose::host_draft(c);
+        e.hosts.clear();
+        e.hosts.insert(d.id, id);
+        d
+    };
+    let mut m = WindowModel::compose_window(shared.clone(), draft);
+    m.frame = Some(Frame { x: 80.0, y: 60.0, w: 821.0, h: 721.0 });
+    m
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
+    if req.scene == "compose" {
+        let model = compose_window(&shared);
+        crate::app::open_main(cx, model).detach();
+        cx.activate(true);
+        return capture_after(cx, req, false);
+    }
     let mut model = WindowModel::new(shared, WindowKind::Viewer);
     model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
     // The inbox frames show the Important tab; the Screener frame its list.
@@ -340,10 +379,15 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
+    capture_after(cx, req, !raw);
+}
+
+/// Wait for the window to paint, capture it, then quit.
+fn capture_after(cx: &mut App, req: CaptureRequest, metadata: bool) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_millis(1000)).await;
         let _ = cx.update(|cx| {
-            if !raw {
+            if metadata {
                 show_metadata();
             }
             cx.refresh_windows();

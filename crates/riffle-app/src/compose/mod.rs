@@ -119,7 +119,7 @@ pub fn take_file_picker_request(w: &WindowModel) -> bool {
     std::mem::take(&mut engine(&w.shared).borrow_mut().want_file_picker)
 }
 
-fn host_draft(c: &composer::Composer) -> HostDraft {
+pub fn host_draft(c: &composer::Composer) -> HostDraft {
     let mut d = HostDraft::new(c.account.clone(), c.reply_thread.clone());
     d.body = TextBuffer::new(&c.body);
     d.body.set_cursor(c.cursor);

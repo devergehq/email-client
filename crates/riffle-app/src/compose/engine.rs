@@ -797,6 +797,7 @@ impl ComposeEngine {
                         }
                         c.draft_id = Some(d.provider_draft_id.clone());
                         c.saved_rev = c.saved_rev.max(rev);
+                        c.saved_at_ms = Some(now);
                         let known = KnownDraft { account, draft: d.provider_draft_id.clone(), message: d.provider_message_id.clone(), thread: d.thread_id.clone(), raw: Self::content(c, now).rfc822 };
                         self.known_drafts.retain(|k| k.draft != known.draft);
                         self.known_drafts.push(known);
