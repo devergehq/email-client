@@ -352,21 +352,49 @@ pub fn open_reply(model: &mut WindowModel) {
 /// The settings-signatures-and-compose frame's settings: the Compose pane
 /// remembered, two aliases on their Gmail signatures.
 pub fn settings_compose(s: &mut crate::settings::Settings) {
+    settings_pane(s, "compose");
+}
+
+/// The settings frames: the two aliases on their Gmail signatures, and the
+/// pane `id` remembered so Settings opens on it.
+pub fn settings_pane(s: &mut crate::settings::Settings, id: &str) {
     use crate::settings::model::SignatureRow;
     s.compose.signatures = ["patrick@deverge.example", "accounts@deverge.example"]
         .iter()
         .map(|a| SignatureRow { address: (*a).into(), source: "gmail".into(), ..Default::default() })
         .collect();
+    // The frames' three accounts, Deverge first and selected.
+    use crate::settings::model::AccountSettings;
+    if s.accounts.is_empty() {
+        let acc = |id: &str, address: &str, name: &str, label: &str, color: u8, ownership: &str| AccountSettings {
+            id: id.into(),
+            kind: "gmail".into(),
+            address: address.into(),
+            name: name.into(),
+            label: label.into(),
+            color,
+            ownership: ownership.into(),
+            unified: true,
+            sync_enabled: true,
+            ..Default::default()
+        };
+        s.accounts = vec![
+            acc("deverge", "patrick@deverge.example", "Deverge", "DEV", 3, "mine"),
+            acc("personal", "patrick@personal.example", "Personal", "PER", 5, "mine"),
+            acc("client", "patrick@client.example", "Client", "CLI", 1, "client"),
+        ];
+    }
     let ui = s.extra.entry("ui").or_insert_with(|| serde_json::Value::Object(Default::default()));
     if let Some(o) = ui.as_object_mut() {
-        o.insert("settings_pane".into(), serde_json::Value::from("compose"));
+        o.insert("settings_pane".into(), serde_json::Value::from(id));
     }
 }
 
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
-    if req.scene == "settings" {
-        settings_compose(&mut shared.borrow_mut().settings);
+    if req.scene == "settings" || req.scene.starts_with("settings-") {
+        let id = req.scene.strip_prefix("settings-").unwrap_or("compose").to_string();
+        settings_pane(&mut shared.borrow_mut().settings, &id);
         crate::views::settings::open(cx);
         cx.activate(true);
         return capture_after(cx, req, false);

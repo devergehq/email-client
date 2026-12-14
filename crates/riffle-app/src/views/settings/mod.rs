@@ -633,6 +633,84 @@ fn chip(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedString>, 
         .child(text(t, label, "text.primary", "font.ui"))
 }
 
+fn toggle_views(this: &mut SettingsView, e: &gpui::ClickEvent, w: &mut Window, cx: &mut Context<SettingsView>) {
+    toggle_open("views")(this, e, w, cx)
+}
+
+/// Opens or closes the summarised table `name` (settings frames, D147).
+fn toggle_open(name: &'static str) -> impl Fn(&mut SettingsView, &gpui::ClickEvent, &mut Window, &mut Context<SettingsView>) + 'static {
+    move |this, _, _, cx| {
+        this.open_popup = if this.open_popup.as_deref() == Some(name) { None } else { Some(name.into()) };
+        cx.notify();
+    }
+}
+
+/// A table's one-line summary; clicking it opens the table.
+fn summary_line(t: &Theme, id: String, what: String) -> gpui::Stateful<gpui::Div> {
+    let sel = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || sel.clone())
+        .role(Role::Button)
+        .aria_label(SharedString::from(what.clone()))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(t.hsla("text.secondary"))
+        .child(what)
+}
+
+/// The "Done" that closes an opened table.
+fn collapse_link(t: &Theme, id: String) -> gpui::Stateful<gpui::Div> {
+    let sel = id.clone();
+    div().id(SharedString::from(id)).debug_selector(move || sel.clone()).role(Role::Button).aria_label("Done").cursor_pointer().text_size(px(12.)).text_color(t.hsla("text.tertiary")).child("Done")
+}
+
+/// A bordered button whose label is destructive.
+fn danger_chip(t: &Theme, id: String, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    let sel = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || sel.clone())
+        .role(Role::Button)
+        .aria_label(label)
+        .px(px(SPACING[2]))
+        .py(px(SPACING[0]))
+        .rounded(px(RADIUS_INPUT))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .cursor_pointer()
+        .child(text(t, label, "critical.text", "font.ui"))
+}
+
+/// A path with the home folder written `~`, as Finder and the frames do.
+pub fn tilde(p: &std::path::Path) -> String {
+    let s = p.display().to_string();
+    match std::env::var("HOME") {
+        Ok(h) if !h.is_empty() && s.starts_with(&h) => format!("~{}", &s[h.len()..]),
+        _ => s,
+    }
+}
+
+/// A macOS switch: accent track when on, a white knob in both states.
+fn switch(t: &Theme, id: String, label: impl Into<SharedString>, on: bool, disabled: bool) -> gpui::Stateful<gpui::Div> {
+    let sel = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || sel.clone())
+        .role(Role::Switch)
+        .aria_label(label.into())
+        .w(px(34.))
+        .h(px(20.))
+        .rounded(px(10.))
+        .bg(if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("border.strong") })
+        .when(disabled, |d| d.opacity(0.4))
+        .flex()
+        .when(on, |d| d.justify_end())
+        .p(px(2.))
+        .child(div().w(px(16.)).h(px(16.)).rounded(px(8.)).bg(gpui::white()).shadow_sm())
+        .when(!disabled, |d| d.cursor_pointer())
+}
+
 impl SettingsView {
     fn settings(&self) -> Settings {
         self.shared.borrow().settings.clone()
@@ -722,7 +800,13 @@ impl SettingsView {
         let id = c.row_id();
         // Rows sit on hairlines (settings frames).
         let mut col = div().flex().flex_col().py(px(6.)).border_b_1().border_color(t.hsla("border.subtle"));
-        col = col.child(div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).min_h(px(ROW_H - 12.)).child(div().flex_1().child(label)).child(control));
+        // A table control (the shortcut list) takes the row's full width
+        // under its label rather than squeezing into the control column.
+        if c.pane == Pane::Keyboard && c.label == "Shortcuts" {
+            col = col.gap(px(6.)).child(label).child(div().w_full().child(control));
+        } else {
+            col = col.child(div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).min_h(px(ROW_H - 12.)).child(div().flex_1().child(label)).child(control));
+        }
         if let Some(hp) = c.help {
             col = col.child(text(t, hp, "text.secondary", "font.footer"));
         }
@@ -741,26 +825,40 @@ impl SettingsView {
         match c.kind {
             Kind::Toggle => {
                 let on = v.as_bool().unwrap_or(false);
-                let id = format!("ctl-{key}");
-                let sel = id.clone();
-                div()
-                    .id(SharedString::from(id))
-                    .debug_selector(move || sel.clone())
-                    .role(Role::Switch)
-                    .aria_label(c.label)
-                    .w(px(34.))
-                    .h(px(20.))
-                    .rounded(px(10.))
-                    .bg(if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("border.strong") })
-                    .when(disabled, |d| d.opacity(0.4))
-                    .flex()
-                    .when(on, |d| d.justify_end())
-                    .p(px(2.))
-                    .child(div().w(px(16.)).h(px(16.)).rounded(px(8.)).bg(gpui::white()).shadow_sm())
+                switch(t, format!("ctl-{key}"), c.label, on, disabled)
                     .when(!disabled, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!on), cx))))
                     .into_any_element()
             }
-            Kind::Popup(_) => {
+            // Accent colour is a row of swatches (settings-appearance frame);
+            // Follow system is the hollow one at the end.
+            Kind::Popup(_) if key == "appearance.accent" => {
+                let mut row = div().id("ctl-appearance.accent").debug_selector(|| "ctl-appearance.accent".into()).role(Role::RadioGroup).aria_label(c.label).flex().flex_row().items_center().gap(px(6.));
+                for (i, (ov, title)) in c.options().into_iter().enumerate() {
+                    let on = ov == v;
+                    let fill = ov.as_str().and_then(crate::theme::accent_set).map(|a| crate::theme::to_hsla(if t.dark() { a.dark_fill } else { a.light_fill }));
+                    let sel = format!("opt-{key}-{i}");
+                    let sel2 = sel.clone();
+                    row = row.child(
+                        div()
+                            .id(SharedString::from(sel))
+                            .debug_selector(move || sel2.clone())
+                            .role(Role::RadioButton)
+                            .aria_label(title)
+                            .size(px(16.))
+                            .rounded(px(8.))
+                            .map(|d| match fill {
+                                Some(f) => d.bg(f),
+                                None => d.border_1().border_color(t.hsla("text.tertiary")),
+                            })
+                            .when(on, |d| d.border_2().border_color(t.hsla("text.primary")))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))),
+                    );
+                }
+                row.into_any_element()
+            }
+            // Radio choices draw as a pop-up, as in the settings frames (D147).
+            Kind::Popup(_) | Kind::Radio(_) => {
                 let title = c.value_title(s).map(str::to_string).unwrap_or_else(|| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
                 let open = self.open_popup.as_deref() == Some(key);
                 let mut col = div().flex().flex_col().items_end();
@@ -778,12 +876,11 @@ impl SettingsView {
                 }
                 col.into_any_element()
             }
-            Kind::Segmented(_) | Kind::Radio(_) => {
-                let radio = matches!(c.kind, Kind::Radio(_));
-                let mut g = if radio { div().flex().flex_col().items_end().gap(px(SPACING[1])) } else { track(t) }.id(SharedString::from(format!("ctl-{key}"))).role(Role::RadioGroup).aria_label(c.label);
+            Kind::Segmented(_) => {
+                let mut g = track(t).id(SharedString::from(format!("ctl-{key}"))).role(Role::RadioGroup).aria_label(c.label);
                 for (i, (ov, title)) in c.options().into_iter().enumerate() {
                     let on = ov == v;
-                    let el = if radio { chip(t, format!("opt-{key}-{i}"), title, on) } else { segment(t, format!("opt-{key}-{i}"), title, on) };
+                    let el = segment(t, format!("opt-{key}-{i}"), title, on);
                     g = g.child(el.role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))));
                 }
                 g.into_any_element()
@@ -858,15 +955,16 @@ impl SettingsView {
 
     /// Controls without a generic key.
     fn special(&self, t: &Theme, c: &'static Control, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let info = |v: String| text(t, v, "text.secondary", "font.ui").into_any_element();
+        // Long values (paths) end in an ellipsis rather than pushing the label.
+        let info = |v: String| text(t, v, "text.secondary", "font.ui").max_w(px(380.)).truncate().into_any_element();
         match (c.pane, c.label) {
             (Pane::General, "Default mail app") => info(if self.shared.borrow().default_mailto { "Riffle".into() } else { "Another app".into() }),
             (Pane::AgentsMcp, "Local socket and stdio") => info("Unix socket mcp.sock, mode 0600 · stdio".into()),
             (Pane::AgentsMcp, "Agent label prefix") => info("ai/".into()),
             (Pane::PrivacySecurity, "Encrypt local mail cache") => info("On: key stored in Keychain".into()),
             (Pane::PrivacySecurity, "Usage analytics") => info("Riffle collects no usage analytics.".into()),
-            (Pane::Advanced, "Data folder") => info(Self::store(cx).borrow().dir().display().to_string()),
-            (Pane::Advanced, "Settings file") => info(Self::store(cx).borrow().path().display().to_string()),
+            (Pane::Advanced, "Data folder") => info(tilde(&Self::store(cx).borrow().dir())),
+            (Pane::Advanced, "Settings file") => info(tilde(&Self::store(cx).borrow().path())),
             (Pane::Notifications, "Allow notifications") => info(if s.accounts.is_empty() { "Not asked until the first account is added".into() } else { "See System Settings".into() }),
             (Pane::InboxTriage, "Views in the sidebar") => self.views_table(t, s, cx),
             (Pane::InboxTriage, "Screener") => self.per_account_toggles(t, s, "screener", |s, id| s.screener_on(id), |s, id, on| s.set_screener(id, on), cx),
@@ -915,13 +1013,33 @@ impl SettingsView {
                     cx.notify();
                 }))
                 .into_any_element(),
+            (_, label) if matches!(c.kind, Kind::Button) && (label.starts_with("Reset All") || label.starts_with("Remove")) => danger_chip(t, format!("btn-{}", c.row_id()), label).into_any_element(),
             (_, label) if matches!(c.kind, Kind::Button) => chip(t, format!("btn-{}", c.row_id()), label, false).into_any_element(),
             _ => info(String::new()),
         }
     }
 
     fn views_table(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        // One line ("all on", "8 of 10 on") that opens to the checklist
+        // (settings-inbox-and-triage frame, D147).
+        let open = self.open_popup.as_deref() == Some("views");
+        if !open {
+            let n = VIEWS.iter().filter(|(id, _)| s.inbox.views.iter().any(|v| v == id)).count();
+            let what = if n == VIEWS.len() { "all on".to_string() } else { format!("{n} of {} on", VIEWS.len()) };
+            return div()
+                .id("views-summary")
+                .debug_selector(|| "views-summary".into())
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!("Views in the sidebar: {what}")))
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .text_color(t.hsla("text.secondary"))
+                .child(what)
+                .on_click(cx.listener(toggle_views))
+                .into_any_element();
+        }
         let mut col = div().flex().flex_col().items_end();
+        col = col.child(div().id("views-collapse").debug_selector(|| "views-collapse".into()).cursor_pointer().text_size(px(12.)).text_color(t.hsla("text.tertiary")).child("Done").on_click(cx.listener(toggle_views)));
         for (id, title) in VIEWS {
             let on = s.inbox.views.iter().any(|v| v == id);
             let locked = id == "inbox";
@@ -953,10 +1071,23 @@ impl SettingsView {
         set: fn(&mut Settings, &str, bool),
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut col = div().flex().flex_col().items_end();
         if s.accounts.is_empty() {
             return text(t, "No accounts", "text.tertiary", "font.ui").into_any_element();
         }
+        // One line naming the accounts it is on for; opens to the checklist.
+        if self.open_popup.as_deref() != Some(prefix) {
+            let on: Vec<&str> = s.accounts.iter().filter(|a| get(s, &a.id)).map(|a| a.label.as_str()).collect();
+            let what = if on.is_empty() {
+                "Off for every account".to_string()
+            } else if on.len() == s.accounts.len() {
+                "On for every account".to_string()
+            } else {
+                format!("On for {}", on.join(", "))
+            };
+            return summary_line(t, format!("{prefix}-summary"), what).on_click(cx.listener(toggle_open(prefix))).into_any_element();
+        }
+        let mut col = div().flex().flex_col().items_end();
+        col = col.child(collapse_link(t, format!("{prefix}-collapse")).on_click(cx.listener(toggle_open(prefix))));
         for a in &s.accounts {
             let on = get(s, &a.id);
             let id = a.id.clone();
@@ -974,7 +1105,13 @@ impl SettingsView {
     }
 
     fn keywords(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        if self.open_popup.as_deref() != Some("keywords") {
+            let kw = &s.inbox.possibly_critical_keywords;
+            let what = if kw.is_empty() { "None".to_string() } else { kw.join(", ") };
+            return summary_line(t, "keywords-summary".into(), what).max_w(px(320.)).truncate().on_click(cx.listener(toggle_open("keywords"))).into_any_element();
+        }
         let mut col = div().flex().flex_col().items_end().gap(px(SPACING[0]));
+        col = col.child(collapse_link(t, "keywords-collapse".into()).on_click(cx.listener(toggle_open("keywords"))));
         for (i, w) in s.inbox.possibly_critical_keywords.iter().enumerate() {
             let w2 = w.clone();
             col = col.child(div().flex().flex_row().gap(px(SPACING[1])).child(text(t, w.clone(), "text.primary", "font.ui")).child(chip(t, format!("kw-remove-{i}"), "−", false).on_click(
@@ -1082,8 +1219,8 @@ impl SettingsView {
         let typing = self.editing.as_ref().filter(|(e, _)| *e == EditTarget::ShortcutFilter).map(|(_, b)| b.clone());
         let f = typing.unwrap_or_else(|| self.shortcut_filter.clone()).to_lowercase();
         cmds.retain(|c| f.is_empty() || c.contains(&f) || crate::commands::title(c).to_lowercase().contains(&f));
-        let mut col = div().id("shortcuts").debug_selector(|| "shortcuts".into()).role(Role::Table).aria_label("Shortcuts").flex().flex_col().items_end();
-        col = col.child(self.text_field(t, EditTarget::ShortcutFilter, &self.shortcut_filter.clone(), "Filter shortcuts", cx));
+        let mut col = div().id("shortcuts").debug_selector(|| "shortcuts".into()).role(Role::Table).aria_label("Shortcuts").w_full().flex().flex_col();
+        col = col.child(div().pb(px(6.)).child(self.text_field(t, EditTarget::ShortcutFilter, &self.shortcut_filter.clone(), "Filter shortcuts", cx)));
         for c in cmds.into_iter().take(12) {
             let keys = km.shortcut_label(&c).unwrap_or_else(|| "—".into());
             let rec = self.recording.as_deref() == Some(c.as_str());
@@ -1093,8 +1230,12 @@ impl SettingsView {
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap(px(SPACING[2]))
-                    .child(text(t, crate::commands::title(&c), "text.primary", "font.ui"))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(t.hsla("border.subtle"))
+                    .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(t.hsla("text.secondary")).child(crate::commands::title(&c)))
                     .child(chip(t, format!("bind-{c}"), if rec { "Type keys…".into() } else { keys }, rec).on_click(cx.listener(move |this, _, window, cx| {
                         this.recording = Some(c2.clone());
                         window.focus(&this.focus, cx);
@@ -1175,7 +1316,9 @@ impl SettingsView {
 
     fn account_detail(&self, t: &Theme, s: &Settings, a: crate::settings::model::AccountSettings, cx: &mut Context<Self>) -> AnyElement {
         let id = a.id.clone();
-        let line = |label: &'static str, ctl: AnyElement| div().flex().flex_row().items_center().justify_between().py(px(SPACING[1])).child(text(t, label, "text.primary", "font.ui")).child(ctl);
+        let line = |label: &'static str, ctl: AnyElement| {
+            div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).py(px(6.)).min_h(px(ROW_H - 12.)).border_b_1().border_color(t.hsla("border.subtle")).child(text(t, label, "text.primary", "font.ui")).child(ctl)
+        };
         let mut col = div().flex().flex_col();
         col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.name, "Description", cx)));
         col = col.child(line("Short label", self.text_field(t, EditTarget::AccountLabel(id.clone()), &a.label, "Short label", cx)));
@@ -1204,8 +1347,13 @@ impl SettingsView {
             );
         }
         col = col.child(line("Colour", sw.into_any_element()));
+        // Ownership is a pop-up (settings-accounts frame).
+        let owns = [(Ownership::Mine, "Mine"), (Ownership::Administered, "I administer this Workspace"), (Ownership::Client, "Client's Workspace")];
+        let cur_own = owns.iter().find(|(o, _)| *o == a.ownership()).map(|(_, t)| *t).unwrap_or("Mine");
         let mut own = div().flex().flex_col().items_end();
-        for (o, title) in [(Ownership::Mine, "Mine"), (Ownership::Administered, "I administer this Workspace"), (Ownership::Client, "Client's Workspace")] {
+        own = own.child(popup_button(t, "ctl-ownership", cur_own).on_click(cx.listener(toggle_open("ownership"))));
+        let own_open = self.open_popup.as_deref() == Some("ownership");
+        for (o, title) in owns.into_iter().filter(|_| own_open) {
             let id2 = id.clone();
             own = own.child(chip(t, format!("ownership-{}", o.as_str()), title, a.ownership() == o).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
                 let id = id2.clone();
@@ -1222,8 +1370,7 @@ impl SettingsView {
             let id2 = id.clone();
             col = col.child(line(
                 label,
-                chip(t, format!("acct-toggle-{which}"), if on { "On" } else { "Off" }, on)
-                    .role(Role::Switch)
+                switch(t, format!("acct-toggle-{which}"), label, on, false)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id2.clone();
                         this.edit(cx, move |s| {
@@ -1280,7 +1427,8 @@ impl SettingsView {
         col = col.child(line("OAuth client", text(t, a.oauth_client.clone().unwrap_or_else(|| "The client used at sign-in".into()), "text.secondary", "font.ui").into_any_element()));
         for (n, b) in ["Re-authenticate…", "Full Resync…", "Revoke Access and Remove…"].into_iter().enumerate() {
             let id2 = id.clone();
-            let c = chip(t, format!("btn-{b}"), b, false).on_click(cx.listener(move |this, _, _, cx| match n {
+            // The destructive one reads in the critical colour (settings-accounts frame).
+            let c = if n == 2 { danger_chip(t, format!("btn-{b}"), b) } else { chip(t, format!("btn-{b}"), b, false) }.on_click(cx.listener(move |this, _, _, cx| match n {
                 0 => this.account_cmd(crate::integration::engine::Cmd::Reauth(riffle_core::AccountId::new(id2.as_str())), "Signing in again in your browser…", cx),
                 1 => this.account_cmd(crate::integration::engine::Cmd::FullResync(riffle_core::AccountId::new(id2.as_str())), "Full resync started", cx),
                 _ => {
