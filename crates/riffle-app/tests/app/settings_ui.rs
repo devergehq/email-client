@@ -423,3 +423,29 @@ mod add_account {
         runtime::uninstall();
     }
 }
+
+// ---- The settings frames (settings-signatures-and-compose, D146) -------------
+
+#[gpui::test]
+fn settings_window_follows_the_compose_frame(cx: &mut TestAppContext) {
+    let _h = setup(cx, "frame", riffle_app::design_capture::settings_compose);
+    let (_w, mut vcx) = open(&mut cx.clone());
+    // The title row: the pane's name, the search field at its right.
+    let title = vcx.debug_bounds("settings-title").expect("pane title drawn");
+    let search = vcx.debug_bounds("settings-search").expect("search kept (REQ-SET-05)");
+    assert!(search.origin.x > title.origin.x, "search right of the title");
+    // Every pane tab has its icon above its label.
+    for p in Pane::ALL {
+        let tab = vcx.debug_bounds(sel(format!("pane-{}", p.id()))).expect("tab");
+        let icon = vcx.debug_bounds(sel(format!("pane-icon-{}", p.id()))).expect("tab icon");
+        assert!(tab.contains(&icon.origin), "{p:?} icon inside its tab: {tab:?} {icon:?}");
+    }
+    // The Compose pane: segmented format, pop-up undo delay, summary signatures.
+    assert!(has(&mut vcx, "opt-compose.format-0") && has(&mut vcx, "ctl-compose.undo_send_secs"));
+    assert!(has(&mut vcx, "signatures-summary"), "one line for uniform signatures");
+    assert!(!has(&mut vcx, "sig-0-gmail"));
+    click(&mut vcx, "signatures-summary");
+    assert!(has(&mut vcx, "sig-0-gmail") && has(&mut vcx, "sig-1-riffle"), "per-alias choices open");
+    // Restore Defaults is still at the foot (REQ-SET-06).
+    assert!(has(&mut vcx, "restore-defaults"));
+}

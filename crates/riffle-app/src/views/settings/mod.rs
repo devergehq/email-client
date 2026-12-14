@@ -31,9 +31,78 @@ use std::time::Duration;
 
 /// REQ-SET-01: the window is 680 pt wide, fixed.
 pub const WIDTH: f32 = 680.0;
-const TOOLBAR_H: f32 = 85.0;
-const ROW_H: f32 = 36.0;
-const FOOTER_H: f32 = 56.0;
+const TOOLBAR_H: f32 = 86.0;
+const ROW_H: f32 = 37.0;
+const FOOTER_H: f32 = 44.0;
+
+/// The toolbar icon for each pane (settings frames).
+pub fn pane_icon(p: Pane) -> &'static str {
+    match p {
+        Pane::General => "settings",
+        Pane::Accounts => "at-sign",
+        Pane::InboxTriage => "inbox",
+        Pane::AgentsMcp => "bot",
+        Pane::Keyboard => "keyboard",
+        Pane::Appearance => "palette",
+        Pane::SignaturesCompose => "pen-line",
+        Pane::Notifications => "bell",
+        Pane::PrivacySecurity => "shield",
+        Pane::Advanced => "sliders-horizontal",
+    }
+}
+
+/// One segment of a segmented control: the chosen one sits raised on the
+/// window colour inside the tinted track (settings frames).
+fn segment(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool) -> gpui::Stateful<gpui::Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    let sel = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(move || sel.clone())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .h(px(22.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .rounded(px(5.))
+        .border_1()
+        .border_color(if on { t.hsla("border.subtle") } else { gpui::transparent_black() })
+        .when(on, |d| d.bg(t.hsla("bg.window")))
+        .cursor_pointer()
+        .child(div().text_size(px(12.5)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).child(label))
+}
+
+/// The track that holds a row of segments.
+fn track(t: &Theme) -> gpui::Div {
+    div().flex().flex_row().items_center().p(px(2.)).rounded(px(7.)).bg(t.hsla("bg.raised")).border_1().border_color(t.hsla("border.subtle"))
+}
+
+/// A pop-up button: the value and the up-down chevrons.
+fn popup_button(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    let sel = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(move || sel.clone())
+        .role(Role::ComboBox)
+        .aria_label(label.clone())
+        .h(px(24.))
+        .pl(px(10.))
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .bg(t.hsla("bg.raised"))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .cursor_pointer()
+        .child(div().text_size(px(12.5)).text_color(t.hsla("text.primary")).child(label))
+        .child(crate::icons::icon("chevrons-up-down", 11.0, t.hsla("text.secondary")))
+}
 
 /// Where the Rules Preview gets the pipeline and the cached mail (the store's
 /// last 30 days) and the time; the app wires this to the triage engine.
@@ -570,68 +639,90 @@ impl SettingsView {
     }
 
     fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut tabs = div().id("settings-panes").debug_selector(|| "settings-panes".into()).role(Role::TabList).aria_label("Settings panes").flex().flex_row().gap(px(SPACING[1]));
+        let mut tabs = div().id("settings-panes").debug_selector(|| "settings-panes".into()).role(Role::TabList).aria_label("Settings panes").flex().flex_row().justify_center().gap(px(2.));
         for p in Pane::ALL {
             let on = p == self.pane;
             let id = format!("pane-{}", p.id());
             let sel = id.clone();
+            let ico = format!("pane-icon-{}", p.id());
             tabs = tabs.child(
                 div()
                     .id(SharedString::from(id))
                     .debug_selector(move || sel.clone())
                     .role(Role::Tab)
                     .aria_label(p.title())
-                    .w(px(62.))
-                    .py(px(SPACING[1]))
+                    .w(px(64.))
+                    .h(px(44.))
                     .flex()
                     .flex_col()
                     .items_center()
-                    .rounded(px(RADIUS_INPUT))
-                    .when(on, |d| d.bg(t.hsla("bg.row.selected.inactive")))
+                    .justify_center()
+                    .gap(px(3.))
+                    .rounded(px(8.))
+                    .when(on, |d| d.bg(t.hsla("bg.row.hover")))
                     .cursor_pointer()
-                    .child(text(t, p.short(), if on { "text.primary" } else { "text.secondary" }, "font.footer"))
+                    .child(div().debug_selector(move || ico.clone()).child(crate::icons::icon(pane_icon(p), 17.0, if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("text.secondary") })))
+                    .child(div().whitespace_nowrap().text_size(px(10.5)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).child(p.short()))
                     .on_click(cx.listener(move |this, _, window, cx| this.select_pane(p, window, cx))),
             );
         }
         let q = if self.query.is_empty() { "Search".to_string() } else { self.query.clone() };
-        div()
-            .id("settings-toolbar")
-            .debug_selector(|| "settings-toolbar".into())
+        let focused = self.editing.is_none();
+        // The title row: the pane's name centred as the window title, the
+        // settings search (REQ-SET-05) at its right.
+        let title = div()
+            .relative()
+            .h(px(36.))
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(SPACING[2]))
-            .pt(px(SPACING[5]))
-            .pb(px(SPACING[2]))
-            .bg(t.hsla("bg.toolbar"))
-            .border_b_1()
-            .border_color(t.hsla("border.subtle"))
-            .child(tabs)
+            .justify_center()
+            .child(div().debug_selector(|| "settings-title".into()).text_size(px(13.)).font_weight(gpui::FontWeight(600.)).text_color(t.hsla("text.primary")).child(self.pane.title()))
             .child(
                 div()
                     .id("settings-search")
                     .debug_selector(|| "settings-search".into())
                     .role(Role::SearchInput)
                     .aria_label("Search settings")
-                    .w(px(260.))
-                    .px(px(SPACING[2]))
-                    .rounded(px(RADIUS_INPUT))
+                    .absolute()
+                    .right(px(14.))
+                    .top(px(7.))
+                    .w(px(150.))
+                    .h(px(22.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(6.))
                     .bg(t.hsla("bg.raised"))
                     .border_1()
-                    .border_color(if self.editing.is_none() { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
-                    .child(text(t, q, if self.query.is_empty() { "text.tertiary" } else { "text.primary" }, "font.ui"))
+                    .border_color(if focused { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
+                    .child(crate::icons::icon("search", 11.0, t.hsla("text.tertiary")))
+                    .child(div().text_size(px(12.)).text_color(t.hsla(if self.query.is_empty() { "text.tertiary" } else { "text.primary" })).child(q))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();
                     })),
-            )
+            );
+        div()
+            .id("settings-toolbar")
+            .debug_selector(|| "settings-toolbar".into())
+            .flex_none()
+            .h(px(TOOLBAR_H))
+            .flex()
+            .flex_col()
+            .bg(t.hsla("bg.toolbar"))
+            .border_b_1()
+            .border_color(t.hsla("border.subtle"))
+            .child(title)
+            .child(tabs)
             .into_any_element()
     }
 
     fn row(&self, t: &Theme, c: &Control, label: AnyElement, control: AnyElement) -> gpui::Div {
         let id = c.row_id();
-        let mut col = div().flex().flex_col().py(px(SPACING[1]));
-        col = col.child(div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).min_h(px(ROW_H - 8.)).child(div().flex_1().child(label)).child(control));
+        // Rows sit on hairlines (settings frames).
+        let mut col = div().flex().flex_col().py(px(6.)).border_b_1().border_color(t.hsla("border.subtle"));
+        col = col.child(div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).min_h(px(ROW_H - 12.)).child(div().flex_1().child(label)).child(control));
         if let Some(hp) = c.help {
             col = col.child(text(t, hp, "text.secondary", "font.footer"));
         }
@@ -665,7 +756,7 @@ impl SettingsView {
                     .flex()
                     .when(on, |d| d.justify_end())
                     .p(px(2.))
-                    .child(div().w(px(16.)).h(px(16.)).rounded(px(8.)).bg(t.hsla("bg.raised")))
+                    .child(div().w(px(16.)).h(px(16.)).rounded(px(8.)).bg(gpui::white()).shadow_sm())
                     .when(!disabled, |d| d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!on), cx))))
                     .into_any_element()
             }
@@ -673,7 +764,7 @@ impl SettingsView {
                 let title = c.value_title(s).map(str::to_string).unwrap_or_else(|| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
                 let open = self.open_popup.as_deref() == Some(key);
                 let mut col = div().flex().flex_col().items_end();
-                col = col.child(chip(t, format!("ctl-{key}"), title, false).role(Role::ComboBox).on_click(cx.listener(move |this, _, _, cx| {
+                col = col.child(popup_button(t, format!("ctl-{key}"), title).on_click(cx.listener(move |this, _, _, cx| {
                     this.open_popup = if this.open_popup.as_deref() == Some(key) { None } else { Some(key.to_string()) };
                     cx.notify();
                 })));
@@ -689,11 +780,11 @@ impl SettingsView {
             }
             Kind::Segmented(_) | Kind::Radio(_) => {
                 let radio = matches!(c.kind, Kind::Radio(_));
-                let mut g = div().id(SharedString::from(format!("ctl-{key}"))).role(Role::RadioGroup).aria_label(c.label).flex().gap(px(SPACING[1]));
-                g = if radio { g.flex_col().items_end() } else { g.flex_row() };
+                let mut g = if radio { div().flex().flex_col().items_end().gap(px(SPACING[1])) } else { track(t) }.id(SharedString::from(format!("ctl-{key}"))).role(Role::RadioGroup).aria_label(c.label);
                 for (i, (ov, title)) in c.options().into_iter().enumerate() {
                     let on = ov == v;
-                    g = g.child(chip(t, format!("opt-{key}-{i}"), title, on).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))));
+                    let el = if radio { chip(t, format!("opt-{key}-{i}"), title, on) } else { segment(t, format!("opt-{key}-{i}"), title, on) };
+                    g = g.child(el.role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| this.set(key, ov.clone(), cx))));
                 }
                 g.into_any_element()
             }
@@ -929,7 +1020,37 @@ impl SettingsView {
         if s.compose.signatures.is_empty() {
             return text(t, "Signatures load from Gmail on the next sync", "text.tertiary", "font.ui").into_any_element();
         }
+        // One line while every alias uses the same source (settings frame);
+        // the per-alias choices open from it.
+        let first = s.compose.signatures[0].source.clone();
+        let uniform = s.compose.signatures.iter().all(|r| r.source == first);
+        let open = self.open_popup.as_deref() == Some("signatures");
+        let toggle = cx.listener(|this, _, _, cx| {
+            this.open_popup = if this.open_popup.as_deref() == Some("signatures") { None } else { Some("signatures".into()) };
+            cx.notify();
+        });
+        if uniform && !open {
+            let what = match first.as_str() {
+                "gmail" => "Gmail signature for every alias",
+                "riffle" => "Riffle signature for every alias",
+                _ => "No signature on any alias",
+            };
+            return div()
+                .id("signatures-summary")
+                .debug_selector(|| "signatures-summary".into())
+                .role(Role::Button)
+                .aria_label(what)
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .text_color(t.hsla("text.secondary"))
+                .child(what)
+                .on_click(toggle)
+                .into_any_element();
+        }
         let mut col = div().flex().flex_col().items_end().gap(px(SPACING[1]));
+        if uniform {
+            col = col.child(div().id("signatures-collapse").debug_selector(|| "signatures-collapse".into()).cursor_pointer().text_size(px(12.)).text_color(t.hsla("text.tertiary")).child("Done").on_click(toggle));
+        }
         for (i, r) in s.compose.signatures.iter().enumerate() {
             let mut seg = div().flex().flex_row().gap(px(SPACING[1]));
             for (src, title) in [("gmail", "Gmail signature"), ("riffle", "Riffle signature"), ("none", "None")] {
@@ -1249,7 +1370,7 @@ impl SettingsView {
 
     fn body(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
-        let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(SPACING[6])).py(px(SPACING[3])).overflow_y_scroll().flex_1();
+        let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(32.)).py(px(10.)).overflow_y_scroll().flex_1();
         if !self.query.trim().is_empty() {
             let hits = schema::search(&self.query);
             if hits.is_empty() {
@@ -1276,7 +1397,7 @@ impl SettingsView {
         } else {
             for c in schema::controls(self.pane) {
                 let ctl = self.control(t, c, &s, cx);
-                col = col.child(self.row(t, c, text(t, c.label, "text.primary", "font.ui").into_any_element(), ctl));
+                col = col.child(self.row(t, c, div().text_size(px(13.)).text_color(t.hsla("text.primary")).child(c.label).into_any_element(), ctl));
             }
         }
         col.into_any_element()
@@ -1564,15 +1685,19 @@ impl Render for SettingsView {
             .when_some(self.error.clone(), |d, e| d.child(div().px(px(SPACING[4])).child(text(&t, e, "critical.text", "font.footer"))))
             .child(self.body(&t, cx))
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .px(px(SPACING[6]))
-                    .py(px(SPACING[3]))
-                    .border_t_1()
-                    .border_color(t.hsla("border.subtle"))
-                    .child(chip(&t, "restore-defaults", "Restore Defaults", false).on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx)))),
+                // Restore Defaults (REQ-SET-06), quiet at the pane's foot.
+                div().flex_none().flex().flex_row().justify_end().px(px(32.)).py(px(10.)).child(
+                    div()
+                        .id("restore-defaults")
+                        .debug_selector(|| "restore-defaults".into())
+                        .role(Role::Button)
+                        .aria_label("Restore Defaults")
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(t.hsla("text.secondary"))
+                        .child("Restore Defaults")
+                        .on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx))),
+                ),
             )
     }
 }

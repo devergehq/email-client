@@ -20,6 +20,7 @@ Riffle adds two things a developer wants:
 - A search field at the top of the window (focused when Settings opens) filters controls across all panes and highlights matches, as macOS System Settings does.
 - Changes apply immediately and are written to `~/Library/Application Support/Riffle/settings.json` (Windows: `%APPDATA%\Riffle\settings.json`).
 - A **Restore Defaults** button at the bottom of each pane resets that pane only.
+- The look follows the design frame settings-signatures-and-compose (D146). The title row has the pane name centred and the search at the right. Below it are icon tabs, then hairline rows with segmented, pop-up and switch controls. Restore Defaults is a quiet text button.
 - Controls use the macOS settings form layout: right-aligned labels in a 220 pt column, controls on the left of the right column, and help text in `text.secondary` below the control.
 
 ### Control types

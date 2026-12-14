@@ -349,8 +349,28 @@ pub fn open_reply(model: &mut WindowModel) {
     }
 }
 
+/// The settings-signatures-and-compose frame's settings: the Compose pane
+/// remembered, two aliases on their Gmail signatures.
+pub fn settings_compose(s: &mut crate::settings::Settings) {
+    use crate::settings::model::SignatureRow;
+    s.compose.signatures = ["patrick@deverge.example", "accounts@deverge.example"]
+        .iter()
+        .map(|a| SignatureRow { address: (*a).into(), source: "gmail".into(), ..Default::default() })
+        .collect();
+    let ui = s.extra.entry("ui").or_insert_with(|| serde_json::Value::Object(Default::default()));
+    if let Some(o) = ui.as_object_mut() {
+        o.insert("settings_pane".into(), serde_json::Value::from("compose"));
+    }
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
+    if req.scene == "settings" {
+        settings_compose(&mut shared.borrow_mut().settings);
+        crate::views::settings::open(cx);
+        cx.activate(true);
+        return capture_after(cx, req, false);
+    }
     if req.scene == "compose" {
         let model = compose_window(&shared);
         crate::app::open_main(cx, model).detach();
