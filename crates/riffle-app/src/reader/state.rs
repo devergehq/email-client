@@ -177,6 +177,10 @@ pub enum Effect {
 /// The reader of one window.
 #[derive(Default)]
 pub struct ReaderState {
+    /// The reading column's scroll, and the inline draft it last scrolled
+    /// into view for (an opened reply shows whole, D145).
+    pub scroll: gpui::ScrollHandle,
+    pub scrolled_for: Option<u64>,
     pub thread: Option<ThreadId>,
     pub cards: Vec<Card>,
     /// The focused card (REQ-RDR-01).
