@@ -734,3 +734,35 @@ fn raw_source_frame_tabs_full_width_and_copy(cx: &mut TestAppContext) {
     assert!(o.vcx.debug_bounds("raw-full").is_none());
     assert!(o.vcx.debug_bounds("list").is_some(), "the list is back");
 }
+
+#[gpui::test]
+fn rdr_25_raw_view_saves_the_exact_bytes_as_eml_and_cmd_c_copies(cx: &mut TestAppContext) {
+    let raw = html("Vendor <billing@vendor.com>", "Quarterly: report / Q3", "Content-Transfer-Encoding: quoted-printable\r\n", "<p>caf=C3=A9</p>");
+    let mut o = open(cx, std::slice::from_ref(&raw), "rdr25save");
+    let dir = std::env::temp_dir().join(format!("riffle-eml-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    o.shared.borrow_mut().settings.general.downloads_dir = dir.display().to_string();
+    o.vcx.simulate_keystrokes("cmd-alt-u");
+    redraw(&mut o);
+    // Save as .eml: the exact bytes, named after the subject, never overwriting.
+    for _ in 0..2 {
+        let b = o.vcx.debug_bounds("raw-save").expect("Save as .eml drawn");
+        o.vcx.simulate_click(b.center(), Modifiers::none());
+        redraw(&mut o);
+    }
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    assert_eq!(files.len(), 2, "second save is a new file: {files:?}");
+    for f in &files {
+        assert_eq!(f.extension().and_then(|e| e.to_str()), Some("eml"));
+        assert_eq!(std::fs::read(f).unwrap(), raw, "byte-identical");
+    }
+    assert!(files[0].file_name().unwrap().to_string_lossy().starts_with("Quarterly"), "named after the subject: {files:?}");
+    assert!(matches!(state().borrow().raw.as_ref().unwrap().saved, Some(Ok(_))));
+    // ⌘C copies the tab showing (Headers: the header section).
+    o.vcx.simulate_keystrokes("cmd-c");
+    let copied = o.vcx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
+    assert!(copied.contains("Subject: Quarterly") && !copied.contains("caf="), "header section copied: {copied}");
+    std::fs::remove_dir_all(&dir).ok();
+}

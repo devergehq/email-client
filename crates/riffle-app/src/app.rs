@@ -66,7 +66,7 @@ pub fn init(cx: &mut App, shared: SharedRef) {
         let Some(Some(view)) = window.root::<MainView>() else { return };
         let stroke = Stroke::from_gpui(&ev.keystroke);
         let handled = view.update(cx, |v, cx| {
-            let h = paste(v, &stroke, cx) || v.model.key(stroke, Instant::now());
+            let h = paste(v, &stroke, cx) || raw_copy(v, &stroke, cx) || v.model.key(stroke, Instant::now());
             v.after_change(window, cx);
             h
         });
@@ -75,6 +75,25 @@ pub fn init(cx: &mut App, shared: SharedRef) {
         }
     })
     .detach();
+}
+
+/// ⌘C over the raw source view copies the tab showing (window-metadata-and-raw-source).
+fn raw_copy(v: &mut MainView, s: &Stroke, cx: &mut gpui::Context<MainView>) -> bool {
+    if s.key != "c" || !s.cmd || s.shift || s.alt || s.ctrl {
+        return false;
+    }
+    if crate::keymap::Contexts::get().in_text(&v.model.context()) {
+        return false;
+    }
+    for a in &v.model.areas {
+        let Some(r) = a.as_any().and_then(|x| x.downcast_ref::<crate::reader::ReaderArea>()) else { continue };
+        let text = r.state.borrow().raw.as_ref().map(|raw| raw.copy_text());
+        if let Some(text) = text {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            return true;
+        }
+    }
+    false
 }
 
 /// ⌘V in a text field: an image on the pasteboard becomes an inline part of

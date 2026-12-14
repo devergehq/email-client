@@ -413,6 +413,13 @@ impl Mailbox {
     }
 
     /// Unhandled Critical threads across every view and account (REQ-WIN-03).
+    /// The thread is waiting in the Screener: nobody has screened its sender
+    /// in yet. The Critical band marks these "New sender", since urgent mail
+    /// from a stranger is how phishing looks.
+    pub fn awaiting_screen(&self, t: &ThreadId) -> bool {
+        self.thread(t).is_some_and(|th| th.messages.iter().filter_map(|m| self.messages.get(m)).any(|m| m.labels.contains(&Label::Screener)))
+    }
+
     pub fn critical_count(&self) -> usize {
         self.threads.iter().filter(|t| self.class(&t.id) == Some(MailClass::Critical)).count()
     }

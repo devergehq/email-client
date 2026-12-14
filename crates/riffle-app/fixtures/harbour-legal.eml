@@ -1,3 +1,6 @@
+Delivered-To: patrick@deverge.example
+Received: by 2002:a05:7300:5c0e with ESMTPS id h14csp118923 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+	Fri, 11 Dec 2026 09:41:07 +1100
 Return-Path: <bounces+8812@em.harbourlegal.example>
 Received: from em.harbourlegal.example (em.harbourlegal.example [10.4.2.11])
 	by mx.google.com with ESMTPS id x12si1234 (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);

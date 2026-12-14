@@ -636,3 +636,36 @@ fn inline_reply_follows_the_reply_frame(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("compose-to").is_some(), "To row while editing recipients");
     assert!(vcx.debug_bounds("compose-inline-header").is_none());
 }
+
+/// D148: a Critical band item from a sender still waiting in the Screener is
+/// marked "New sender"; a screened sender's is not. Snippets stop about two
+/// thirds across the row, as in the inbox frames.
+#[gpui::test]
+fn critical_band_marks_unscreened_senders_and_snippets_stop_short(cx: &mut TestAppContext) {
+    use riffle_core::label::Label;
+    let mb = Builder::default()
+        .account("me", "ME", "me@example.com")
+        .thread("me", "t-known", "Harbour Legal", "Countersign", MailClass::Critical, &[])
+        .at("t-known", 5_000_000)
+        .thread("me", "t-new", "Bank Security", "Verify your account now", MailClass::Critical, &[Label::Screener])
+        .at("t-new", 4_000_000)
+        .thread("me", "t-imp", "Mia", "Dinner", MailClass::Important, &[])
+        .at("t-imp", 3_000_000)
+        .build();
+    let (view, vcx, _shared) = open(cx, mb);
+    vcx.run_until_parked();
+    let rows = view.read_with(vcx, |v, _| v.model.rows().into_iter().filter(|r| r.critical_band).map(|r| r.thread.as_str().to_string()).collect::<Vec<_>>());
+    let k_new = rows.iter().position(|t| t == "t-new").expect("t-new in the band");
+    let k_known = rows.iter().position(|t| t == "t-known").expect("t-known in the band");
+    assert!(vcx.debug_bounds(Box::leak(format!("band-new-sender-{k_new}").into_boxed_str())).is_some(), "unscreened sender marked");
+    assert!(vcx.debug_bounds(Box::leak(format!("band-new-sender-{k_known}").into_boxed_str())).is_none(), "screened sender not marked");
+    let list = vcx.debug_bounds("list").or_else(|| vcx.debug_bounds("message-list")).expect("list drawn");
+    let mut checked = 0;
+    for i in 0..6 {
+        if let Some(sn) = vcx.debug_bounds(Box::leak(format!("row-snippet-{i}").into_boxed_str())) {
+            assert!(sn.size.width <= list.size.width * 0.7, "snippet {i} stops short: {sn:?} in {list:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "some snippet drawn");
+}
