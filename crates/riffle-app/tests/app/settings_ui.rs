@@ -449,3 +449,70 @@ fn settings_window_follows_the_compose_frame(cx: &mut TestAppContext) {
     // Restore Defaults is still at the foot (REQ-SET-06).
     assert!(has(&mut vcx, "restore-defaults"));
 }
+
+// ---- Every pane renders from the capture scene's settings (D147) -------------
+
+#[gpui::test]
+fn every_settings_pane_opens_from_the_capture_scene(cx: &mut TestAppContext) {
+    for p in Pane::ALL {
+        let id = p.id();
+        let _h = setup(cx, &format!("pane-{id}"), |s| riffle_app::design_capture::settings_pane(s, id));
+        let (_w, mut vcx) = open(cx);
+        assert!(has(&mut vcx, "settings-body"), "{id} body drawn");
+        assert!(has(&mut vcx, &format!("pane-{id}")), "{id} tab drawn");
+        vcx.update(|w, _| w.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn settings_panes_follow_their_frames(cx: &mut TestAppContext) {
+    let _h = setup(cx, "panes-frames", |s| riffle_app::design_capture::settings_pane(s, "inbox"));
+    let (_w, mut vcx) = open(cx);
+    // Views in the sidebar: one line that opens to the checklist.
+    assert!(has(&mut vcx, "views-summary"), "views summarised");
+    assert!(!has(&mut vcx, "view-important"), "checklist closed");
+    click(&mut vcx, "views-summary");
+    assert!(has(&mut vcx, "view-important"), "checklist open");
+    click(&mut vcx, "views-collapse");
+    assert!(has(&mut vcx, "views-summary"));
+    // A radio choice is a pop-up: its options appear only once opened.
+    assert!(has(&mut vcx, "ctl-inbox.done_action"));
+    assert!(!has(&mut vcx, "opt-inbox.done_action-1"), "options closed");
+    click(&mut vcx, "ctl-inbox.done_action");
+    assert!(has(&mut vcx, "opt-inbox.done_action-1"), "options open");
+    // The shortcut table spans the pane under its label.
+    pane(&mut vcx, Pane::Keyboard);
+    let body = vcx.debug_bounds("settings-body").expect("body");
+    let table = vcx.debug_bounds("shortcuts").expect("shortcuts");
+    assert!(table.size.width > body.size.width * 0.8, "full width: {table:?} in {body:?}");
+    // Accounts: the scene's three accounts are listed.
+    pane(&mut vcx, Pane::Accounts);
+    for id in ["deverge", "personal", "client"] {
+        assert!(has(&mut vcx, &format!("account-row-{id}")), "{id} listed");
+    }
+}
+
+#[gpui::test]
+fn settings_tables_summarise_and_account_detail_uses_switches(cx: &mut TestAppContext) {
+    let _h = setup(cx, "tables-summary", |s| riffle_app::design_capture::settings_pane(s, "inbox"));
+    let (_w, mut vcx) = open(cx);
+    // Screener and keywords: one line each, opening to their tables.
+    assert!(has(&mut vcx, "screener-summary") && !has(&mut vcx, "screener-deverge"));
+    click(&mut vcx, "screener-summary");
+    assert!(has(&mut vcx, "screener-deverge"), "checklist open");
+    assert!(has(&mut vcx, "keywords-summary") && !has(&mut vcx, "kw-remove-0"));
+    click(&mut vcx, "keywords-summary");
+    assert!(has(&mut vcx, "kw-remove-0"), "keyword list open");
+    // Account detail: switches, and Ownership as a pop-up.
+    pane(&mut vcx, Pane::Accounts);
+    click(&mut vcx, "account-row-deverge");
+    assert!(has(&mut vcx, "acct-toggle-0"));
+    assert!(has(&mut vcx, "ctl-ownership") && !has(&mut vcx, "ownership-client"));
+    click(&mut vcx, "ctl-ownership");
+    assert!(has(&mut vcx, "ownership-client"), "ownership options open");
+    // Accent colour: swatches, clickable without opening anything.
+    pane(&mut vcx, Pane::Appearance);
+    click(&mut vcx, "opt-appearance.accent-1");
+    assert_eq!(_h.shared.borrow().settings.get("appearance.accent"), Some(json!("Indigo")));
+}

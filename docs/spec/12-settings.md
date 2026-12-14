@@ -21,6 +21,7 @@ Riffle adds two things a developer wants:
 - Changes apply immediately and are written to `~/Library/Application Support/Riffle/settings.json` (Windows: `%APPDATA%\Riffle\settings.json`).
 - A **Restore Defaults** button at the bottom of each pane resets that pane only.
 - The look follows the design frame settings-signatures-and-compose (D146). The title row has the pane name centred and the search at the right. Below it are icon tabs, then hairline rows with segmented, pop-up and switch controls. Restore Defaults is a quiet text button.
+- The other panes follow their frames (D147). Radio choices are pop-ups, and long tables (views, per-account checklists, keywords) collapse to one line that opens them. The shortcut table spans the pane, and account details use the same rows and switches.
 - Controls use the macOS settings form layout: right-aligned labels in a 220 pt column, controls on the left of the right column, and help text in `text.secondary` below the control.
 
 ### Control types
