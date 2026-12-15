@@ -920,7 +920,8 @@ impl MainView {
                     .child(crate::icons::icon("triangle-alert", 13.0, t.accent_hsla(AccentRole::Link)))
                     .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link))),
             );
-        for r in band {
+        for (k, r) in band.iter().enumerate() {
+            let unscreened = mb.awaiting_screen(&r.thread);
             let sender = mb.latest(&r.thread).map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
             let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
             let color = mb.account(&r.account).map(|a| a.color).unwrap_or(0);
@@ -930,7 +931,19 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, 400.0, h(t, "text.primary")))),
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, 400.0, h(t, "text.primary"))))
+                    .when(unscreened, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("band-new-sender-{k}"))
+                                .flex_none()
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(h(t, "critical.bar"))
+                                .child(txt(t, "New sender", 11.0, 500.0, h(t, "critical.text"))),
+                        )
+                    }),
             );
         }
         card.into_any_element()
@@ -1075,7 +1088,9 @@ impl MainView {
         if snippet_lines > 0 {
             main = main
                 .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
-                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis());
+                // The snippet stops about two thirds across, as in the inbox
+                // frames, leaving the space under the time empty (D148).
+                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").max_w(gpui::relative(0.68)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-snippet-{i}")));
         }
         if !decisions.is_empty() {
             let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));

@@ -956,6 +956,17 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         .into_any_element()
 }
 
+/// The Downloads folder from Settings, `~` expanded.
+pub fn downloads_folder(setting: &str) -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match (setting.strip_prefix("~/").or_else(|| (setting == "~").then_some("")), home) {
+        (Some(rest), Some(h)) => h.join(rest),
+        (Some(_), None) => crate::storage::downloads_dir(),
+        (None, _) if setting.is_empty() => crate::storage::downloads_dir(),
+        (None, _) => std::path::PathBuf::from(setting),
+    }
+}
+
 /// The metadata panel's docked height in the inbox design frame.
 const METADATA_PANEL_H: f32 = 210.;
 
@@ -1007,10 +1018,7 @@ fn raw_view(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElem
         );
     }
     let st = area.state.clone();
-    let copy_text = match tab {
-        RawTab::Headers => String::from_utf8_lossy(&exact[..riffle_mime::headers::body_offset(&exact).min(exact.len())]).into_owned(),
-        _ => body.clone(),
-    };
+    let copy_text = r.copy_text();
     let tertiary = t.hsla("text.tertiary");
     let hints = div()
         .flex()
@@ -1037,9 +1045,34 @@ fn raw_view(area: &ReaderArea, t: &Theme, cx: &mut Context<MainView>) -> AnyElem
                 .role(Role::Button)
                 .aria_label(format!("Copy {}", tab.title()))
                 .cursor_pointer()
-                .child(hint("copy".into(), tertiary))
+                .child(hint("⌘C copy".into(), tertiary))
                 .on_click(move |_: &ClickEvent, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()))),
         )
+        .child(hint("·".into(), tertiary))
+        .child({
+            // Save as .eml (REQ-RDR-25): the exact bytes into the Downloads
+            // folder from Settings; the line then names the file.
+            let st = area.state.clone();
+            let label = match &r.saved {
+                Some(Ok(p)) => format!("saved {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                Some(Err(_)) => "could not save".to_string(),
+                None => "save .eml".to_string(),
+            };
+            div()
+                .id("raw-save")
+                .debug_selector(|| "raw-save".into())
+                .role(Role::Button)
+                .aria_label("Save as .eml")
+                .cursor_pointer()
+                .child(hint(label, tertiary))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let dir = crate::views::reader::downloads_folder(&this.model.shared.borrow().settings.general.downloads_dir);
+                    if let Some(raw) = st.borrow_mut().raw.as_mut() {
+                        let _ = raw.save_eml(&dir);
+                    }
+                    cx.notify();
+                }))
+        })
         .child(hint("· ⌥⌘U close".into(), tertiary));
 
     let mut card = div()

@@ -57,6 +57,8 @@ The Critical band is pinned at the top of every **inbox view**: the unified inbo
 
 **The Critical lane (D139).** Clicking the band header, or `g c`, opens the band out into the Critical lane, a list of the critical threads. It has tabs Critical / Waiting on you / Done today; the last two show counts and have no list until M2. The lane is not a separate tab replacing the band: the band stays pinned over every inbox view. Rows in every list carry a reason chip taken from what classed them: a red "! Contract", "! Money due" or "! Security" from an authenticated critical detector, or a neutral "Failed", "Invoice", "Digest" or "Alert" from a notification pack. Other › Notifications has tabs Important (notifications Gmail marks Important, chipped "Needs you"), Unimportant (the rest) and Marketing (Other › Marketing).
 
+**New senders in the band (D148).** A band item whose thread is still waiting in the Screener is marked "New sender", because nobody has screened its sender in.
+
 ### Commands and their Gmail effect
 
 Key bindings are owned by `09-keyboard-commands.md` (D29), which is the single source of truth for every key. This file names commands only; wherever a command is named below, its key is the one 09 assigns ("key: see 09-keyboard-commands.md").

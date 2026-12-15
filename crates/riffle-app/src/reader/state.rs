@@ -135,6 +135,33 @@ pub struct RawView {
     pub mode: RawMode,
     /// The tab showing (window-metadata-and-raw-source, D142).
     pub tab: RawTab,
+    /// The message's subject, which names a saved `.eml`.
+    pub subject: String,
+    /// Where "Save as .eml" last wrote the message, or why it could not.
+    pub saved: Option<Result<std::path::PathBuf, String>>,
+}
+
+impl RawView {
+    /// What Copy and ⌘C put on the pasteboard: the header section on the
+    /// Headers tab, otherwise the source as shown (decoded or exact).
+    pub fn copy_text(&self) -> String {
+        let exact = self.source.exact();
+        match self.tab {
+            RawTab::Headers => String::from_utf8_lossy(&exact[..riffle_mime::headers::body_offset(exact).min(exact.len())]).into_owned(),
+            _ => self.source.view(self.mode).to_string(),
+        }
+    }
+
+    /// "Save as .eml" (REQ-RDR-25): the exact bytes into `dir`, named after
+    /// the subject and never overwriting an earlier file.
+    pub fn save_eml(&mut self, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        let stem = crate::attachments::names::sanitise(self.subject.trim());
+        let stem = if stem.is_empty() { "message".to_string() } else { stem.chars().take(80).collect() };
+        let path = crate::attachments::names::unique_path(dir, &format!("{stem}.eml"));
+        let r = riffle_render::rawcache::save_eml(&path, self.source.exact()).map(|_| path).map_err(|e| e.to_string());
+        self.saved = Some(r.clone());
+        r
+    }
 }
 
 /// The raw source view's tabs: the header section as written, the whole
@@ -542,7 +569,14 @@ impl ReaderState {
         if self.raw.is_some() {
             self.raw = None;
         } else if let Some(c) = self.cards.get(self.focus) {
-            self.raw = Some(RawView { card: self.focus, source: RawSource::from_bytes(c.parsed.raw.clone()), mode: RawMode::Decoded, tab: RawTab::Headers });
+            self.raw = Some(RawView {
+                card: self.focus,
+                source: RawSource::from_bytes(c.parsed.raw.clone()),
+                mode: RawMode::Decoded,
+                tab: RawTab::Headers,
+                subject: c.parsed.subject.clone().unwrap_or_default(),
+                saved: None,
+            });
         }
     }
 
