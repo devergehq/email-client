@@ -64,6 +64,8 @@ fn main() {
         }
         Box::leak(Box::new(boot)); // holds writer.lock for the app's life
         app::init(cx, shared.clone());
+        // Self-update from GitHub Releases, release builds only (REQ-PLT-14, D156).
+        fini_app::update::start(cx, shared.clone());
         // Edit › Spelling and compose underlines: the system spell checker (REQ-MNU-20).
         fini_app::platform::spelling::install(std::sync::Arc::new(fini_platform::spelling::PlatformSpellCheck(fini_platform::host())));
         // Live settings: outside edits apply within 250 ms; shell-side changes are written back.

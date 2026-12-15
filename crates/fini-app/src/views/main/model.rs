@@ -46,6 +46,8 @@ pub struct Shared {
     pub live_clock: bool,
     /// Minutes east of UTC, for list times.
     pub tz_offset_min: i32,
+    /// The self-updater (REQ-PLT-14).
+    pub update: crate::update::UpdateState,
 }
 
 impl Shared {
@@ -64,6 +66,7 @@ impl Shared {
             now_ms: 1_800_000_000_000,
             live_clock: false,
             tz_offset_min: 0,
+            update: crate::update::UpdateState::default(),
         }
     }
 
@@ -130,6 +133,8 @@ pub enum Request {
     Minimize,
     Quit,
     AgentActivity,
+    /// "Check for Updates…" (REQ-PLT-14).
+    CheckForUpdates,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -471,6 +476,9 @@ impl WindowModel {
         let mut out = Vec::new();
         for issue in &s.keymap_issues {
             out.push(Banner { account: None, text: issue.banner_text(), critical: false });
+        }
+        if let Some(text) = s.update.banner() {
+            out.push(Banner { account: None, text, critical: false });
         }
         if !s.mailbox.online {
             out.push(Banner { account: None, text: "You're offline. Changes are queued and sent when you reconnect.".into(), critical: false });
@@ -1318,6 +1326,7 @@ impl WindowModel {
             "fini.window.new_viewer" => self.requests.push(Request::OpenViewer),
             "fini.window.agent_activity" => self.requests.push(Request::AgentActivity),
             "fini.settings" => self.requests.push(Request::Settings),
+            "fini.check_updates" => self.requests.push(Request::CheckForUpdates),
             "window.full_screen" => {
                 self.full_screen = !self.full_screen;
                 self.requests.push(Request::ToggleFullScreen);

@@ -9,6 +9,9 @@ fini-core = { path = "../fini-core" }
 zeroize = "1.8"
 regex = "1"
 tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
