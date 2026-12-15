@@ -17,6 +17,23 @@ Homebrew's `base64` rejects `-i`, and `gh secret set` then silently stores an em
 | `ASC_KEY_ID` | The `<id>` in the key's file name. |
 | `ASC_ISSUER_ID` | App Store Connect › Users and Access › Integrations › Issuer ID. |
 
+### App IDs and profiles (done 2026-12-15; redo when the certificate is renewed)
+
+The team API key can read profiles but not create them (a POST returns 403), so these were
+made by hand at developer.apple.com › Certificates, Identifiers & Profiles. The release only
+downloads them, finding each by its exact name:
+
+| App ID (macOS, explicit, no capabilities) | Developer ID profile name |
+|---|---|
+| `au.com.deverge.fini` | `Fini Developer ID` |
+| `au.com.deverge.fini.sendhelper` | `Fini Send Helper Developer ID` |
+
+Each profile grants `keychain-access-groups = X5QKPRCC72.*`, which covers the shared group.
+A profile names the certificate it was made with, so when the Developer ID certificate is
+renewed (it expires 2028-01-12), edit both profiles to include the new certificate.
+To check from a Mac, run:
+`ASC_KEY_P8=~/.certificates/deverge-team-key.p8 ASC_KEY_ID=5GTC8ZWZVY ASC_ISSUER_ID=<id> python3 scripts/asc-provision.py --check`.
+
 Then run **Actions › release › Run workflow** with mode `check`. It confirms every secret is
 set and that the `.p12` holds exactly one Developer ID identity. It also lists the App IDs and
 provisioning profiles without creating anything.
@@ -31,7 +48,7 @@ The workflow then:
 
 1. builds with `FINI_TEAM_ID` and `FINI_UPDATE_CHANNEL=stable` compiled in;
 2. assembles the bundle (`scripts/bundle-mac.sh`);
-3. creates or downloads the two Developer ID provisioning profiles through the App Store Connect API (`scripts/asc-provision.py`);
+3. downloads the two Developer ID provisioning profiles through the App Store Connect API (`scripts/asc-provision.py`);
 4. signs inside-out with the hardened runtime (`scripts/sign-mac.sh`);
 5. notarises and staples;
 6. publishes `Fini-vX.Y.Z-macos.zip` and its `.sha256`.

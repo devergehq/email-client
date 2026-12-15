@@ -78,8 +78,9 @@ class Asc:
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")
             sys.exit(f"App Store Connect {method} {path} failed: HTTP {e.code}\n{detail}\n"
-                     "403 usually means the API key's role cannot manage certificates and profiles "
-                     "(it needs Admin or Developer with access to Certificates, Identifiers & Profiles).")
+                     "A 403 on a POST means the key may read but not create (the Deverge team key "
+                     "cannot): create the App ID or profile by hand as docs/RELEASING.md describes, "
+                     "with exactly the name this script looks for, and rerun.")
 
 
 def developer_id_certs(asc: Asc) -> list:
