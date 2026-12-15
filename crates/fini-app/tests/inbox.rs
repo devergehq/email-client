@@ -74,6 +74,14 @@ struct FakeGmail {
     latency_ms: AtomicUsize,
     revoked: AtomicBool,
     gets: AtomicUsize,
+    /// Source fetches: how long each takes, how many ran at once, in what order,
+    /// and how many messages the inbox already held when each one started.
+    raw_latency_ms: AtomicUsize,
+    raw_in_flight: AtomicUsize,
+    raw_max_in_flight: AtomicUsize,
+    raw_order: Mutex<Vec<String>>,
+    raw_probe: Mutex<Option<Arc<Hub>>>,
+    raw_model_sizes: Mutex<Vec<usize>>,
 }
 
 impl FakeGmail {
@@ -161,6 +169,18 @@ impl Provider for FakeGmail {
     }
     async fn get_raw(&self, id: &str) -> ProviderResult<Vec<u8>> {
         self.check()?;
+        self.raw_order.lock().unwrap().push(id.to_string());
+        if let Some(hub) = self.raw_probe.lock().unwrap().clone() {
+            let n = hub.triage.lock().unwrap().inbox.message_count();
+            self.raw_model_sizes.lock().unwrap().push(n);
+        }
+        let now = self.raw_in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.raw_max_in_flight.fetch_max(now, Ordering::SeqCst);
+        let ms = self.raw_latency_ms.load(Ordering::SeqCst) as u64;
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        self.raw_in_flight.fetch_sub(1, Ordering::SeqCst);
         self.s.lock().unwrap().messages.get(id).map(|m| m.raw.clone()).ok_or(ProviderError::NotFound)
     }
     async fn current_cursor(&self) -> ProviderResult<SyncCursor> {
@@ -1252,5 +1272,35 @@ fn set_09_live_done_with_label_action_adds_fini_done_and_keeps_inbox() {
     assert!(a.contains("INBOX"), "INBOX stays: {a:?}");
     let b = g.label_names("b");
     assert!(!b.contains("INBOX") && !b.contains("fini/done"), "{b:?}");
+    integration::runtime::uninstall();
+}
+
+/// Patrick's 0.1.5: an empty window while Fini fetched the source of every cached
+/// message, one at a time, before showing any of them. Rows now enter the inbox as
+/// they load, newest first (10 "First sync", REQ-WIN-15), with sources fetched a few
+/// at a time.
+#[test]
+fn win_15_rows_appear_as_they_load_newest_first_with_parallel_fetches() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..200 {
+        world.deliver("dev", &format!("m{i:03}"), MailClass::ALL[i % 4]);
+    }
+    let hub = world.hub();
+    let g = world.gmail("dev");
+    g.raw_latency_ms.store(2, Ordering::SeqCst);
+    *g.raw_probe.lock().unwrap() = Some(hub.clone());
+    world.tick();
+    let g = world.gmail("dev");
+    let sizes = g.raw_model_sizes.lock().unwrap().clone();
+    let order = g.raw_order.lock().unwrap().clone();
+    assert!(order.len() >= 200, "every message's source fetched: {}", order.len());
+    // The last fetches started with rows already in the inbox.
+    assert!(sizes.last().copied().unwrap_or(0) > 0, "nothing in the inbox until every source was fetched: {sizes:?}");
+    // Newest first: deliveries get increasing dates, so m199 is the newest.
+    // (Sync's own DKIM check fetches sources earlier in the tick; the load's are the last 200.)
+    let load = &order[order.len() - 200..];
+    assert_eq!(load.first().map(String::as_str), Some("m199"), "{:?}", &load[..5]);
+    assert!(g.raw_max_in_flight.load(Ordering::SeqCst) > 1, "sources fetched one at a time");
+    assert_eq!(hub.triage.lock().unwrap().inbox.message_count(), 200);
     integration::runtime::uninstall();
 }
