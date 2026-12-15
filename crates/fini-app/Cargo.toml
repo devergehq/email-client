@@ -13,6 +13,7 @@ name = "fini-app"
 path = "src/main.rs"
 
 [dependencies]
+tracing = "0.1"
 fini-core = { path = "../fini-core" }
 fini-store = { path = "../fini-store" }
 fini-provider = { path = "../fini-provider" }

@@ -1,5 +1,5 @@
 //! Where Fini runs from, and the helper that swaps the new version in after
-//! it quits (REQ-PLT-14, D156; ported from Fini DEV-1494).
+//! it quits (REQ-PLT-14, D156; ported from Allele DEV-1494).
 //!
 //! The swap cannot happen while Fini is running, so at quit Fini starts a
 //! small detached shell script and exits. The script waits for Fini's
@@ -38,7 +38,7 @@ pub fn is_writable(bundle: &Path) -> bool {
 /// `$4` `1` to relaunch afterwards, `$5` the log file, `$6` the file that
 /// records a failure for the next launch to show.
 pub const HELPER_SCRIPT: &str = r#"#!/bin/sh
-# Fini update helper (REQ-PLT-14, D156; ported from Fini DEV-1494). Started by Fini as it quits.
+# Fini update helper (REQ-PLT-14, D156; ported from Allele DEV-1494). Started by Fini as it quits.
 pid="$1"; target="$2"; staged="$3"; relaunch="$4"; log="$5"; failure="$6"
 exec >>"$log" 2>&1
 say() { echo "$(date '+%Y-%m-%dT%H:%M:%S') update-helper: $*"; }
@@ -63,6 +63,12 @@ rm -rf "$new" "$old"
 # Copy first, beside the installed app, so the swap below is two renames on
 # one volume and the installed app is not touched until the copy is whole.
 /usr/bin/ditto "$staged" "$new" || fail "could not copy the new version"
+# Fini's Info.plist sets LSFileQuarantineEnabled (06: saved attachments carry
+# the flag), so the update Fini downloaded is quarantined too. Installed with
+# the flag, macOS translocates the relaunched app to a read-only folder, where
+# the updater switches itself off. The signature, Team ID and notarisation were
+# verified before this ran, so the flag adds nothing: remove it.
+/usr/bin/xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
 mv "$target" "$old" || fail "could not move the installed app aside"
 if ! mv "$new" "$target"; then
   if mv "$old" "$target"; then
@@ -79,6 +85,59 @@ say "installed $target"
 if [ "$relaunch" = 1 ]; then /usr/bin/open "$target"; fi
 exit 0
 "#;
+
+/// The bundle macOS translocated `bundle` from, or `None` when it is not
+/// translocated (or the lookup fails). Asks the Security framework rather than
+/// guessing from the path: the translocated path carries no trace of the original.
+pub fn translocated_original(bundle: &Path) -> Option<PathBuf> {
+    use core_foundation::base::TCFType;
+    use core_foundation::url::{CFURL, CFURLRef};
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        fn SecTranslocateCreateOriginalPathForURL(url: CFURLRef, error: *mut *const std::ffi::c_void) -> CFURLRef;
+    }
+    if !bundle.components().any(|c| c.as_os_str() == "AppTranslocation") {
+        return None;
+    }
+    let url = CFURL::from_path(bundle, true)?;
+    // SAFETY: `url` is a live CFURL; the function returns a +1 CFURL or null.
+    let orig = unsafe { SecTranslocateCreateOriginalPathForURL(url.as_concrete_TypeRef(), std::ptr::null_mut()) };
+    if orig.is_null() {
+        return None;
+    }
+    // SAFETY: a Create-rule return, released when `orig` drops.
+    let orig = unsafe { CFURL::wrap_under_create_rule(orig) };
+    orig.to_path().filter(|p| p != bundle)
+}
+
+/// How long a recovery attempt blocks the next one: a copy that is still
+/// translocated after its relaunch must not relaunch again, forever.
+pub const RECOVERY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Recover from App Translocation. A build installed with the quarantine flag
+/// (any update installed by a 0.1.2-or-earlier helper) runs translocated, where
+/// the updater cannot work. When `original` is this team's signed Fini, clear
+/// its flag and return it for the caller to relaunch. Refuses, with the reason,
+/// when the last attempt (`stamp`) was under [`RECOVERY_COOLDOWN`] ago.
+pub fn recover_from_translocation(original: &Path, team: &str, stamp: &Path, now: std::time::SystemTime) -> Result<PathBuf, String> {
+    if let Some(at) = std::fs::read_to_string(stamp).ok().and_then(|t| t.trim().parse::<u64>().ok()) {
+        let now_s = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if now_s.saturating_sub(at) < RECOVERY_COOLDOWN.as_secs() {
+            return Err("Fini already tried to leave App Translocation and is still translocated".into());
+        }
+    }
+    super::verify::codesign_verify(original, &super::verify::requirement(team))?;
+    if let Some(dir) = stamp.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let secs = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _ = std::fs::write(stamp, secs.to_string());
+    let ok = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(original).status().map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        return Err(format!("could not clear the quarantine flag on {}", original.display()));
+    }
+    Ok(original.to_path_buf())
+}
 
 /// Everything the helper needs.
 #[derive(Debug, Clone)]
@@ -237,6 +296,61 @@ mod tests {
         assert!(!staged.exists());
         let log = std::fs::read_to_string(&log).unwrap_or_default();
         assert!(log.contains("installed"), "{log}");
+    }
+
+    /// Patrick's 0.1.2: the downloaded update carried com.apple.quarantine (Fini sets
+    /// LSFileQuarantineEnabled), the helper installed it flagged, and macOS ran the
+    /// relaunched app translocated, where the updater is off. The installed app must
+    /// come out unflagged, at every level.
+    #[test]
+    fn plt_14_the_helper_installs_the_new_version_without_the_quarantine_flag() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.path().join("Fini.app");
+        let staged = dir.path().join("cache/Fini.app");
+        let log = dir.path().join("update.log");
+        fake_app(&target, "0.1.2");
+        fake_app(&staged, "0.1.3");
+        let q = "0083;00000000;Fini;";
+        for p in [staged.clone(), staged.join("Contents/version")] {
+            let ok = Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", q]).arg(&p).status().map(|s| s.success());
+            assert_eq!(ok.ok(), Some(true), "could not flag {p:?}");
+        }
+        assert!(run_helper(&target, &staged, &log));
+        assert_eq!(version_of(&target), "0.1.3");
+        for p in [target.clone(), target.join("Contents/version")] {
+            let out = Command::new("/usr/bin/xattr").arg(&p).output().unwrap_or_else(|e| panic!("{e}"));
+            let attrs = String::from_utf8_lossy(&out.stdout);
+            assert!(!attrs.contains("com.apple.quarantine"), "{p:?} still quarantined: {attrs}");
+        }
+    }
+
+    #[test]
+    fn plt_14_an_untranslocated_bundle_has_no_original() {
+        assert_eq!(translocated_original(Path::new("/Applications/Fini.app")), None);
+    }
+
+    /// A recovery that did not take (still translocated after the relaunch) must not
+    /// relaunch again within the cooldown, or Fini would bounce forever.
+    #[test]
+    fn plt_14_translocation_recovery_refuses_within_the_cooldown() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let stamp = dir.path().join("untranslocate");
+        let now = std::time::SystemTime::now();
+        let secs = now.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        std::fs::write(&stamp, (secs - 10).to_string()).unwrap_or_else(|e| panic!("{e}"));
+        let r = recover_from_translocation(Path::new("/Applications/Fini.app"), "TEAMID", &stamp, now);
+        assert!(r.as_ref().is_err_and(|e| e.contains("still translocated")), "{r:?}");
+    }
+
+    /// Only this team's signed Fini is unflagged: an unsigned bundle at the original
+    /// path is refused, and its flag stays.
+    #[test]
+    fn plt_14_translocation_recovery_refuses_an_unsigned_original() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let app = dir.path().join("Fini.app");
+        fake_app(&app, "0.1.3");
+        let r = recover_from_translocation(&app, "TEAMID", &dir.path().join("stamp"), std::time::SystemTime::now());
+        assert!(r.is_err(), "{r:?}");
     }
 
     #[test]
