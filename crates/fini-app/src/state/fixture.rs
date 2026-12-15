@@ -212,7 +212,15 @@ mod launch_tests {
         let main = include_str!("../main.rs");
         let real_launch = &main[main.find("let dir = settings::support_dir();").expect("the real-launch path")..];
         assert!(!real_launch.contains("fixture::demo"), "main.rs opens a real launch with the demo mailbox");
-        assert!(real_launch.contains("Mailbox::default()"));
+        assert!(real_launch.contains("Mailbox::empty()"));
         assert!(real_launch.contains("open_add_account"), "no accounts must open the onboarding picker");
+    }
+
+    /// Found by driving the real app: an empty launch said "You're offline".
+    #[test]
+    fn win_an_empty_launch_is_not_offline() {
+        let mb = crate::state::mailbox::Mailbox::empty();
+        assert!(mb.online);
+        assert!(mb.accounts.is_empty() && mb.threads.is_empty());
     }
 }

@@ -298,6 +298,15 @@ pub struct Mailbox {
     counts_cache: std::cell::RefCell<Option<(Stamp, Vec<View>, Vec<AccountId>, std::rc::Rc<UnreadCounts>)>>,
 }
 
+impl Mailbox {
+    /// What a real launch starts with: no accounts, no mail, and online. Offline
+    /// is a sync state, and with no account there is nothing to be offline from
+    /// (the mirror agrees: no sync status counts as online).
+    pub fn empty() -> Self {
+        Mailbox { online: true, ..Default::default() }
+    }
+}
+
 type Stamp = (u64, usize, usize);
 
 /// Unread counts for the sidebar (REQ-TRI-28), from [`Mailbox::unread_counts`].
