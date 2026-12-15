@@ -75,7 +75,8 @@ Fini.app/Contents/
 1. Download the zip from the release, unzip it, and move `Fini.app` to `/Applications`.
 2. **Once:** copy the Google client file to Fini's support folder. The repository is public,
    so the file is never built into the app:
-   `mkdir -p ~/Library/Application\ Support/Fini && cp config/google-client.json ~/Library/Application\ Support/Fini/`
+   `mkdir -p ~/Library/Application\ Support/Fini && cp <your Fini checkout>/config/google-client.json ~/Library/Application\ Support/Fini/`
+   (the file is git-ignored, so only the checkout it was saved in has it).
 3. Open Fini and add your accounts.
 
 ## Local builds
