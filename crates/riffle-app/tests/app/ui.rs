@@ -863,3 +863,18 @@ fn row_menu_capture_scene_draws_headless(cx: &mut TestAppContext) {
     let h = view.read_with(vcx, |v, _| v.model.row_menu.as_ref().and_then(|m| m.highlight));
     assert!(h.is_some(), "Done highlighted");
 }
+
+/// menu-bar-app-file-edit-view (D152): Riffle › Services reaches AppKit as
+/// the system Services submenu, not a plain item titled "Services ▸".
+#[gpui::test]
+fn riffle_menu_services_is_the_system_submenu(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open(cx, fixture::demo());
+    view.update_in(vcx, |v, window, cx| v.after_change(window, cx));
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let menus = cx.get_menus().unwrap();
+        let app = menus.iter().find(|m| m.name.as_ref() == "Riffle").expect("Riffle menu");
+        assert!(app.items.iter().any(|i| matches!(i, gpui::OwnedMenuItem::SystemMenu(m) if m.name.as_ref() == "Services")), "Services is AppKit's submenu");
+        assert!(!app.items.iter().any(|i| matches!(i, gpui::OwnedMenuItem::Action { name, .. } if name.contains('▸'))), "no item carries a ▸ in its title");
+    });
+}

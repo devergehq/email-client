@@ -398,3 +398,58 @@ fn usr_16_standard_edit_and_window_items_present_with_shortcuts_and_working() {
     let find = menus.iter().find(|x| x.title == "Edit").unwrap().find("Find in Message…").unwrap().clone();
     assert!(find.enabled, "Find in Message enabled in the reader");
 }
+
+/// The menu-bar frames (menu-bar-app-file-edit-view and
+/// menu-bar-go-message-mailbox-window-help, D152), transcribed row by row.
+/// A frame row drawn once per submenu child ("Find" ×4) is one submenu here.
+/// Rows the app leaves out on purpose are marked: `-` hidden until the
+/// feature ships (11), `~` drawn by AppKit, not by Riffle. `+` is a row the
+/// app keeps that the frame lacks (REQ-USR-20's Phone help, a tested M1
+/// requirement).
+const MENU_BAR_FRAMES: &[(&str, &[&str])] = &[
+    ("Riffle", &["About Riffle", "Check for Updates…", "Settings…", "Accounts…", "Make Riffle the Default Mail App", "Pause Agents / Resume Agents", "Services", "Hide Riffle", "Hide Others", "Show All", "Quit Riffle", "Quit and Keep Windows"]),
+    ("File", &["New Message", "New Viewer Window", "Open Thread in New Window", "Open in Window (pop out draft)", "Close Window", "Close All", "Save Draft", "Discard Draft", "Attach Files…", "Save Attachments…", "Quick Look Attachments", "Save As… (.eml or PDF)", "Add Account…", "Page Setup…", "Print…"]),
+    ("Edit", &["Undo", "Redo", "Cut", "Copy", "Paste", "Paste and Match Style", "Delete", "Select All", "Find", "Spelling"]),
+    ("View", &["Show Sidebar / Hide Sidebar", "Reader", "Show Shortcut Bar / Hide Shortcut Bar", "Density", "Appearance", "Show Metadata Panel", "All Headers", "Raw Source", "Load Remote Content", "Show Original Colours / Adapt Colours", "Expand All Messages", "Collapse All Messages", "Make Text Bigger", "Make Text Smaller", "Actual Size", "Enter Full Screen / Exit Full Screen"]),
+    ("Go", &["Command Palette…", "Inbox", "Other", "Notifications", "Marketing", "Screener", "Possibly Critical", "Starred", "-Snoozed", "Muted", "Screened Out", "Drafts", "Sent", "Outbox", "Done — All Mail", "Agent Drafts", "Attachments", "Go to Label or View…", "All Accounts", "Account", "Next Account", "Previous Account", "Back", "Forward", "Next Thread", "Previous Thread", "Next Message in Thread", "Previous Message in Thread", "Open Thread", "Back to List", "Next Split", "Previous Split", "Focus Next Pane", "Focus Previous Pane", "First Thread", "Last Thread"]),
+    ("Mailbox", &["Sync All Accounts", "Sync Account", "Go Offline / Go Online", "Mark All as Read in View", "Mark All in View Done…", "New Saved Search…", "Edit Saved Searches…", "Rules…", "Empty Trash", "Empty Spam", "Account", "Sync Status…"]),
+    ("Message", &["Send", "Send and Done", "-Send Later…", "Reply", "Reply All", "Forward", "Forward as Attachment", "-Redirect…", "Choose From Address…", "Show Cc Field", "Show Bcc Field", "Done", "Move to Inbox", "Star / Unstar", "Mark as Read / Mark as Unread", "Mute Thread / Unmute Thread", "-Snooze…", "Label…", "Move to…", "Classify", "Screener", "Mark as Spam", "Move to Trash", "Unsubscribe…", "Create Rule from Message…", "Approve Agent Draft (open in compose)", "Edit Agent Draft", "Discard Agent Draft", "Reject Agent Draft with Reason…", "Copy Message-ID", "Copy Link to Message (Gmail web)", "Open in Gmail"]),
+    ("Format", &["Bold", "Italic", "Insert Link…", "Quote Level", "Plain Text Only", "Show HTML Preview"]),
+    ("Window", &["Minimize", "Minimize All", "Zoom", "~Fill / Centre / Move & Resize", "Message Viewer", "Agent Activity", "Agent Drafts Review", "Sync Activity", "Bring All to Front", "~open windows list"]),
+    ("Help", &["~Search", "Riffle Help", "Keyboard Shortcuts", "Connect an Agent (MCP Guide)", "What's New in Riffle", "+Use Riffle with Your Phone", "Report an Issue…", "Export Diagnostics…"]),
+];
+
+#[test]
+fn menu_bar_follows_the_menu_bar_frames() {
+    let d = Dynamic { undo_title: "Undo".into(), ..Default::default() };
+    let built = menus::build(&base_state(), &d, &mac());
+    // Services is the system's submenu (app.rs matches the exact title).
+    assert!(built[0].items.iter().any(|n| matches!(n, menus::Node::Submenu { title, .. } if title == "Services")), "Services is a submenu");
+    assert_eq!(built.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), MENU_BAR_FRAMES.iter().map(|(t, _)| *t).collect::<Vec<_>>(), "top level, in the frames' order");
+    for (title, rows) in MENU_BAR_FRAMES {
+        let menu = built.iter().find(|m| m.title == *title).unwrap();
+        let got: Vec<String> = menu
+            .items
+            .iter()
+            .filter_map(|n| match n {
+                menus::Node::Item(i) => Some(i.title.clone()),
+                menus::Node::Submenu { title, .. } => Some(title.clone()),
+                menus::Node::Separator => None,
+            })
+            .collect();
+        let want: Vec<&str> = rows.iter().filter(|r| !r.starts_with('-') && !r.starts_with('~')).map(|r| r.trim_start_matches('+')).collect();
+        assert_eq!(got.len(), want.len(), "{title}: {got:?}");
+        for (g, w) in got.iter().zip(&want) {
+            // A two-state row ("Star / Unstar") shows one of its states.
+            assert!(g == w || w.split(" / ").any(|p| p == g), "{title}: built {g:?}, frame {w:?}");
+        }
+    }
+    let hint = |menu: &str, cmd: &str| item(&built, menu, cmd).display_title();
+    assert_eq!(hint("Edit", "riffle.trash"), "Delete\t⌫", "the frame's Delete shows ⌫, not #");
+    assert_eq!(hint("Message", "riffle.agent_draft.discard"), "Discard Agent Draft\t⌫ / #");
+    assert_eq!(hint("Go", "riffle.go_to.inbox"), "Inbox\tG I");
+    // A user who rebinds Delete's keys gets the keymap's key back.
+    let km = user_km(r##"[{"context":"List","bindings":{"delete":null,"x":"riffle.trash"}},{"context":"Mail","bindings":{"#":null}}]"##);
+    let rebound = menus::build(&base_state(), &d, &km);
+    assert_eq!(item(&rebound, "Edit", "riffle.trash").display_title(), "Delete\tX");
+}

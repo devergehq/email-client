@@ -144,6 +144,16 @@ fn hint_for(keymap: &Keymap, cmd: &str) -> Option<String> {
     keymap.key_hint(cmd).map(|k| k.display(keymap.platform))
 }
 
+/// A menu-bar row's hint (D152): the keys 11's Key cell lists that the
+/// keymap still binds to the command, in the cell's order and joined as the
+/// menu-bar frame draws them ("⌫ / #"). A user who rebinds the command gets
+/// the keymap's key instead.
+fn item_hint(keymap: &Keymap, cmd: &str, key_cell: &str) -> Option<String> {
+    let bound: Vec<String> = keymap.bindings_for(cmd).into_iter().filter(|b| !b.keys.is_modifier_shortcut()).map(|b| b.keys.display(keymap.platform)).collect();
+    let listed: Vec<String> = key_cell.split(" / ").map(|k| k.trim().trim_matches('`').to_string()).filter(|k| bound.contains(k)).collect();
+    if listed.is_empty() { hint_for(keymap, cmd) } else { Some(listed.join(" / ")) }
+}
+
 /// 11's ⌘-shortcut cell ("⌥⇧⌘V", "⌘X") as a key sequence; `None` for an
 /// empty cell, "system" or anything that is not one modifier chord.
 fn system_shortcut(cell: &str) -> Option<KeySeq> {
@@ -183,7 +193,7 @@ fn item_for(si: &SpecItem, title: String, enabled: bool, keymap: &Keymap) -> Bui
     };
     BuiltItem {
         title,
-        hint: cmd.as_deref().and_then(|c| hint_for(keymap, c)),
+        hint: cmd.as_deref().and_then(|c| item_hint(keymap, c, &si.key_cell)),
         command: cmd,
         arg: None,
         key_equivalent,
@@ -269,6 +279,13 @@ pub fn build(state: &MenuState, d: &Dynamic, keymap: &Keymap) -> Vec<BuiltMenu> 
         if si.command.as_deref().is_some_and(|c| UNSHIPPED.contains(&c)) || matches!(si.cond, Ok(Cond::Hidden)) {
             continue;
         }
+        // "Services ▸": a system submenu with nothing after the arrow. It
+        // must be titled "Services" for app.rs to hand it to AppKit; before
+        // D152 it fell through as a plain item called "Services ▸".
+        if let Some(prefix) = si.item.strip_suffix(" ▸").filter(|_| si.system && si.command.is_none()) {
+            menu.items.push(Node::Submenu { title: prefix.trim().to_string(), items: vec![] });
+            continue;
+        }
         if let Some((prefix, rest)) = si.item.split_once(" ▸ ") {
             let prefix = prefix.trim().to_string();
             let rest = rest.trim();
@@ -324,7 +341,9 @@ pub fn build(state: &MenuState, d: &Dynamic, keymap: &Keymap) -> Vec<BuiltMenu> 
         let title = if si.command.as_deref() == Some("riffle.undo") {
             d.undo_title.clone()
         } else {
-            dynamic_title(&clean_item(&si.item), si.command.as_deref(), d)
+            // The menu-bar frames keep a title's parenthetical ("Save As…
+            // (.eml or PDF)"), so only context menus drop it (D152).
+            dynamic_title(si.item.replace('*', "").trim(), si.command.as_deref(), d)
         };
         let mut it = item_for(si, title, enabled, keymap);
         if si.command.as_deref() == Some("riffle.compose.plain_text") {
