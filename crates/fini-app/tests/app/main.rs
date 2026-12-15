@@ -4,6 +4,7 @@
 //! load (inbox.rs, search.rs) stay separate binaries.
 
 mod accounts;
+mod activity;
 mod attachments;
 mod compose;
 mod design_conformance;

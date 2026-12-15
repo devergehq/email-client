@@ -31,6 +31,9 @@ bytes = { version = "1", optional = true }
 
 [dev-dependencies]
 async-trait = "0.1"
+# The activity ring's cross-crate test: fini-gmail's events reach the log and the window.
+fini-platform = { path = "../fini-platform" }
+tempfile = "3"
 fini-gmail = { path = ".", features = ["test-support"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 
