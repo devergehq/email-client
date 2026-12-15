@@ -44,6 +44,10 @@ provisioning profiles without creating anything.
 2. `git tag v0.1.0 && git push origin v0.1.0`. The tag must equal the Cargo version.
    `v0.x` and hyphenated tags publish as pre-releases.
 
+Each merge to master also runs the `warm` job, a release-profile build that saves the
+cargo cache a tag restores. Tags cannot share caches with each other, only with master, so
+without it every release compiled every dependency from scratch (about 11 minutes).
+
 The workflow then:
 
 1. builds with `FINI_TEAM_ID` and `FINI_UPDATE_CHANNEL=stable` compiled in;
