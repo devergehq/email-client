@@ -1269,6 +1269,12 @@ impl WindowModel {
                 let mut s = self.shared.borrow_mut();
                 s.mailbox.agents_paused = !s.mailbox.agents_paused;
             }
+            // Sync all accounts now (Retry on the offline card, D149).
+            "riffle.sync_now" => {
+                if let Some(h) = crate::integration::runtime::hub() {
+                    h.request(crate::integration::engine::Cmd::PollNow);
+                }
+            }
             "riffle.toggle_offline" => {
                 let mut s = self.shared.borrow_mut();
                 let on = s.mailbox.online;
@@ -2009,4 +2015,144 @@ pub fn hint_label(cmd: &str) -> String {
 pub fn short_title(cmd: &str) -> String {
     let t = commands::title(cmd);
     t.split(" / ").next().unwrap_or(&t).trim_end_matches('…').to_string()
+}
+/// What the empty list says, as the frame window-empty-loading-offline-states
+/// draws it (D149): a small capitalised eyebrow, an icon, a title, one
+/// sentence and up to two buttons. 03's lines (REQ-WIN-19) sit under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmptyCard {
+    pub kind: EmptyKind,
+    pub eyebrow: String,
+    pub title: String,
+    pub body: String,
+    /// (label, key from the live keymap, command, argument); the first is
+    /// the primary action.
+    pub actions: Vec<(String, String, String, Option<String>)>,
+    /// 03's per-account sync and health lines.
+    pub footer: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyKind {
+    Clear,
+    Loading,
+    Offline,
+    AuthExpired,
+}
+
+fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn provider_name(p: riffle_core::account::ProviderKind) -> &'static str {
+    use riffle_core::account::ProviderKind::*;
+    match p {
+        Gmail => "Google",
+        Microsoft => "Microsoft",
+        Imap | Jmap => "The server",
+    }
+}
+
+impl WindowModel {
+    /// The key the live keymap binds to `cmd`, for a button's hint.
+    fn key_for(&self, cmd: &str) -> String {
+        let s = self.shared.borrow();
+        s.keymap
+            .bindings_for(cmd)
+            .into_iter()
+            .find(|b| b.keys.is_chord() || !b.keys.is_modifier_shortcut())
+            .or_else(|| s.keymap.bindings_for(cmd).into_iter().next())
+            .map(|b| b.keys.display(s.keymap.platform))
+            .unwrap_or_default()
+    }
+
+    /// The empty list as a card (D149), or none when the view has rows.
+    /// An account that needs signing in again comes first, then a first
+    /// sync still running, then being offline; otherwise the view is clear.
+    pub fn empty_card(&self) -> Option<EmptyCard> {
+        let lines = self.empty_state()?;
+        let footer: Vec<String> = lines.iter().skip(2).filter(|l| !l.contains(" has ")).cloned().collect();
+        let pointer = lines.iter().skip(2).find(|l| l.contains(" has ")).cloned();
+        let s = self.shared.borrow();
+        let in_view: Vec<_> = s.mailbox.accounts.iter().filter(|a| self.filter.is_empty() || self.filter.contains(a.id())).collect();
+        let n = in_view.len();
+        if let Some(a) = in_view.iter().find(|a| a.needs_reauth()) {
+            let (id, name, email, provider) = (a.id().to_string(), a.account.display_name.clone(), a.account.email.clone(), a.account.provider);
+            drop(s);
+            let name = if name.is_empty() { email.clone() } else { name };
+            return Some(EmptyCard {
+                kind: EmptyKind::AuthExpired,
+                eyebrow: "AUTH EXPIRED".into(),
+                title: format!("{name} account needs you"),
+                body: format!("{} needs you to sign in again for {email}. Mail is not syncing.", provider_name(provider)),
+                actions: vec![
+                    ("Sign in again".into(), "⏎".into(), "riffle.reauth_account".into(), None),
+                    ("Remove".into(), String::new(), "riffle.account.remove".into(), Some(id)),
+                ],
+                footer,
+            });
+        }
+        if let Some((name, done, total)) = in_view.iter().find_map(|a| match a.health {
+            Health::FirstSync { done, total } => Some((a.account.display_name.clone(), done, total)),
+            _ => None,
+        }) {
+            return Some(EmptyCard {
+                kind: EmptyKind::Loading,
+                eyebrow: "LOADING".into(),
+                title: format!("Syncing {name}…"),
+                body: format!("Fetching {} of {} messages. You can triage what has already arrived.", thousands(done), thousands(total)),
+                actions: vec![],
+                footer,
+            });
+        }
+        if !s.mailbox.online {
+            let q = s.mailbox.queue.len();
+            drop(s);
+            let body = match q {
+                0 => "Reading and triage keep working. Changes will sync when you reconnect.".to_string(),
+                1 => "Reading and triage keep working. 1 change will sync when you reconnect.".to_string(),
+                q => format!("Reading and triage keep working. {q} changes will sync when you reconnect."),
+            };
+            return Some(EmptyCard {
+                kind: EmptyKind::Offline,
+                eyebrow: "OFFLINE".into(),
+                title: "You're offline".into(),
+                body,
+                actions: vec![("Retry".into(), self.key_for("riffle.sync_now"), "riffle.sync_now".into(), None)],
+                footer,
+            });
+        }
+        drop(s);
+        let inbox = self.view.is_inbox_view();
+        let across = format!("across {n} account{}", if n == 1 { "" } else { "s" });
+        let mut body = if inbox { format!("Nothing {} {across}.", self.view.title().to_lowercase()) } else { format!("Nothing in {} {across}.", self.view.title()) };
+        let mut actions = vec![];
+        if let Some(p) = pointer {
+            // "Other has 23 · G O": the next inbox view with mail.
+            let (what, key) = p.split_once(" · ").unwrap_or((p.as_str(), ""));
+            if let Some((view, count)) = what.split_once(" has ") {
+                body.push_str(&format!(" {count} in {view}."));
+                let v = [View::Important, View::Other, View::Screener].into_iter().find(|v| v.title() == view);
+                if let Some(cmd) = v.and_then(|v| v.go_to_command()) {
+                    actions.push((format!("Open {view}"), key.to_string(), cmd.to_string(), None));
+                }
+            }
+        }
+        Some(EmptyCard {
+            kind: EmptyKind::Clear,
+            eyebrow: if inbox { "INBOX ZERO".into() } else { self.view.title().to_uppercase() },
+            title: if inbox { "All clear.".into() } else { "Nothing here".into() },
+            body,
+            actions,
+            footer,
+        })
+    }
 }

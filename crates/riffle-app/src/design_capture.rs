@@ -390,6 +390,49 @@ pub fn settings_pane(s: &mut crate::settings::Settings, id: &str) {
     }
 }
 
+/// window-empty-loading-offline-states (D149): Important emptied (Critical
+/// too, so no band), then the state the panel shows: `clear`, `loading`
+/// (Deverge's first sync), `offline` (six changes queued) or `auth`
+/// (Client's sign-in expired, filtered to Client).
+pub fn empty_list(model: &mut WindowModel, state: &str) {
+    use crate::state::mailbox::{Health, View};
+    let gone: std::collections::BTreeSet<_> = model.rows().into_iter().map(|r| r.thread).collect();
+    let mut s = model.shared.borrow_mut();
+    s.mailbox.threads.retain(|t| !gone.contains(&t.id));
+    s.mailbox.touch();
+    let id_of = |s: &crate::views::main::model::Shared, short: &str| s.mailbox.accounts.iter().find(|a| a.short_label == short || a.account.display_name == short).map(|a| a.id().clone());
+    match state {
+        "loading" => {
+            if let Some(a) = s.mailbox.accounts.iter_mut().find(|a| a.account.display_name == "Deverge") {
+                a.health = Health::FirstSync { done: 1204, total: 3880 };
+            }
+        }
+        "offline" => {
+            s.mailbox.online = false;
+            if let Some(a) = id_of(&s, "Deverge") {
+                for i in 0..6 {
+                    let d = riffle_core::triage::LabelDelta { message: riffle_core::ids::MessageId::new(format!("queued-{i}")), add: Default::default(), remove: Default::default() };
+                    s.mailbox.queue.push((a.clone(), d));
+                }
+            }
+        }
+        "auth" => {
+            if let Some(a) = s.mailbox.accounts.iter_mut().find(|a| a.account.display_name == "Client") {
+                a.health = Health::AuthExpired;
+            }
+            if let Some(a) = id_of(&s, "Client") {
+                drop(s);
+                model.filter = vec![a];
+                model.view = View::Important;
+                return;
+            }
+        }
+        _ => {}
+    }
+    drop(s);
+    model.view = View::Important;
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     if req.scene == "settings" || req.scene.starts_with("settings-") {
@@ -424,6 +467,9 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     }
     if req.scene == "search" {
         search_results(&mut model);
+    }
+    if let Some(state) = req.scene.strip_prefix("empty-") {
+        empty_list(&mut model, state);
     }
     if req.scene == "reply" {
         open_reply(&mut model);

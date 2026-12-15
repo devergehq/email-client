@@ -707,12 +707,8 @@ impl MainView {
             return e;
         }
         let m = &self.model;
-        if let Some(lines) = m.empty_state() {
-            let mut d = div().id("empty-state").debug_selector(|| "empty-state".into()).role(Role::Group).aria_label(lines.join(", ")).p(px(SPACING[6])).flex().flex_col().gap(px(SPACING[2]));
-            for (i, l) in lines.into_iter().enumerate() {
-                d = d.child(label(t, l, if i == 0 { "text.primary" } else { "text.secondary" }, if i == 0 { "font.ui.emphasis" } else { "font.ui" }));
-            }
-            return d.into_any_element();
+        if let (Some(lines), Some(card)) = (m.empty_state(), m.empty_card()) {
+            return self.empty_card(t, lines, card, cx);
         }
         let rows = m.rows();
         let n = rows.len();
@@ -947,6 +943,75 @@ impl MainView {
             );
         }
         card.into_any_element()
+    }
+
+    /// The empty list as the frame window-empty-loading-offline-states draws
+    /// it (D149): centred eyebrow, icon, title, sentence and buttons, with
+    /// 03's sync lines (REQ-WIN-19) quiet underneath.
+    fn empty_card(&self, t: &Theme, lines: Vec<String>, card: crate::views::main::model::EmptyCard, cx: &mut Context<Self>) -> AnyElement {
+        use crate::views::main::model::EmptyKind;
+        let (icon, color) = match card.kind {
+            EmptyKind::Clear => ("circle-check", h(t, "success.text")),
+            EmptyKind::Loading => ("loader", h(t, "text.secondary")),
+            EmptyKind::Offline => ("wifi-off", h(t, "warning.text")),
+            EmptyKind::AuthExpired => ("key-round", h(t, "critical.text")),
+        };
+        let mono = t.font("font.mono").family;
+        let mut buttons = div().flex().gap(px(8.)).justify_center().pt(px(6.));
+        for (k, (text, key, cmd, arg)) in card.actions.into_iter().enumerate() {
+            let primary = k == 0 && card.kind == EmptyKind::AuthExpired;
+            let (bg, fg) = if primary { (t.accent_hsla(AccentRole::DefaultButton), h(t, "accent.on")) } else { (h(t, "bg.row.hover"), h(t, "text.primary")) };
+            buttons = buttons.child(
+                div()
+                    .id(("empty-action", k))
+                    .debug_selector(move || format!("empty-action-{k}"))
+                    .role(Role::Button)
+                    .aria_label(text.clone())
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(px(5.))
+                    .bg(bg)
+                    .child(txt(t, text, 12.0, 600.0, fg))
+                    .when(!key.is_empty(), |d| d.child(div().font_family(mono.clone()).text_size(px(10.)).text_color(fg.opacity(0.6)).child(key)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run(&cmd, arg.as_deref(), window, cx);
+                    })),
+            );
+        }
+        let footer = card.footer.join(" · ");
+        div()
+            .id("empty-state")
+            .debug_selector(|| "empty-state".into())
+            .role(Role::Group)
+            .aria_label(lines.join(", "))
+            .size_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(32.))
+            .child(
+                div()
+                    .debug_selector(|| "empty-card".into())
+                    .max_w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(txt(t, card.eyebrow, 11.0, 600.0, h(t, "text.secondary")))
+                    .child(crate::icons::icon(icon, 30.0, color))
+                    .child(txt(t, card.title, 17.0, 600.0, h(t, "text.primary")))
+                    .child(div().text_center().child(txt(t, card.body, 13.0, 400.0, h(t, "text.secondary")).line_height(px(20.))))
+                    .child(buttons)
+                    .when(!footer.is_empty(), |d| d.child(div().pt(px(14.)).text_center().child(txt(t, footer, 11.0, 400.0, h(t, "text.tertiary"))))),
+            )
+            .into_any_element()
     }
 
     /// The line under the list: the inbox split and the count in view.
