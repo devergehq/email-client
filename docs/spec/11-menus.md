@@ -329,25 +329,28 @@ Context menus contain only actions that apply to the clicked object, grouped as 
 
 ### Message row (list)
 
+The order follows the design frame Context Menus — Message Row (D150): open first, then triage, reply, the sender and message details, and the destructive pair last.
+
 | Item | Command | Key | Notes |
 |---|---|---|---|
+| Open | `riffle.open` | `⏎` | *single* only |
 | Open in New Window | `riffle.open_in_window` | `⌥⏎` | *single* only |
-| — | | | |
-| Reply / Reply All / Forward | `riffle.reply` / `reply_all` / `forward` | `R` / `A` / `F` | *single* only |
 | — | | | |
 | Done | `riffle.done` | `E` | label reads "Done (n)" for multi-selection |
 | Star / Unstar | `riffle.star` | `S` | |
 | Mark as Read / Unread | `riffle.toggle_read` | `⇧U` | |
 | Mute | `riffle.mute` | `⇧M` | |
-| — | | | |
-| Label ▸ (recent five labels, then "Other…") | `riffle.label` | `L` | |
 | Move to ▸ (recent five, then "Other…") | `riffle.move` | `V` | |
-| Classify ▸ Critical / Important / Notifications / Marketing | `riffle.classify.*` | `⇧C 1` … `⇧C 4` | |
+| Label ▸ (recent five labels, then "Other…") | `riffle.label` | `L` | |
 | — | | | |
+| Reply / Reply All / Forward | `riffle.reply` / `reply_all` / `forward` | `R` / `A` / `F` | *single* only |
+| — | | | |
+| Classify ▸ Critical / Important / Notifications / Marketing | `riffle.classify.*` | `⇧C 1` … `⇧C 4` | |
 | From *sender* ▸ Show All from Sender, Allow Sender…, Screen Out Sender, Create Rule… | `riffle.search` (prefilled), `riffle.screener.allow`, `riffle.screener.block`, `riffle.rule_from_message` † | —, `Y`, `N`, — | Allow and Screen Out only when the sender waits in the Screener |
-| Copy Sender Address | `riffle.copy_sender` † | | |
-| Copy Message-ID | `riffle.copy_message_id` | | *single* |
 | Show Metadata | `riffle.view.metadata` | `H` | *single* |
+| Copy Message Link | `riffle.copy_gmail_link` | `⌥⌘L` | *single* |
+| Copy Message-ID | `riffle.copy_message_id` | | *single* |
+| Copy Sender Address | `riffle.copy_sender` † | | |
 | — | | | |
 | Mark as Spam | `riffle.spam` | `!` | |
 | Move to Trash | `riffle.trash` | `#` | destructive, last |

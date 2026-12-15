@@ -394,6 +394,21 @@ pub struct ContextItem {
     pub title: String,
     pub command: Option<String>,
     pub hint: Option<String>,
+    /// Items of a ▸ submenu (Classify, From Sender); empty for a plain item.
+    pub submenu: Vec<ContextItem>,
+}
+
+impl ContextItem {
+    fn new(title: impl Into<String>, command: Option<String>, hint: Option<String>) -> Self {
+        ContextItem { title: title.into(), command, hint, submenu: vec![] }
+    }
+}
+
+/// A context menu's hint: the single key as 11's table shows it (`S`, `E`),
+/// else the modifier shortcut (`⌥⏎`, `⌥⌘L`) when the command has no single
+/// key (D150).
+fn row_hint(keymap: &Keymap, cmd: &str) -> Option<String> {
+    hint_for(keymap, cmd).or_else(|| keymap.modifier_shortcut(cmd).map(|k| k.display(keymap.platform)))
 }
 
 /// The message-row context menu (11, REQ-MNU-10) for a selection of `count`.
@@ -414,7 +429,7 @@ pub fn message_row_menu(keymap: &Keymap, count: usize, screener_sender: bool) ->
         let cmds = crate::spec::code_spans(&r[1]);
         if item.starts_with("Reply / Reply All / Forward") {
             for (t, c) in [("Reply", "riffle.reply"), ("Reply All", "riffle.reply_all"), ("Forward", "riffle.forward")] {
-                out.push(Some(ContextItem { title: t.into(), command: Some(c.into()), hint: hint_for(keymap, c) }));
+                out.push(Some(ContextItem::new(t, Some(c.into()), row_hint(keymap, c))));
             }
             continue;
         }
@@ -424,18 +439,30 @@ pub fn message_row_menu(keymap: &Keymap, count: usize, screener_sender: bool) ->
                 v.insert(1, ("Allow Sender…", "riffle.screener.allow"));
                 v.insert(2, ("Screen Out Sender", "riffle.screener.block"));
             }
-            for (t, c) in v {
-                out.push(Some(ContextItem { title: format!("From Sender › {t}"), command: Some(c.into()), hint: hint_for(keymap, c) }));
-            }
+            let sub = v.into_iter().map(|(t, c)| ContextItem::new(t, Some(c.into()), row_hint(keymap, c))).collect();
+            out.push(Some(ContextItem { submenu: sub, ..ContextItem::new("From Sender", None, None) }));
+            continue;
+        }
+        if item.starts_with("Classify ▸") {
+            let sub = [("Critical", "riffle.classify.critical"), ("Important", "riffle.classify.important"), ("Notifications", "riffle.classify.notification"), ("Marketing", "riffle.classify.marketing")]
+                .into_iter()
+                .map(|(t, c)| ContextItem::new(t, Some(c.into()), row_hint(keymap, c)))
+                .collect();
+            out.push(Some(ContextItem { submenu: sub, ..ContextItem::new("Classify", None, None) }));
             continue;
         }
         let cmd = cmds.first().cloned();
+        let picker = item.contains(" ▸");
         let mut title = clean_item(item.split(" ▸").next().unwrap_or(item));
+        // Move to and Label open their pickers: "…", as the frame's "Label…".
+        if picker {
+            title.push('…');
+        }
         if cmd.as_deref() == Some("riffle.done") && count > 1 {
             title = format!("Done ({count})");
         }
-        let hint = cmd.as_deref().and_then(|c| if c.contains('*') { None } else { hint_for(keymap, c) });
-        out.push(Some(ContextItem { title, command: cmd.filter(|c| !c.contains('*')), hint }));
+        let hint = cmd.as_deref().and_then(|c| if c.contains('*') { None } else { row_hint(keymap, c) });
+        out.push(Some(ContextItem::new(title, cmd.filter(|c| !c.contains('*')), hint)));
     }
     out
 }
