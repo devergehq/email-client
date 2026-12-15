@@ -18,9 +18,9 @@ Related: triage semantics in `03-inbox-triage.md` (TRI), compose behaviour in `0
 
 ## Model
 
-**Commands.** Every user action is a named command (`riffle.done`, `riffle.reply_all`, `riffle.go_to.inbox`). Menus (MNU), the palette, toolbar buttons, the keymap and the `core` actions all refer to the same command names. A command has a title, aliases (search synonyms), a category, and an *enabled-when* predicate. A key whose command is not enabled does nothing and is not passed to any other binding.
+**Commands.** Every user action is a named command (`fini.done`, `fini.reply_all`, `fini.go_to.inbox`). Menus (MNU), the palette, toolbar buttons, the keymap and the `core` actions all refer to the same command names. A command has a title, aliases (search synonyms), a category, and an *enabled-when* predicate. A key whose command is not enabled does nothing and is not passed to any other binding.
 
-**Contexts and fallback.** A binding applies in one context. Contexts form a tree. When a key is pressed, Riffle looks for a binding in the focused context, then in its parent, and so on up to `Global`; the first match wins. **An unbound key in an inner context therefore falls back to its parent** (for example, `J` in `Screener` is List's Next thread). One exception overrides the walk: a binding with no `Cmd`/`Ctrl`/`Alt` modifier that types a character (letters, digits, `#`, `!`, `?`, `/`, `;`, `:`, `Space`, with or without `Shift`) is never resolved while a text context (`T` below) has focus, even through fallback, so typing an `e` in a reply never marks anything done.
+**Contexts and fallback.** A binding applies in one context. Contexts form a tree. When a key is pressed, Fini looks for a binding in the focused context, then in its parent, and so on up to `Global`; the first match wins. **An unbound key in an inner context therefore falls back to its parent** (for example, `J` in `Screener` is List's Next thread). One exception overrides the walk: a binding with no `Cmd`/`Ctrl`/`Alt` modifier that types a character (letters, digits, `#`, `!`, `?`, `/`, `;`, `:`, `Space`, with or without `Shift`) is never resolved while a text context (`T` below) has focus, even through fallback, so typing an `e` in a reply never marks anything done.
 
 <!-- contexts:begin -->
 | Context | Parent | Text | Active when |
@@ -45,191 +45,191 @@ Related: triage semantics in `03-inbox-triage.md` (TRI), compose behaviour in `0
 | `Overlay` | `Global` | no | the shortcut overlay is open |
 <!-- contexts:end -->
 
-An inline composer sits inside the reader on screen, but in the keymap its parent is `Global`, not `Reader`. Riffle implements this with a `!Compose` predicate on every `Mail`, `List` and `Reader` binding, so `Cmd-P` (Print) or `Cmd-Shift-I` (Load images) never reach the thread from inside a reply.
+An inline composer sits inside the reader on screen, but in the keymap its parent is `Global`, not `Reader`. Fini implements this with a `!Compose` predicate on every `Mail`, `List` and `Reader` binding, so `Cmd-P` (Print) or `Cmd-Shift-I` (Load images) never reach the thread from inside a reply.
 
 **Notation.** The binding table uses GPUI keystroke syntax, the same as `keymap.json`: `cmd`, `alt` (⌥ Option), `ctrl`, `shift`; `g i` is a chord (press `G`, release, then `I`); `cmd-[1-9]` stands for nine rows. Character keys (`#`, `!`, `?`, `/`, `;`, `:`) bind by the character produced, not the physical key (REQ-KEY-18). In prose, `Cmd-Shift-Z` and `⇧⌘Z` mean the same thing.
 
-## Default binding table (`riffle` preset)
+## Default binding table (`fini` preset)
 
-One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mechanical translation (`cmd`→`ctrl`, `alt`→`alt`, no modifier unchanged); `×` an explicit exception, explained under *Windows mapping*. `—` means no default binding on that platform. **Source:** SH Superhuman, AM Apple Mail, MS Mimestream, VIS VISION.md, macOS system or Cocoa standard, Win Windows convention, New Riffle's own, D*n* a decision in `decisions.md`.
+One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mechanical translation (`cmd`→`ctrl`, `alt`→`alt`, no modifier unchanged); `×` an explicit exception, explained under *Windows mapping*. `—` means no default binding on that platform. **Source:** SH Superhuman, AM Apple Mail, MS Mimestream, VIS VISION.md, macOS system or Cocoa standard, Win Windows convention, New Fini's own, D*n* a decision in `decisions.md`.
 
 <!-- keymap:begin -->
 | Context | Command | Action | macOS | Windows | W | Source |
 |---|---|---|---|---|---|---|
-| Global | `riffle.palette` | Command palette | `cmd-k` | `ctrl-k` | = | SH, Linear |
-| Global | `riffle.compose` | New message | `cmd-n` | `ctrl-n` | = | AM, macOS |
-| Global | `riffle.reply` | Reply | `cmd-r` | `ctrl-r` | = | AM |
-| Global | `riffle.reply_all` | Reply all | `cmd-shift-r` | `ctrl-shift-r` | = | AM |
-| Global | `riffle.forward` | Forward | `cmd-shift-f` | `ctrl-shift-f` | = | AM |
-| Global | `riffle.undo` | Undo last action (one stack: triage, send, discard) | `cmd-z` | `ctrl-z` | = | macOS |
-| Global | `riffle.redo` | Redo | `cmd-shift-z` | `ctrl-shift-z` | = | macOS |
-| Global | `riffle.redo` | Redo (Windows convention) | — | `ctrl-y` | × | Win |
-| Global | `riffle.search` | Focus search | `cmd-alt-f` | `ctrl-e` | × | AM; Outlook |
-| Global | `riffle.view.raw_source` | Raw source | `cmd-alt-u` | `ctrl-u` | × | AM; browser view-source |
-| Global | `riffle.view.sidebar` | Show / hide sidebar | `ctrl-cmd-s` | `ctrl-shift-e` | × | macOS; D78 |
+| Global | `fini.palette` | Command palette | `cmd-k` | `ctrl-k` | = | SH, Linear |
+| Global | `fini.compose` | New message | `cmd-n` | `ctrl-n` | = | AM, macOS |
+| Global | `fini.reply` | Reply | `cmd-r` | `ctrl-r` | = | AM |
+| Global | `fini.reply_all` | Reply all | `cmd-shift-r` | `ctrl-shift-r` | = | AM |
+| Global | `fini.forward` | Forward | `cmd-shift-f` | `ctrl-shift-f` | = | AM |
+| Global | `fini.undo` | Undo last action (one stack: triage, send, discard) | `cmd-z` | `ctrl-z` | = | macOS |
+| Global | `fini.redo` | Redo | `cmd-shift-z` | `ctrl-shift-z` | = | macOS |
+| Global | `fini.redo` | Redo (Windows convention) | — | `ctrl-y` | × | Win |
+| Global | `fini.search` | Focus search | `cmd-alt-f` | `ctrl-e` | × | AM; Outlook |
+| Global | `fini.view.raw_source` | Raw source | `cmd-alt-u` | `ctrl-u` | × | AM; browser view-source |
+| Global | `fini.view.sidebar` | Show / hide sidebar | `ctrl-cmd-s` | `ctrl-shift-e` | × | macOS; D78 |
 | Global | `window.full_screen` | Enter / exit full screen | `ctrl-cmd-f` | `f11` | × | macOS; Win |
-| Global | `riffle.view.zoom_in` | Make text bigger | `cmd-=` | `ctrl-=` | = | macOS |
-| Global | `riffle.view.zoom_out` | Make text smaller | `cmd--` | `ctrl--` | = | macOS |
-| Global | `riffle.view.zoom_reset` | Actual size | `cmd-alt-0` | `ctrl-shift-backspace` | × | D23; D78 |
-| Global | `riffle.view.shortcut_bar` | Show / hide shortcut bar (footer) | `cmd-alt-/` | — | × | MNU |
-| Global | `riffle.shortcuts` | Keyboard shortcuts overlay (Help menu) | `cmd-/` | `ctrl-/` | = | MNU |
-| Global | `riffle.settings` | Settings | `cmd-,` | `ctrl-,` | = | macOS |
-| Global | `riffle.sync_now` | Sync all accounts | `cmd-shift-n` | `f9` | × | AM; Outlook |
-| Global | `riffle.window.new_viewer` | New viewer window | `cmd-alt-n` | `ctrl-shift-n` | × | MNU |
-| Global | `riffle.account.all` | Unified view (all accounts) | `cmd-0` | `ctrl-0` | = | D23 |
-| Global | `riffle.account.n` | Filter to account 1–9 (sidebar order) | `cmd-[1-9]` | `ctrl-[1-9]` | = | D23, D74 |
-| Global | `riffle.account.next` | Next account | `cmd-alt-right` | `ctrl-pagedown` | × | New; Win tab-switch |
-| Global | `riffle.account.previous` | Previous account | `cmd-alt-left` | `ctrl-pageup` | × | New; Win tab-switch |
-| Global | `riffle.focus_next_pane` | Focus next pane (sidebar, list, reader) | `ctrl-tab` | `f6` | × | New; Win |
-| Global | `riffle.focus_previous_pane` | Focus previous pane | `ctrl-shift-tab` | `shift-f6` | × | New; Win |
-| Global | `riffle.history.back` | Back (navigation history) | `cmd-[` | `alt-left` | × | MNU; Win browser |
-| Global | `riffle.history.forward` | Forward (navigation history) | `cmd-]` | `alt-right` | × | MNU; Win browser |
+| Global | `fini.view.zoom_in` | Make text bigger | `cmd-=` | `ctrl-=` | = | macOS |
+| Global | `fini.view.zoom_out` | Make text smaller | `cmd--` | `ctrl--` | = | macOS |
+| Global | `fini.view.zoom_reset` | Actual size | `cmd-alt-0` | `ctrl-shift-backspace` | × | D23; D78 |
+| Global | `fini.view.shortcut_bar` | Show / hide shortcut bar (footer) | `cmd-alt-/` | — | × | MNU |
+| Global | `fini.shortcuts` | Keyboard shortcuts overlay (Help menu) | `cmd-/` | `ctrl-/` | = | MNU |
+| Global | `fini.settings` | Settings | `cmd-,` | `ctrl-,` | = | macOS |
+| Global | `fini.sync_now` | Sync all accounts | `cmd-shift-n` | `f9` | × | AM; Outlook |
+| Global | `fini.window.new_viewer` | New viewer window | `cmd-alt-n` | `ctrl-shift-n` | × | MNU |
+| Global | `fini.account.all` | Unified view (all accounts) | `cmd-0` | `ctrl-0` | = | D23 |
+| Global | `fini.account.n` | Filter to account 1–9 (sidebar order) | `cmd-[1-9]` | `ctrl-[1-9]` | = | D23, D74 |
+| Global | `fini.account.next` | Next account | `cmd-alt-right` | `ctrl-pagedown` | × | New; Win tab-switch |
+| Global | `fini.account.previous` | Previous account | `cmd-alt-left` | `ctrl-pageup` | × | New; Win tab-switch |
+| Global | `fini.focus_next_pane` | Focus next pane (sidebar, list, reader) | `ctrl-tab` | `f6` | × | New; Win |
+| Global | `fini.focus_previous_pane` | Focus previous pane | `ctrl-shift-tab` | `shift-f6` | × | New; Win |
+| Global | `fini.history.back` | Back (navigation history) | `cmd-[` | `alt-left` | × | MNU; Win browser |
+| Global | `fini.history.forward` | Forward (navigation history) | `cmd-]` | `alt-right` | × | MNU; Win browser |
 | Global | `agents.toggle_pause` | Pause all agents / resume (REQ-SEC-24) | `cmd-shift-.` | `ctrl-shift-.` | = | D79 |
-| Global | `riffle.window.agent_activity` | Agent Activity window | `cmd-alt-a` | — | × | MNU |
-| Global | `riffle.window.sync_activity` | Sync Activity window | `cmd-alt-y` | — | × | MNU |
+| Global | `fini.window.agent_activity` | Agent Activity window | `cmd-alt-a` | — | × | MNU |
+| Global | `fini.window.sync_activity` | Sync Activity window | `cmd-alt-y` | — | × | MNU |
 | Global | `window.close` | Close window (a compose window keeps its draft) | `cmd-w` | `ctrl-w` | = | macOS |
 | Global | `window.close_all` | Close all windows | `cmd-alt-w` | — | × | macOS |
 | Global | `window.minimize` | Minimise | `cmd-m` | — | × | macOS; Win uses `Win+↓` |
 | Global | `window.minimize_all` | Minimise all | `cmd-alt-m` | — | × | macOS |
-| Global | `app.hide` | Hide Riffle | `cmd-h` | — | × | macOS |
+| Global | `app.hide` | Hide Fini | `cmd-h` | — | × | macOS |
 | Global | `app.hide_others` | Hide others | `cmd-alt-h` | — | × | macOS |
 | Global | `app.quit` | Quit | `cmd-q` | `ctrl-q` | = | macOS |
 | Global | `app.quit_keep_windows` | Quit and keep windows | `cmd-alt-q` | — | × | macOS |
-| Mail | `riffle.next` | Next thread | `j` | `j` | = | SH |
-| Mail | `riffle.next` | Next thread | `down` | `down` | = | SH |
-| Mail | `riffle.previous` | Previous thread | `k` | `k` | = | SH |
-| Mail | `riffle.previous` | Previous thread | `up` | `up` | = | SH |
-| Mail | `riffle.back` | Back to list / close panel | `escape` | `escape` | = | SH |
-| Mail | `riffle.done` | Done (remove `INBOX`) | `e` | `e` | = | SH, VIS |
-| Mail | `riffle.undone` | Move back to inbox | `shift-e` | `shift-e` | = | SH |
-| Mail | `riffle.star` | Star / unstar | `s` | `s` | = | SH, VIS |
-| Mail | `riffle.star` | Star / unstar (menu) | `cmd-alt-s` | — | × | MNU |
-| Mail | `riffle.undo` | Undo last action | `u` | `u` | = | VIS, D2 |
-| Mail | `riffle.toggle_read` | Mark read / unread | `shift-u` | `shift-u` | = | ≠SH |
-| Mail | `riffle.toggle_read` | Mark read / unread (menu) | `cmd-shift-u` | `ctrl-shift-u` | = | AM |
-| Mail | `riffle.snooze` | Snooze *(Later)* | `z` | `z` | = | VIS |
-| Mail | `riffle.mute` | Mute / unmute thread | `shift-m` | `shift-m` | = | SH, D70 |
-| Mail | `riffle.label` | Apply label | `l` | `l` | = | SH |
-| Mail | `riffle.move` | Move (label, then Done) | `v` | `v` | = | SH |
-| Mail | `riffle.trash` | Move to Trash | `#` | `#` | = | SH |
-| Mail | `riffle.trash` | Move to Trash (menu) | `cmd-delete` | `ctrl-delete` | = | AM |
-| Mail | `riffle.spam` | Report spam | `!` | `!` | = | SH |
-| Mail | `riffle.spam` | Report spam (menu) | `cmd-shift-j` | `ctrl-shift-j` | = | AM |
-| Mail | `riffle.classify.critical` | Classify as Critical | `shift-c 1` | `shift-c 1` | = | D72 |
-| Mail | `riffle.classify.important` | Classify as Important | `shift-c 2` | `shift-c 2` | = | D72 |
-| Mail | `riffle.classify.notification` | Classify as Notification | `shift-c 3` | `shift-c 3` | = | D72 |
-| Mail | `riffle.classify.marketing` | Classify as Marketing | `shift-c 4` | `shift-c 4` | = | D72 |
-| Mail | `riffle.classify.sender` | Apply this thread's class to all future mail from the sender or List-Id | `shift-c s` | `shift-c s` | = | D72 |
-| Mail | `riffle.compose` | New message | `c` | `c` | = | SH |
-| Mail | `riffle.reply` | Reply | `r` | `r` | = | SH |
-| Mail | `riffle.reply_all` | Reply all | `a` | `a` | = | SH |
-| Mail | `riffle.forward` | Forward | `f` | `f` | = | SH |
-| Mail | `riffle.view.metadata` | Metadata panel (headers, auth results) | `h` | `h` | = | VIS, D2 |
-| Mail | `riffle.view.metadata` | Metadata panel (menu) | `cmd-alt-i` | — | × | MNU |
-| Mail | `riffle.search` | Focus search | `/` | `/` | = | SH |
-| Mail | `riffle.shortcuts` | Shortcut overlay | `?` | `?` | = | SH, Linear |
-| Mail | `riffle.reauth_account` | Re-authenticate the account that needs it (REQ-PRV-10) | `shift-r` | `shift-r` | = | D75 |
-| Mail | `riffle.save_as` | Save message as .eml or PDF | `cmd-shift-s` | `ctrl-shift-s` | = | AM |
-| Mail | `riffle.copy_message_id` | Copy Message-ID | `cmd-alt-shift-c` | — | × | MNU |
-| Mail | `riffle.copy_gmail_link` | Copy link to message (Gmail web) | `cmd-alt-l` | — | × | MNU |
-| Mail | `riffle.open_in_gmail` | Open in Gmail | `cmd-alt-g` | — | × | MNU |
-| Mail | `riffle.go_to.inbox` | Go to Inbox (Critical band + Important split) | `g i` | `g i` | = | SH, VIS, D73 |
-| Mail | `riffle.go_to.other` | Go to Other | `g o` | `g o` | = | VIS |
-| Mail | `riffle.go_to.notifications` | Go to Other › Notifications | `g n` | `g n` | = | D73 |
-| Mail | `riffle.go_to.marketing` | Go to Other › Marketing (Promotions) | `g p` | `g p` | = | D73 |
-| Mail | `riffle.go_to.screener` | Go to Screener | `g y` | `g y` | = | D73 |
-| Mail | `riffle.go_to.starred` | Go to Starred | `g s` | `g s` | = | SH |
-| Mail | `riffle.go_to.drafts` | Go to Drafts | `g d` | `g d` | = | SH |
-| Mail | `riffle.go_to.sent` | Go to Sent | `g t` | `g t` | = | SH |
-| Mail | `riffle.go_to.all_mail` | Go to All Mail (where Done mail lives) | `g e` | `g e` | = | SH |
-| Mail | `riffle.go_to.agent_drafts` | Go to Agent Drafts queue | `g a` | `g a` | = | D73 |
-| Mail | `riffle.go_to.attachments` | Go to attachment library (Files) | `g f` | `g f` | = | D73 |
-| Mail | `riffle.go_to.muted` | Go to Muted | `g m` | `g m` | = | D73 |
-| Mail | `riffle.go_to.snoozed` | Go to Snoozed *(Later)* | `g z` | `g z` | = | D73 |
-| Mail | `riffle.go_to.outbox` | Go to Outbox (REQ-CMP-31) | `g q` | `g q` | = | D73 |
-| Mail | `riffle.go_to.possibly_critical` | Open Possibly critical (REQ-TRI-39) | `w` | `w` | = | D73 |
-| Mail | `riffle.go_to.critical` | Go to the Critical lane (the band opened out) | `g c` | `g c` | = | D139 |
-| Mail | `riffle.go_to.label` | Go to any label or view (picker) | `g l` | `g l` | = | New |
-| List | `riffle.open` | Open thread | `enter` | `enter` | = | SH |
-| List | `riffle.open` | Open thread | `o` | `o` | = | SH |
-| List | `riffle.open_in_window` | Open thread in new window | `alt-enter` | `alt-enter` | = | MNU |
-| List | `riffle.first` | First thread | `cmd-up` | `ctrl-home` | × | macOS; Win |
-| List | `riffle.last` | Last thread | `cmd-down` | `ctrl-end` | × | macOS; Win |
-| List | `riffle.next_split` | Next split (Important ↔ Other) | `tab` | `tab` | = | SH |
-| List | `riffle.previous_split` | Previous split | `shift-tab` | `shift-tab` | = | SH |
-| List | `riffle.select` | Select thread | `x` | `x` | = | SH |
-| List | `riffle.select_next` | Extend selection down | `shift-j` | `shift-j` | = | SH |
-| List | `riffle.select_previous` | Extend selection up | `shift-k` | `shift-k` | = | SH |
-| List | `riffle.select_all` | Select all in view | `cmd-a` | `ctrl-a` | = | macOS |
-| List | `riffle.copy_thread` | Copy subject, sender and link | `cmd-c` | `ctrl-c` | = | MNU |
-| List | `riffle.trash` | Move to Trash | `delete` | `delete` | = | AM |
-| Screener | `riffle.screener.allow` | Screen in (allow sender) | `y` | `y` | = | TRI, D71 |
-| Screener | `riffle.screener.block` | Screen out sender | `n` | `n` | = | TRI, D71 |
-| Screener | `riffle.screener.allow_notifications` | Screen in to Notifications | `p` | `p` | = | TRI, D138 |
-| Screener | `riffle.screener.allow_marketing` | Screen in to Marketing | `m` | `m` | = | TRI, D138 |
-| AgentDrafts | `riffle.agent_draft.approve` | Approve: open as a provider draft in compose | `enter` | `enter` | = | D79 |
-| AgentDrafts | `riffle.agent_draft.edit` | Edit the agent draft in place (stays in the queue) | `i` | `i` | = | D79 |
-| AgentDrafts | `riffle.agent_draft.discard` | Discard the agent draft | `delete` | `delete` | = | MNU, D79 |
-| AgentDrafts | `riffle.agent_draft.discard` | Discard the agent draft | `#` | `#` | = | D79 |
-| AgentDrafts | `riffle.agent_draft.reject` | Reject with a reason (AGT REQ-AGT-19) | `shift-delete` | `shift-delete` | = | D79 |
-| AgentDraftEdit | `riffle.agent_draft.finish_edit` | Keep the edit (local, still pending) and return to the queue row | `escape` | `escape` | = | CMP D8 |
-| AgentDraftEdit | `riffle.agent_draft.approve_first` | Send nothing; show "Approve first: Esc, then Enter" | `cmd-enter` | `ctrl-enter` | = | CMP REQ-CMP-35, D34 |
+| Mail | `fini.next` | Next thread | `j` | `j` | = | SH |
+| Mail | `fini.next` | Next thread | `down` | `down` | = | SH |
+| Mail | `fini.previous` | Previous thread | `k` | `k` | = | SH |
+| Mail | `fini.previous` | Previous thread | `up` | `up` | = | SH |
+| Mail | `fini.back` | Back to list / close panel | `escape` | `escape` | = | SH |
+| Mail | `fini.done` | Done (remove `INBOX`) | `e` | `e` | = | SH, VIS |
+| Mail | `fini.undone` | Move back to inbox | `shift-e` | `shift-e` | = | SH |
+| Mail | `fini.star` | Star / unstar | `s` | `s` | = | SH, VIS |
+| Mail | `fini.star` | Star / unstar (menu) | `cmd-alt-s` | — | × | MNU |
+| Mail | `fini.undo` | Undo last action | `u` | `u` | = | VIS, D2 |
+| Mail | `fini.toggle_read` | Mark read / unread | `shift-u` | `shift-u` | = | ≠SH |
+| Mail | `fini.toggle_read` | Mark read / unread (menu) | `cmd-shift-u` | `ctrl-shift-u` | = | AM |
+| Mail | `fini.snooze` | Snooze *(Later)* | `z` | `z` | = | VIS |
+| Mail | `fini.mute` | Mute / unmute thread | `shift-m` | `shift-m` | = | SH, D70 |
+| Mail | `fini.label` | Apply label | `l` | `l` | = | SH |
+| Mail | `fini.move` | Move (label, then Done) | `v` | `v` | = | SH |
+| Mail | `fini.trash` | Move to Trash | `#` | `#` | = | SH |
+| Mail | `fini.trash` | Move to Trash (menu) | `cmd-delete` | `ctrl-delete` | = | AM |
+| Mail | `fini.spam` | Report spam | `!` | `!` | = | SH |
+| Mail | `fini.spam` | Report spam (menu) | `cmd-shift-j` | `ctrl-shift-j` | = | AM |
+| Mail | `fini.classify.critical` | Classify as Critical | `shift-c 1` | `shift-c 1` | = | D72 |
+| Mail | `fini.classify.important` | Classify as Important | `shift-c 2` | `shift-c 2` | = | D72 |
+| Mail | `fini.classify.notification` | Classify as Notification | `shift-c 3` | `shift-c 3` | = | D72 |
+| Mail | `fini.classify.marketing` | Classify as Marketing | `shift-c 4` | `shift-c 4` | = | D72 |
+| Mail | `fini.classify.sender` | Apply this thread's class to all future mail from the sender or List-Id | `shift-c s` | `shift-c s` | = | D72 |
+| Mail | `fini.compose` | New message | `c` | `c` | = | SH |
+| Mail | `fini.reply` | Reply | `r` | `r` | = | SH |
+| Mail | `fini.reply_all` | Reply all | `a` | `a` | = | SH |
+| Mail | `fini.forward` | Forward | `f` | `f` | = | SH |
+| Mail | `fini.view.metadata` | Metadata panel (headers, auth results) | `h` | `h` | = | VIS, D2 |
+| Mail | `fini.view.metadata` | Metadata panel (menu) | `cmd-alt-i` | — | × | MNU |
+| Mail | `fini.search` | Focus search | `/` | `/` | = | SH |
+| Mail | `fini.shortcuts` | Shortcut overlay | `?` | `?` | = | SH, Linear |
+| Mail | `fini.reauth_account` | Re-authenticate the account that needs it (REQ-PRV-10) | `shift-r` | `shift-r` | = | D75 |
+| Mail | `fini.save_as` | Save message as .eml or PDF | `cmd-shift-s` | `ctrl-shift-s` | = | AM |
+| Mail | `fini.copy_message_id` | Copy Message-ID | `cmd-alt-shift-c` | — | × | MNU |
+| Mail | `fini.copy_gmail_link` | Copy link to message (Gmail web) | `cmd-alt-l` | — | × | MNU |
+| Mail | `fini.open_in_gmail` | Open in Gmail | `cmd-alt-g` | — | × | MNU |
+| Mail | `fini.go_to.inbox` | Go to Inbox (Critical band + Important split) | `g i` | `g i` | = | SH, VIS, D73 |
+| Mail | `fini.go_to.other` | Go to Other | `g o` | `g o` | = | VIS |
+| Mail | `fini.go_to.notifications` | Go to Other › Notifications | `g n` | `g n` | = | D73 |
+| Mail | `fini.go_to.marketing` | Go to Other › Marketing (Promotions) | `g p` | `g p` | = | D73 |
+| Mail | `fini.go_to.screener` | Go to Screener | `g y` | `g y` | = | D73 |
+| Mail | `fini.go_to.starred` | Go to Starred | `g s` | `g s` | = | SH |
+| Mail | `fini.go_to.drafts` | Go to Drafts | `g d` | `g d` | = | SH |
+| Mail | `fini.go_to.sent` | Go to Sent | `g t` | `g t` | = | SH |
+| Mail | `fini.go_to.all_mail` | Go to All Mail (where Done mail lives) | `g e` | `g e` | = | SH |
+| Mail | `fini.go_to.agent_drafts` | Go to Agent Drafts queue | `g a` | `g a` | = | D73 |
+| Mail | `fini.go_to.attachments` | Go to attachment library (Files) | `g f` | `g f` | = | D73 |
+| Mail | `fini.go_to.muted` | Go to Muted | `g m` | `g m` | = | D73 |
+| Mail | `fini.go_to.snoozed` | Go to Snoozed *(Later)* | `g z` | `g z` | = | D73 |
+| Mail | `fini.go_to.outbox` | Go to Outbox (REQ-CMP-31) | `g q` | `g q` | = | D73 |
+| Mail | `fini.go_to.possibly_critical` | Open Possibly critical (REQ-TRI-39) | `w` | `w` | = | D73 |
+| Mail | `fini.go_to.critical` | Go to the Critical lane (the band opened out) | `g c` | `g c` | = | D139 |
+| Mail | `fini.go_to.label` | Go to any label or view (picker) | `g l` | `g l` | = | New |
+| List | `fini.open` | Open thread | `enter` | `enter` | = | SH |
+| List | `fini.open` | Open thread | `o` | `o` | = | SH |
+| List | `fini.open_in_window` | Open thread in new window | `alt-enter` | `alt-enter` | = | MNU |
+| List | `fini.first` | First thread | `cmd-up` | `ctrl-home` | × | macOS; Win |
+| List | `fini.last` | Last thread | `cmd-down` | `ctrl-end` | × | macOS; Win |
+| List | `fini.next_split` | Next split (Important ↔ Other) | `tab` | `tab` | = | SH |
+| List | `fini.previous_split` | Previous split | `shift-tab` | `shift-tab` | = | SH |
+| List | `fini.select` | Select thread | `x` | `x` | = | SH |
+| List | `fini.select_next` | Extend selection down | `shift-j` | `shift-j` | = | SH |
+| List | `fini.select_previous` | Extend selection up | `shift-k` | `shift-k` | = | SH |
+| List | `fini.select_all` | Select all in view | `cmd-a` | `ctrl-a` | = | macOS |
+| List | `fini.copy_thread` | Copy subject, sender and link | `cmd-c` | `ctrl-c` | = | MNU |
+| List | `fini.trash` | Move to Trash | `delete` | `delete` | = | AM |
+| Screener | `fini.screener.allow` | Screen in (allow sender) | `y` | `y` | = | TRI, D71 |
+| Screener | `fini.screener.block` | Screen out sender | `n` | `n` | = | TRI, D71 |
+| Screener | `fini.screener.allow_notifications` | Screen in to Notifications | `p` | `p` | = | TRI, D138 |
+| Screener | `fini.screener.allow_marketing` | Screen in to Marketing | `m` | `m` | = | TRI, D138 |
+| AgentDrafts | `fini.agent_draft.approve` | Approve: open as a provider draft in compose | `enter` | `enter` | = | D79 |
+| AgentDrafts | `fini.agent_draft.edit` | Edit the agent draft in place (stays in the queue) | `i` | `i` | = | D79 |
+| AgentDrafts | `fini.agent_draft.discard` | Discard the agent draft | `delete` | `delete` | = | MNU, D79 |
+| AgentDrafts | `fini.agent_draft.discard` | Discard the agent draft | `#` | `#` | = | D79 |
+| AgentDrafts | `fini.agent_draft.reject` | Reject with a reason (AGT REQ-AGT-19) | `shift-delete` | `shift-delete` | = | D79 |
+| AgentDraftEdit | `fini.agent_draft.finish_edit` | Keep the edit (local, still pending) and return to the queue row | `escape` | `escape` | = | CMP D8 |
+| AgentDraftEdit | `fini.agent_draft.approve_first` | Send nothing; show "Approve first: Esc, then Enter" | `cmd-enter` | `ctrl-enter` | = | CMP REQ-CMP-35, D34 |
 | AgentDraftEdit | `text.undo` | Undo typing | `cmd-z` | `ctrl-z` | = | macOS, D77 |
 | AgentDraftEdit | `text.redo` | Redo typing | `cmd-shift-z` | `ctrl-shift-z` | = | macOS, D77 |
 | AgentDraftEdit | `text.redo` | Redo typing (Windows convention) | — | `ctrl-y` | × | Win |
-| AttachmentLibrary | `riffle.attachment.toggle_layout` | Switch list / grid layout | `v` | `v` | = | ATT |
-| AttachmentLibrary | `riffle.attachment.quick_look` | Quick Look the selection | `space` | `space` | = | ATT, macOS |
-| AttachmentLibrary | `riffle.attachment.open` | Open with the default app | `enter` | `enter` | = | ATT |
-| AttachmentLibrary | `riffle.attachment.show_source` | Jump to the source message | `alt-enter` | `alt-enter` | = | ATT |
-| AttachmentLibrary | `riffle.attachment.save` | Save the selection | `cmd-s` | `ctrl-s` | = | ATT |
-| AttachmentLibrary | `riffle.attachment.copy` | Copy the selected files to the pasteboard | `cmd-c` | `ctrl-c` | = | ATT |
-| AttachmentLibrary | `riffle.attachment.show_duplicates` | List the messages a de-duplicated file appears in | `i` | `i` | = | ATT |
-| Reader | `riffle.next_message` | Next message in thread | `n` | `n` | = | SH |
-| Reader | `riffle.previous_message` | Previous message in thread | `p` | `p` | = | SH |
-| Reader | `riffle.page_down` | Scroll down a page | `space` | `space` | = | macOS |
-| Reader | `riffle.page_up` | Scroll up a page | `shift-space` | `shift-space` | = | macOS |
-| Reader | `riffle.expand_all` | Expand all messages | `;` | `;` | = | MNU |
-| Reader | `riffle.collapse_all` | Collapse all messages | `:` | `:` | = | MNU |
-| Reader | `riffle.find` | Find in open thread | `cmd-f` | `ctrl-f` | = | macOS |
-| Reader | `riffle.find_next` | Find next | `cmd-g` | `ctrl-g` | = | macOS |
-| Reader | `riffle.find_previous` | Find previous | `cmd-shift-g` | `ctrl-shift-g` | = | macOS |
-| Reader | `riffle.view.load_images` | Load remote content for this message | `cmd-shift-i` | `ctrl-shift-i` | = | New |
-| Reader | `riffle.view.all_headers` | All headers | `cmd-shift-h` | `ctrl-shift-h` | = | AM |
-| Reader | `riffle.view.original_colours` | Show original / adapted colours (dark mode) | `cmd-alt-shift-d` | — | × | MNU |
-| Reader | `riffle.attachment.quick_look_all` | Quick Look the message's attachments | `cmd-y` | — | × | AM; Win `Ctrl+Y` is Redo |
-| Reader | `riffle.attachment.focus_strip` | Move focus from the body to the first attachment chip | `tab` | `tab` | = | ATT |
-| Reader | `riffle.print` | Print | `cmd-p` | `ctrl-p` | = | macOS |
-| Reader | `riffle.attachment.save_all` | Save all attachments of the message (File › Save Attachments…) | `cmd-alt-shift-s` | — | × | ATT |
-| AttachmentStrip | `riffle.attachment.quick_look` | Quick Look the focused chip | `space` | `space` | = | ATT, macOS |
-| AttachmentStrip | `riffle.attachment.open` | Open the focused chip | `enter` | `enter` | = | ATT |
-| AttachmentStrip | `riffle.attachment.next` | Next chip | `right` | `right` | = | ATT |
-| AttachmentStrip | `riffle.attachment.previous` | Previous chip | `left` | `left` | = | ATT |
-| AttachmentStrip | `riffle.attachment.save` | Save the focused chip | `cmd-s` | `ctrl-s` | = | ATT |
-| AttachmentStrip | `riffle.attachment.quick_look` | Quick Look the focused chip | `cmd-y` | — | × | ATT; Win `Ctrl+Y` is Redo |
-| AttachmentStrip | `riffle.attachment.copy` | Copy the file to the pasteboard | `cmd-c` | `ctrl-c` | = | ATT |
-| AttachmentStrip | `riffle.attachment.reveal` | Reveal the last saved copy in Finder | `cmd-alt-r` | — | × | ATT |
-| AttachmentStrip | `riffle.attachment.leave` | Return focus to the message body | `escape` | `escape` | = | ATT |
-| AttachmentStrip | `riffle.attachment.leave` | Return focus to the message body | `shift-tab` | `shift-tab` | = | ATT |
-| Banner | `riffle.reauth_account` | Re-authenticate this account | `r` | `r` | = | PRV, D75 |
-| Banner | `riffle.reauth_account` | Re-authenticate this account | `enter` | `enter` | = | D75 |
-| Compose | `riffle.send` | Send | `cmd-enter` | `ctrl-enter` | = | SH, MS |
-| Compose | `riffle.send` | Send (Apple Mail alternate) | `cmd-shift-d` | `ctrl-shift-d` | = | AM |
-| Compose | `riffle.send_and_done` | Send and mark Done | `cmd-shift-enter` | `ctrl-shift-enter` | = | MS |
-| Compose | `riffle.send_later` | Send later *(Later)* | `cmd-shift-l` | `ctrl-shift-l` | = | New |
-| Compose | `riffle.compose.pop_out` | Pop out inline draft | `cmd-shift-o` | `ctrl-shift-o` | = | New |
-| Compose | `riffle.compose.from` | Choose From address | `cmd-shift-m` | `ctrl-shift-m` | = | New |
-| Compose | `riffle.compose.cc` | Show and focus Cc | `cmd-shift-c` | `ctrl-shift-c` | = | SH |
-| Compose | `riffle.compose.bcc` | Show and focus Bcc | `cmd-shift-b` | `ctrl-shift-b` | = | SH |
-| Compose | `riffle.compose.attach` | Attach files | `cmd-shift-a` | `ctrl-shift-a` | = | AM |
-| Compose | `riffle.compose.preview` | Toggle HTML preview | `cmd-alt-p` | `ctrl-shift-p` | × | New |
-| Compose | `riffle.compose.plain_text` | Toggle *Plain text only* | `cmd-shift-t` | `ctrl-shift-t` | = | AM (Make Plain Text) |
-| Compose | `riffle.compose.save` | Save draft now | `cmd-s` | `ctrl-s` | = | macOS |
-| Compose | `riffle.compose.discard` | Discard draft (undoable) | `cmd-shift-delete` | `ctrl-shift-delete` | = | New |
-| Compose | `riffle.compose.close` | Close inline composer, keep draft | `escape` | `escape` | = | SH |
-| ComposeText | `riffle.compose.close` | Close inline composer, keep draft | `escape` | `escape` | = | SH |
-| ComposeText | `riffle.compose.bold` | Bold (Markdown wrap) | `cmd-b` | `ctrl-b` | = | macOS |
-| ComposeText | `riffle.compose.italic` | Italic (Markdown wrap) | `cmd-i` | `ctrl-i` | = | macOS |
-| ComposeText | `riffle.compose.link` | Insert link (Markdown wrap) | `cmd-shift-k` | `ctrl-shift-k` | = | New |
+| AttachmentLibrary | `fini.attachment.toggle_layout` | Switch list / grid layout | `v` | `v` | = | ATT |
+| AttachmentLibrary | `fini.attachment.quick_look` | Quick Look the selection | `space` | `space` | = | ATT, macOS |
+| AttachmentLibrary | `fini.attachment.open` | Open with the default app | `enter` | `enter` | = | ATT |
+| AttachmentLibrary | `fini.attachment.show_source` | Jump to the source message | `alt-enter` | `alt-enter` | = | ATT |
+| AttachmentLibrary | `fini.attachment.save` | Save the selection | `cmd-s` | `ctrl-s` | = | ATT |
+| AttachmentLibrary | `fini.attachment.copy` | Copy the selected files to the pasteboard | `cmd-c` | `ctrl-c` | = | ATT |
+| AttachmentLibrary | `fini.attachment.show_duplicates` | List the messages a de-duplicated file appears in | `i` | `i` | = | ATT |
+| Reader | `fini.next_message` | Next message in thread | `n` | `n` | = | SH |
+| Reader | `fini.previous_message` | Previous message in thread | `p` | `p` | = | SH |
+| Reader | `fini.page_down` | Scroll down a page | `space` | `space` | = | macOS |
+| Reader | `fini.page_up` | Scroll up a page | `shift-space` | `shift-space` | = | macOS |
+| Reader | `fini.expand_all` | Expand all messages | `;` | `;` | = | MNU |
+| Reader | `fini.collapse_all` | Collapse all messages | `:` | `:` | = | MNU |
+| Reader | `fini.find` | Find in open thread | `cmd-f` | `ctrl-f` | = | macOS |
+| Reader | `fini.find_next` | Find next | `cmd-g` | `ctrl-g` | = | macOS |
+| Reader | `fini.find_previous` | Find previous | `cmd-shift-g` | `ctrl-shift-g` | = | macOS |
+| Reader | `fini.view.load_images` | Load remote content for this message | `cmd-shift-i` | `ctrl-shift-i` | = | New |
+| Reader | `fini.view.all_headers` | All headers | `cmd-shift-h` | `ctrl-shift-h` | = | AM |
+| Reader | `fini.view.original_colours` | Show original / adapted colours (dark mode) | `cmd-alt-shift-d` | — | × | MNU |
+| Reader | `fini.attachment.quick_look_all` | Quick Look the message's attachments | `cmd-y` | — | × | AM; Win `Ctrl+Y` is Redo |
+| Reader | `fini.attachment.focus_strip` | Move focus from the body to the first attachment chip | `tab` | `tab` | = | ATT |
+| Reader | `fini.print` | Print | `cmd-p` | `ctrl-p` | = | macOS |
+| Reader | `fini.attachment.save_all` | Save all attachments of the message (File › Save Attachments…) | `cmd-alt-shift-s` | — | × | ATT |
+| AttachmentStrip | `fini.attachment.quick_look` | Quick Look the focused chip | `space` | `space` | = | ATT, macOS |
+| AttachmentStrip | `fini.attachment.open` | Open the focused chip | `enter` | `enter` | = | ATT |
+| AttachmentStrip | `fini.attachment.next` | Next chip | `right` | `right` | = | ATT |
+| AttachmentStrip | `fini.attachment.previous` | Previous chip | `left` | `left` | = | ATT |
+| AttachmentStrip | `fini.attachment.save` | Save the focused chip | `cmd-s` | `ctrl-s` | = | ATT |
+| AttachmentStrip | `fini.attachment.quick_look` | Quick Look the focused chip | `cmd-y` | — | × | ATT; Win `Ctrl+Y` is Redo |
+| AttachmentStrip | `fini.attachment.copy` | Copy the file to the pasteboard | `cmd-c` | `ctrl-c` | = | ATT |
+| AttachmentStrip | `fini.attachment.reveal` | Reveal the last saved copy in Finder | `cmd-alt-r` | — | × | ATT |
+| AttachmentStrip | `fini.attachment.leave` | Return focus to the message body | `escape` | `escape` | = | ATT |
+| AttachmentStrip | `fini.attachment.leave` | Return focus to the message body | `shift-tab` | `shift-tab` | = | ATT |
+| Banner | `fini.reauth_account` | Re-authenticate this account | `r` | `r` | = | PRV, D75 |
+| Banner | `fini.reauth_account` | Re-authenticate this account | `enter` | `enter` | = | D75 |
+| Compose | `fini.send` | Send | `cmd-enter` | `ctrl-enter` | = | SH, MS |
+| Compose | `fini.send` | Send (Apple Mail alternate) | `cmd-shift-d` | `ctrl-shift-d` | = | AM |
+| Compose | `fini.send_and_done` | Send and mark Done | `cmd-shift-enter` | `ctrl-shift-enter` | = | MS |
+| Compose | `fini.send_later` | Send later *(Later)* | `cmd-shift-l` | `ctrl-shift-l` | = | New |
+| Compose | `fini.compose.pop_out` | Pop out inline draft | `cmd-shift-o` | `ctrl-shift-o` | = | New |
+| Compose | `fini.compose.from` | Choose From address | `cmd-shift-m` | `ctrl-shift-m` | = | New |
+| Compose | `fini.compose.cc` | Show and focus Cc | `cmd-shift-c` | `ctrl-shift-c` | = | SH |
+| Compose | `fini.compose.bcc` | Show and focus Bcc | `cmd-shift-b` | `ctrl-shift-b` | = | SH |
+| Compose | `fini.compose.attach` | Attach files | `cmd-shift-a` | `ctrl-shift-a` | = | AM |
+| Compose | `fini.compose.preview` | Toggle HTML preview | `cmd-alt-p` | `ctrl-shift-p` | × | New |
+| Compose | `fini.compose.plain_text` | Toggle *Plain text only* | `cmd-shift-t` | `ctrl-shift-t` | = | AM (Make Plain Text) |
+| Compose | `fini.compose.save` | Save draft now | `cmd-s` | `ctrl-s` | = | macOS |
+| Compose | `fini.compose.discard` | Discard draft (undoable) | `cmd-shift-delete` | `ctrl-shift-delete` | = | New |
+| Compose | `fini.compose.close` | Close inline composer, keep draft | `escape` | `escape` | = | SH |
+| ComposeText | `fini.compose.close` | Close inline composer, keep draft | `escape` | `escape` | = | SH |
+| ComposeText | `fini.compose.bold` | Bold (Markdown wrap) | `cmd-b` | `ctrl-b` | = | macOS |
+| ComposeText | `fini.compose.italic` | Italic (Markdown wrap) | `cmd-i` | `ctrl-i` | = | macOS |
+| ComposeText | `fini.compose.link` | Insert link (Markdown wrap) | `cmd-shift-k` | `ctrl-shift-k` | = | New |
 | ComposeText | `text.undo` | Undo typing | `cmd-z` | `ctrl-z` | = | macOS, D77 |
 | ComposeText | `text.redo` | Redo typing | `cmd-shift-z` | `ctrl-shift-z` | = | macOS, D77 |
 | ComposeText | `text.redo` | Redo typing (Windows convention) | — | `ctrl-y` | × | Win |
@@ -242,14 +242,14 @@ One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mec
 | Autocomplete | `autocomplete.accept` | Accept suggestion | `enter` | `enter` | = | macOS |
 | Autocomplete | `autocomplete.accept` | Accept suggestion | `tab` | `tab` | = | macOS |
 | Autocomplete | `autocomplete.dismiss` | Close the suggestion list | `escape` | `escape` | = | macOS |
-| QuoteBlock | `riffle.quote.toggle` | Expand / collapse the quote | `space` | `space` | = | CMP |
-| QuoteBlock | `riffle.quote.remove` | Remove the quote (undo with `Cmd-Z`) | `delete` | `delete` | = | CMP |
-| QuoteBlock | `riffle.quote.leave` | Return focus to the body | `up` | `up` | = | CMP |
-| QuoteBlock | `riffle.quote.leave` | Return focus to the body | `escape` | `escape` | = | CMP |
-| SearchText | `riffle.search.close` | Leave search, restore previous view and selection | `escape` | `escape` | = | SH, SRC |
-| SearchText | `riffle.search.run` | Run search | `enter` | `enter` | = | SRC |
-| SearchText | `riffle.search.recent_next` | Next recent search or suggestion | `down` | `down` | = | SRC |
-| SearchText | `riffle.search.recent_previous` | Previous recent search or suggestion | `up` | `up` | = | SRC |
+| QuoteBlock | `fini.quote.toggle` | Expand / collapse the quote | `space` | `space` | = | CMP |
+| QuoteBlock | `fini.quote.remove` | Remove the quote (undo with `Cmd-Z`) | `delete` | `delete` | = | CMP |
+| QuoteBlock | `fini.quote.leave` | Return focus to the body | `up` | `up` | = | CMP |
+| QuoteBlock | `fini.quote.leave` | Return focus to the body | `escape` | `escape` | = | CMP |
+| SearchText | `fini.search.close` | Leave search, restore previous view and selection | `escape` | `escape` | = | SH, SRC |
+| SearchText | `fini.search.run` | Run search | `enter` | `enter` | = | SRC |
+| SearchText | `fini.search.recent_next` | Next recent search or suggestion | `down` | `down` | = | SRC |
+| SearchText | `fini.search.recent_previous` | Previous recent search or suggestion | `up` | `up` | = | SRC |
 | SearchText | `text.undo` | Undo typing | `cmd-z` | `ctrl-z` | = | macOS, D77 |
 | SearchText | `text.redo` | Redo typing | `cmd-shift-z` | `ctrl-shift-z` | = | macOS, D77 |
 | SearchText | `text.redo` | Redo typing (Windows convention) | — | `ctrl-y` | × | Win |
@@ -273,7 +273,7 @@ Notes on the table:
 - **Undo is one stack** (REQ-TRI-25). `U` and `Cmd-Z` outside text fields reverse the most recent action of any kind: a triage action, a send still in its undo-send hold (REQ-CMP-29), or a discarded draft. Inside a text field `Cmd-Z` always undoes typing, including during an undo-send hold; the send is then undone with `U` once focus leaves the field, with the toast's Undo button, or with *Undo Send* in the palette (D77).
 - **Screener** inherits everything from `List` and `Mail`: `J`/`K` move, `Enter` opens, `E` marks the thread Done without deciding the sender, `G` chords leave. It adds only `Y` and `N`.
 - **Agent Drafts** inherits navigation from `List`. Triage keys such as `E`, `S` or `R` fall back to `Mail` but do nothing there, because their enabled-when needs a thread and an agent draft row is not one. `Cmd-Enter` is bound nowhere in `AgentDrafts` or its parents, so it does nothing in the queue (REQ-CMP-35).
-- **Agent-draft editor.** `I` in the queue edits the draft in place in the `AgentDraftEdit` text context. Its parent is `Global`, not `AgentDrafts` and not `Compose`: queue keys cannot fire while typing, and `Compose`'s `riffle.send` is not reachable. `Cmd-Enter` (Windows `Ctrl+Enter`) is bound to `riffle.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns focus to the draft's row. **Approve (`Enter` in the queue) is the only way forward**: it writes the provider draft and opens it in compose, where the normal Send keys apply (REQ-KEY-33, decisions.md D34).
+- **Agent-draft editor.** `I` in the queue edits the draft in place in the `AgentDraftEdit` text context. Its parent is `Global`, not `AgentDrafts` and not `Compose`: queue keys cannot fire while typing, and `Compose`'s `fini.send` is not reachable. `Cmd-Enter` (Windows `Ctrl+Enter`) is bound to `fini.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns focus to the draft's row. **Approve (`Enter` in the queue) is the only way forward**: it writes the provider draft and opens it in compose, where the normal Send keys apply (REQ-KEY-33, decisions.md D34).
 - **Re-authentication.** `Shift-R` in the list or reader re-authenticates the account whose banner is showing (the focused thread's account if several need it, otherwise the first in sidebar order). With the banner itself focused (`Ctrl-Tab` reaches it, or a click), `R` or `Enter` does the same (REQ-PRV-10, D75).
 - **Quote block focus.** `↓` on the last line of the compose body moves focus to the quote block. This is editor behaviour, not a keymap entry, so it is not in the table.
 - **Not default bindings:** the optional system-wide *New Message* hotkey (Settings → Keyboard, default none) and any key a user assigns to a saved search (SRC). Both are user entries in `keymap.json` and are checked for conflicts when recorded.
@@ -285,46 +285,46 @@ An inner context may rebind a key its parent also binds only if the pair is list
 <!-- shadows:begin -->
 | Context | Key | Platform | Inner command | Replaces (from parent) | Why |
 |---|---|---|---|---|---|
-| AgentDrafts | `enter` | both | `riffle.agent_draft.approve` | `riffle.open` | An agent draft is not a thread; opening it is Approve |
-| AgentDrafts | `delete` | both | `riffle.agent_draft.discard` | `riffle.trash` | Same gesture as trashing a thread |
-| AgentDrafts | `#` | both | `riffle.agent_draft.discard` | `riffle.trash` | Same gesture as trashing a thread |
-| AttachmentLibrary | `v` | both | `riffle.attachment.toggle_layout` | `riffle.move` | ATT's library key; attachments cannot be moved |
-| AttachmentLibrary | `enter` | both | `riffle.attachment.open` | `riffle.open` | A row is an attachment, not a thread |
-| AttachmentLibrary | `alt-enter` | both | `riffle.attachment.show_source` | `riffle.open_in_window` | ATT: ⌥ Enter jumps to the source message |
-| AttachmentStrip | `space` | both | `riffle.attachment.quick_look` | `riffle.page_down` | Finder's Quick Look gesture on a focused file |
-| AttachmentStrip | `escape` | both | `riffle.attachment.leave` | `riffle.back` | Leave the strip before leaving the thread |
-| ComposeText | `cmd-z` | macOS | `text.undo` | `riffle.undo` | Text undo in text fields (D77) |
-| ComposeText | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | Text redo in text fields (D77) |
-| ComposeText | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | As above |
-| ComposeText | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | As above |
-| ComposeText | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | As above |
-| AgentDraftEdit | `cmd-z` | macOS | `text.undo` | `riffle.undo` | Text undo in the agent-draft editor (D77) |
-| AgentDraftEdit | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | Text redo in the agent-draft editor (D77) |
-| AgentDraftEdit | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | As above |
-| AgentDraftEdit | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | As above |
-| AgentDraftEdit | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | As above |
-| SearchText | `cmd-z` | macOS | `text.undo` | `riffle.undo` | D77 |
-| SearchText | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | D77 |
-| SearchText | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | D77 |
-| SearchText | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | D77 |
-| SearchText | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | D77 |
-| TextInput | `cmd-z` | macOS | `text.undo` | `riffle.undo` | D77 |
-| TextInput | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | D77 |
-| TextInput | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | D77 |
-| TextInput | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | D77 |
-| TextInput | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | D77 |
-| Palette | `cmd-z` | macOS | `text.undo` | `riffle.undo` | D77 |
-| Palette | `cmd-shift-z` | macOS | `text.redo` | `riffle.redo` | D77 |
-| Palette | `ctrl-z` | Windows | `text.undo` | `riffle.undo` | D77 |
-| Palette | `ctrl-shift-z` | Windows | `text.redo` | `riffle.redo` | D77 |
-| Palette | `ctrl-y` | Windows | `text.redo` | `riffle.redo` | D77 |
-| QuoteBlock | `escape` | both | `riffle.quote.leave` | `riffle.compose.close` | First `Esc` leaves the quote, the second closes the composer |
-| Autocomplete | `escape` | both | `autocomplete.dismiss` | `riffle.compose.close` | First `Esc` closes suggestions, the second closes the composer |
-| AgentDrafts | `i` | both | `riffle.agent_draft.edit` | `riffle.view.metadata` | `superhuman` preset only, where `I` is Metadata |
-| AttachmentLibrary | `i` | both | `riffle.attachment.show_duplicates` | `riffle.view.metadata` | `superhuman` preset only |
-| AttachmentLibrary | `cmd-c` | macOS | `riffle.attachment.copy` | `riffle.copy_thread` | A row is a file; copy the file |
-| AttachmentLibrary | `ctrl-c` | Windows | `riffle.attachment.copy` | `riffle.copy_thread` | As above |
-| AttachmentStrip | `cmd-y` | macOS | `riffle.attachment.quick_look` | `riffle.attachment.quick_look_all` | ATT: ⌘Y on a chip previews that chip |
+| AgentDrafts | `enter` | both | `fini.agent_draft.approve` | `fini.open` | An agent draft is not a thread; opening it is Approve |
+| AgentDrafts | `delete` | both | `fini.agent_draft.discard` | `fini.trash` | Same gesture as trashing a thread |
+| AgentDrafts | `#` | both | `fini.agent_draft.discard` | `fini.trash` | Same gesture as trashing a thread |
+| AttachmentLibrary | `v` | both | `fini.attachment.toggle_layout` | `fini.move` | ATT's library key; attachments cannot be moved |
+| AttachmentLibrary | `enter` | both | `fini.attachment.open` | `fini.open` | A row is an attachment, not a thread |
+| AttachmentLibrary | `alt-enter` | both | `fini.attachment.show_source` | `fini.open_in_window` | ATT: ⌥ Enter jumps to the source message |
+| AttachmentStrip | `space` | both | `fini.attachment.quick_look` | `fini.page_down` | Finder's Quick Look gesture on a focused file |
+| AttachmentStrip | `escape` | both | `fini.attachment.leave` | `fini.back` | Leave the strip before leaving the thread |
+| ComposeText | `cmd-z` | macOS | `text.undo` | `fini.undo` | Text undo in text fields (D77) |
+| ComposeText | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | Text redo in text fields (D77) |
+| ComposeText | `ctrl-z` | Windows | `text.undo` | `fini.undo` | As above |
+| ComposeText | `ctrl-shift-z` | Windows | `text.redo` | `fini.redo` | As above |
+| ComposeText | `ctrl-y` | Windows | `text.redo` | `fini.redo` | As above |
+| AgentDraftEdit | `cmd-z` | macOS | `text.undo` | `fini.undo` | Text undo in the agent-draft editor (D77) |
+| AgentDraftEdit | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | Text redo in the agent-draft editor (D77) |
+| AgentDraftEdit | `ctrl-z` | Windows | `text.undo` | `fini.undo` | As above |
+| AgentDraftEdit | `ctrl-shift-z` | Windows | `text.redo` | `fini.redo` | As above |
+| AgentDraftEdit | `ctrl-y` | Windows | `text.redo` | `fini.redo` | As above |
+| SearchText | `cmd-z` | macOS | `text.undo` | `fini.undo` | D77 |
+| SearchText | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | D77 |
+| SearchText | `ctrl-z` | Windows | `text.undo` | `fini.undo` | D77 |
+| SearchText | `ctrl-shift-z` | Windows | `text.redo` | `fini.redo` | D77 |
+| SearchText | `ctrl-y` | Windows | `text.redo` | `fini.redo` | D77 |
+| TextInput | `cmd-z` | macOS | `text.undo` | `fini.undo` | D77 |
+| TextInput | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | D77 |
+| TextInput | `ctrl-z` | Windows | `text.undo` | `fini.undo` | D77 |
+| TextInput | `ctrl-shift-z` | Windows | `text.redo` | `fini.redo` | D77 |
+| TextInput | `ctrl-y` | Windows | `text.redo` | `fini.redo` | D77 |
+| Palette | `cmd-z` | macOS | `text.undo` | `fini.undo` | D77 |
+| Palette | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | D77 |
+| Palette | `ctrl-z` | Windows | `text.undo` | `fini.undo` | D77 |
+| Palette | `ctrl-shift-z` | Windows | `text.redo` | `fini.redo` | D77 |
+| Palette | `ctrl-y` | Windows | `text.redo` | `fini.redo` | D77 |
+| QuoteBlock | `escape` | both | `fini.quote.leave` | `fini.compose.close` | First `Esc` leaves the quote, the second closes the composer |
+| Autocomplete | `escape` | both | `autocomplete.dismiss` | `fini.compose.close` | First `Esc` closes suggestions, the second closes the composer |
+| AgentDrafts | `i` | both | `fini.agent_draft.edit` | `fini.view.metadata` | `superhuman` preset only, where `I` is Metadata |
+| AttachmentLibrary | `i` | both | `fini.attachment.show_duplicates` | `fini.view.metadata` | `superhuman` preset only |
+| AttachmentLibrary | `cmd-c` | macOS | `fini.attachment.copy` | `fini.copy_thread` | A row is a file; copy the file |
+| AttachmentLibrary | `ctrl-c` | Windows | `fini.attachment.copy` | `fini.copy_thread` | As above |
+| AttachmentStrip | `cmd-y` | macOS | `fini.attachment.quick_look` | `fini.attachment.quick_look_all` | ATT: ⌘Y on a chip previews that chip |
 <!-- shadows:end -->
 
 ## Command registry: unbound commands
@@ -334,43 +334,43 @@ Under D29 every command id lives in this file. The commands below have **no defa
 <!-- registry:begin -->
 | Command | Title | Appears in | Key |
 |---|---|---|---|
-| `riffle.about` | About Riffle | 11 › App menu | |
-| `riffle.account.add` | Add Account… | 11 › File | |
-| `riffle.account.remove` | Account ▸ Revoke Access and Remove… | 11 › Mailbox | |
-| `riffle.account.resync` | Account ▸ Full Resync… | 11 › Mailbox | |
-| `riffle.account.toggle_sync` | Account ▸ Pause Sync / Resume Sync | 11 › Mailbox | |
-| `riffle.check_updates` | Check for Updates… | 11 › App menu | |
-| `riffle.compose.quote_decrease` | Quote Level ▸ Decrease | 11 › Format | |
-| `riffle.compose.quote_increase` | Quote Level ▸ Increase | 11 › Format | |
-| `riffle.compose.spellcheck_toggle` | Spelling ▸ Check Spelling While Typing | 11 › Edit | |
-| `riffle.copy_sender` | Copy Sender Address | 11 › Message row (list) | |
-| `riffle.done_all_in_view` | Mark All in View Done… | 11 › Mailbox | |
-| `riffle.empty_spam` | Empty Spam | 11 › Mailbox | |
-| `riffle.empty_trash` | Empty Trash | 11 › Mailbox | |
-| `riffle.export_diagnostics` | Export Diagnostics… | 11 › Help | |
-| `riffle.forward_as_attachment` | Forward as Attachment | 11 › Message | |
-| `riffle.go_to.screened_out` | Screened Out | 10; 11 › Go | |
-| `riffle.help` | Riffle Help | 11 › Help | |
-| `riffle.help.mcp` | Connect an Agent (MCP Guide) | 11 › Help | |
-| `riffle.help.whats_new` | What's New in Riffle | 11 › Help | |
-| `riffle.help.phone` | Use Riffle with Your Phone | 11 › Help | |
-| `riffle.make_default_mail_app` | Make Riffle the Default Mail App | 11 › App menu | |
-| `riffle.mark_all_read` | Mark All as Read in View | 11 › Mailbox | |
-| `riffle.redirect` | Redirect… | 11 › Message | |
-| `riffle.report_issue` | Report an Issue… | 11 › Help | |
-| `riffle.rule_from_message` | Create Rule from Message… | 11 › Message | |
-| `riffle.rules` | Rules… | 11 › Mailbox | |
-| `riffle.search.edit_saved` | Edit Saved Searches… | 11 › Mailbox | |
-| `riffle.search.save` | New Saved Search… | 11 › Mailbox | |
-| `riffle.settings.accounts` | Accounts… | 11 › App menu | |
-| `riffle.sync_account` | Sync Account | 11 › Mailbox | |
-| `riffle.sync_status` | Sync Status… | 11 › Mailbox | |
-| `riffle.toggle_offline` | Go Offline / Go Online | 11 › Mailbox | |
-| `riffle.unsubscribe` | Unsubscribe… | 11 › Message | |
-| `riffle.view.density` | Density ▸ Compact / Comfortable / Roomy | 11 › View | |
-| `riffle.view.reader_position` | Reader ▸ Right / Below / Off | 11 › View | |
-| `riffle.view.theme` | Appearance ▸ System / Light / Dark | 11 › View | |
-| `riffle.window.viewer` | Message Viewer | 11 › Window | |
+| `fini.about` | About Fini | 11 › App menu | |
+| `fini.account.add` | Add Account… | 11 › File | |
+| `fini.account.remove` | Account ▸ Revoke Access and Remove… | 11 › Mailbox | |
+| `fini.account.resync` | Account ▸ Full Resync… | 11 › Mailbox | |
+| `fini.account.toggle_sync` | Account ▸ Pause Sync / Resume Sync | 11 › Mailbox | |
+| `fini.check_updates` | Check for Updates… | 11 › App menu | |
+| `fini.compose.quote_decrease` | Quote Level ▸ Decrease | 11 › Format | |
+| `fini.compose.quote_increase` | Quote Level ▸ Increase | 11 › Format | |
+| `fini.compose.spellcheck_toggle` | Spelling ▸ Check Spelling While Typing | 11 › Edit | |
+| `fini.copy_sender` | Copy Sender Address | 11 › Message row (list) | |
+| `fini.done_all_in_view` | Mark All in View Done… | 11 › Mailbox | |
+| `fini.empty_spam` | Empty Spam | 11 › Mailbox | |
+| `fini.empty_trash` | Empty Trash | 11 › Mailbox | |
+| `fini.export_diagnostics` | Export Diagnostics… | 11 › Help | |
+| `fini.forward_as_attachment` | Forward as Attachment | 11 › Message | |
+| `fini.go_to.screened_out` | Screened Out | 10; 11 › Go | |
+| `fini.help` | Fini Help | 11 › Help | |
+| `fini.help.mcp` | Connect an Agent (MCP Guide) | 11 › Help | |
+| `fini.help.whats_new` | What's New in Fini | 11 › Help | |
+| `fini.help.phone` | Use Fini with Your Phone | 11 › Help | |
+| `fini.make_default_mail_app` | Make Fini the Default Mail App | 11 › App menu | |
+| `fini.mark_all_read` | Mark All as Read in View | 11 › Mailbox | |
+| `fini.redirect` | Redirect… | 11 › Message | |
+| `fini.report_issue` | Report an Issue… | 11 › Help | |
+| `fini.rule_from_message` | Create Rule from Message… | 11 › Message | |
+| `fini.rules` | Rules… | 11 › Mailbox | |
+| `fini.search.edit_saved` | Edit Saved Searches… | 11 › Mailbox | |
+| `fini.search.save` | New Saved Search… | 11 › Mailbox | |
+| `fini.settings.accounts` | Accounts… | 11 › App menu | |
+| `fini.sync_account` | Sync Account | 11 › Mailbox | |
+| `fini.sync_status` | Sync Status… | 11 › Mailbox | |
+| `fini.toggle_offline` | Go Offline / Go Online | 11 › Mailbox | |
+| `fini.unsubscribe` | Unsubscribe… | 11 › Message | |
+| `fini.view.density` | Density ▸ Compact / Comfortable / Roomy | 11 › View | |
+| `fini.view.reader_position` | Reader ▸ Right / Below / Off | 11 › View | |
+| `fini.view.theme` | Appearance ▸ System / Light / Dark | 11 › View | |
+| `fini.window.viewer` | Message Viewer | 11 › Window | |
 <!-- registry:end -->
 
 ## Command coverage by source file
@@ -379,7 +379,7 @@ Every key named in another spec file, and where it lands in the table. Rows mark
 
 | File | Keys or commands named there | Resolution in this file |
 |---|---|---|
-| 02 PRV | `riffle.reauth_account` on `R` only while the banner has focus, reached with `Tab` (REQ-PRV-10); `G 1`–`G 9` account jumps (REQ-PRV-27) | `Banner` `R`/`Enter` as asked, plus `Shift-R` from `Mail`; the banner is reached with `Ctrl-Tab`, because `Tab` in the list switches splits; accounts are `Cmd-1`…`Cmd-9` (**changes**) |
+| 02 PRV | `fini.reauth_account` on `R` only while the banner has focus, reached with `Tab` (REQ-PRV-10); `G 1`–`G 9` account jumps (REQ-PRV-27) | `Banner` `R`/`Enter` as asked, plus `Shift-R` from `Mail`; the banner is reached with `Ctrl-Tab`, because `Tab` in the list switches splits; accounts are `Cmd-1`…`Cmd-9` (**changes**) |
 | 03 TRI | Names commands only (D29) and hands 09 five constraints: Reclassify not on `C`; Mark read/unread not on Undo's key; a Go to key for every view (Important, Other cycling Notifications › Marketing, Screener, Starred, Snoozed, Muted, All Mail); single keys for Next/Previous; a single key for Open Possibly critical (REQ-TRI-39) | Reclassify `Shift-C` then `1`–`4`; read/unread `Shift-U` (Undo is `U`); `G I`, `G O` (pressing `G O` again cycles Notifications, Marketing), `G N`, `G P`, `G Y`, `G S`, `G Z`, `G M`, `G E`; `J`/`K`; Possibly critical `W`. One wording change (**changes**) |
 | 04 RDR | `J`, `K`, `E`, `H`, `Cmd-K`, `Cmd-C` in the body | `Mail`, `Global`; `Cmd-C` in the body is system copy |
 | 05 CMP | `C`, `R`, `A`, `F`, `Cmd-Shift-O`, `Cmd-Enter`, `Cmd-Shift-Enter`, `Cmd-Shift-L`, `Cmd-Opt-P`, `Cmd-B`/`I`, `Cmd-Shift-K`, `Cmd-Shift-A`/`C`/`B`/`M`, `Esc`, quote `Space`/`Delete`, `U`/`Cmd-Z` undo send, Discard, Agent Drafts actions, `G A` | All bound (`Compose`, `ComposeText`, `QuoteBlock`, `AgentDrafts`) |
@@ -388,11 +388,11 @@ Every key named in another spec file, and where it lands in the table. Rows mark
 | 08 AGT | Review outcomes approved, edited, discarded, rejected (D81); `agents.toggle_pause` (REQ-AGT-35) | `AgentDrafts` `Enter`/`I`/`Delete`/`Shift-Delete`; `agents.toggle_pause` on `Cmd-Shift-.` |
 | 10 WIN | footer hints, `G O`, `⇧⌘N`, `Esc`, `Tab`/`⇧Tab` cycling panes (REQ-WIN-21) | Pane cycling is `Ctrl-Tab` / `Ctrl-Shift-Tab`; `Tab` in List switches split (**changes**) |
 | 11 MNU | every ⌘ shortcut and single key in the menu tables | All reconciled; 16 menu edits (**changes**) |
-| 12 SET | presets Riffle / Gmail / Apple Mail, sequence timeout 1000 ms, single-key toggle, global New Message hotkey | Presets are `riffle` and `superhuman`; timeout 1500 ms (**changes**) |
+| 12 SET | presets Fini / Gmail / Apple Mail, sequence timeout 1000 ms, single-key toggle, global New Message hotkey | Presets are `fini` and `superhuman`; timeout 1500 ms (**changes**) |
 | 14 PLT | menu bar extra "Pause agents"; `E`, `S`, `J`/`K`, `U` latency | `agents.toggle_pause`; `Mail` |
-| 15 SEC | "Pause all agents" shortcut (REQ-SEC-24); `R` on a DMARC-fail message opens a confirmation (REQ-SEC-15) | `agents.toggle_pause` on `Cmd-Shift-.` / `Ctrl+Shift+.`; REQ-SEC-15 is behaviour of `riffle.reply`, not a different binding |
+| 15 SEC | "Pause all agents" shortcut (REQ-SEC-24); `R` on a DMARC-fail message opens a confirmation (REQ-SEC-15) | `agents.toggle_pause` on `Cmd-Shift-.` / `Ctrl+Shift+.`; REQ-SEC-15 is behaviour of `fini.reply`, not a different binding |
 
-**Commands with no default key** (reachable from `Cmd-K` and their menu): About, Check for Updates, Accounts…, Make Riffle the Default Mail App, Show All, Export as PDF, Add Account, Save Attachments… (reader level), Reader position, Density, Appearance, Forward as Attachment, Unsubscribe, Create Rule from Message, Sync Account, Go Offline / Online, Mark All as Read in View, Done All in View, New Saved Search, Edit Saved Searches, Rules, Empty Trash, Empty Spam, Full Resync, Pause / Resume Sync, Revoke Access and Remove, Sync Status, Zoom (window), Bring All to Front, Riffle Help, Connect an Agent, What's New, Report an Issue, Export Diagnostics, Refresh Signatures, Remove Signature, Convert Signature to Text, Revert Agent Labels, Undo Send, Classify Thread…
+**Commands with no default key** (reachable from `Cmd-K` and their menu): About, Check for Updates, Accounts…, Make Fini the Default Mail App, Show All, Export as PDF, Add Account, Save Attachments… (reader level), Reader position, Density, Appearance, Forward as Attachment, Unsubscribe, Create Rule from Message, Sync Account, Go Offline / Online, Mark All as Read in View, Done All in View, New Saved Search, Edit Saved Searches, Rules, Empty Trash, Empty Spam, Full Resync, Pause / Resume Sync, Revoke Access and Remove, Sync Status, Zoom (window), Bring All to Front, Fini Help, Connect an Agent, What's New, Report an Issue, Export Diagnostics, Refresh Signatures, Remove Signature, Convert Signature to Text, Revert Agent Labels, Undo Send, Classify Thread…
 
 ## Chords
 
@@ -407,10 +407,10 @@ Every key named in another spec file, and where it lands in the table. Rows mark
 
 ## Conflict check: macOS
 
-Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the Cocoa text system, and what Riffle does with it. The script reads the two lists below.
+Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the Cocoa text system, and what Fini does with it. The script reads the two lists below.
 
 <!-- reserved-mac:begin -->
-| Keystroke | System meaning | Riffle |
+| Keystroke | System meaning | Fini |
 |---|---|---|
 | `cmd-space` | Spotlight | Never bound |
 | `ctrl-space` | Previous input source | Never bound |
@@ -433,7 +433,7 @@ Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the 
 | `ctrl-[1-9]` | Switch to Desktop N (when enabled) | Never bound (11's ⌃1–⌃9 are removed) |
 | `ctrl-f[1-8]` | Full Keyboard Access focus keys | Never bound |
 | `cmd-t` | Show Fonts | Never bound |
-| `cmd-shift-/` | Help menu search | Kept, not bound by Riffle |
+| `cmd-shift-/` | Help menu search | Kept, not bound by Fini |
 | `ctrl-a` | Line start (Cocoa text) | Never bound |
 | `ctrl-e` | Line end | Never bound |
 | `ctrl-f` | Forward char | Never bound |
@@ -448,43 +448,43 @@ Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the 
 | `ctrl-y` | Yank | Never bound |
 <!-- reserved-mac:end -->
 
-**Kept shortcuts** keep their standard meaning in every context. The script resolves each one in every context (with fallback) and fails if it reaches any command outside the allowed set. *(unbound)* means Riffle never binds it and the system or Cocoa handles it.
+**Kept shortcuts** keep their standard meaning in every context. The script resolves each one in every context (with fallback) and fails if it reaches any command outside the allowed set. *(unbound)* means Fini never binds it and the system or Cocoa handles it.
 
 <!-- kept-mac:begin -->
-| Keystroke | Standard meaning | Allowed Riffle commands |
+| Keystroke | Standard meaning | Allowed Fini commands |
 |---|---|---|
 | `cmd-h` | Hide app | `app.hide` |
 | `cmd-alt-h` | Hide others | `app.hide_others` |
 | `cmd-m` | Minimise | `window.minimize` |
 | `cmd-q` | Quit | `app.quit` |
 | `cmd-w` | Close window | `window.close` |
-| `cmd-,` | Settings | `riffle.settings` |
-| `cmd-c` | Copy | `riffle.copy_thread`, `riffle.attachment.copy` |
+| `cmd-,` | Settings | `fini.settings` |
+| `cmd-c` | Copy | `fini.copy_thread`, `fini.attachment.copy` |
 | `cmd-v` | Paste | (unbound) |
 | `cmd-x` | Cut | (unbound) |
-| `cmd-a` | Select all | `riffle.select_all` |
-| `cmd-z` | Undo | `riffle.undo`, `text.undo` |
-| `cmd-shift-z` | Redo | `riffle.redo`, `text.redo` |
-| `cmd-f` | Find | `riffle.find`, `text.find` |
-| `cmd-g` | Find next | `riffle.find_next` |
-| `cmd-shift-g` | Find previous | `riffle.find_previous` |
+| `cmd-a` | Select all | `fini.select_all` |
+| `cmd-z` | Undo | `fini.undo`, `text.undo` |
+| `cmd-shift-z` | Redo | `fini.redo`, `text.redo` |
+| `cmd-f` | Find | `fini.find`, `text.find` |
+| `cmd-g` | Find next | `fini.find_next` |
+| `cmd-shift-g` | Find previous | `fini.find_previous` |
 | `cmd-e` | Use selection for find | (unbound) |
 | `cmd-j` | Jump to selection | (unbound) |
-| `cmd-b` | Bold | `riffle.compose.bold` |
-| `cmd-i` | Italic | `riffle.compose.italic` |
-| `cmd-p` | Print | `riffle.print` |
+| `cmd-b` | Bold | `fini.compose.bold` |
+| `cmd-i` | Italic | `fini.compose.italic` |
+| `cmd-p` | Print | `fini.print` |
 | `cmd-shift-p` | Page Setup (File menu, system item; why HTML preview is `Cmd-Opt-P`) | (unbound) |
-| `cmd-s` | Save | `riffle.compose.save`, `riffle.attachment.save` |
-| `cmd-n` | New | `riffle.compose` |
+| `cmd-s` | Save | `fini.compose.save`, `fini.attachment.save` |
+| `cmd-n` | New | `fini.compose` |
 | `ctrl-cmd-f` | Full screen | `window.full_screen` |
-| `cmd-shift-c` | Show Colors (rich text) | **Override:** `riffle.compose.cc` in Compose only (no rich-text editor, so Colors has no use) |
-| `cmd-0` | Actual size (browsers) | **Override:** `riffle.account.all` (D23); Actual size is `cmd-alt-0` |
+| `cmd-shift-c` | Show Colors (rich text) | **Override:** `fini.compose.cc` in Compose only (no rich-text editor, so Colors has no use) |
+| `cmd-0` | Actual size (browsers) | **Override:** `fini.account.all` (D23); Actual size is `cmd-alt-0` |
 <!-- kept-mac:end -->
 
 ## Conflict check: Windows
 
 <!-- reserved-win:begin -->
-| Keystroke or rule | System meaning | Riffle |
+| Keystroke or rule | System meaning | Fini |
 |---|---|---|
 | `ctrl-alt-*` | AltGr on European layouts (types `@`, `€`) | No default uses `Ctrl+Alt` |
 | `win-*` | Windows shell | Never bound |
@@ -500,21 +500,21 @@ Each standard macOS shortcut from Apple's *Mac keyboard shortcuts* page and the 
 <!-- reserved-win:end -->
 
 <!-- kept-win:begin -->
-| Keystroke | Standard meaning | Allowed Riffle commands |
+| Keystroke | Standard meaning | Allowed Fini commands |
 |---|---|---|
-| `ctrl-c` | Copy | `riffle.copy_thread`, `riffle.attachment.copy` |
+| `ctrl-c` | Copy | `fini.copy_thread`, `fini.attachment.copy` |
 | `ctrl-v` | Paste | (unbound) |
 | `ctrl-x` | Cut | (unbound) |
-| `ctrl-a` | Select all | `riffle.select_all` |
-| `ctrl-z` | Undo | `riffle.undo`, `text.undo` |
-| `ctrl-y` | Redo | `riffle.redo`, `text.redo` |
-| `ctrl-shift-z` | Redo | `riffle.redo`, `text.redo` |
-| `ctrl-s` | Save | `riffle.compose.save`, `riffle.attachment.save` |
-| `ctrl-p` | Print | `riffle.print` |
-| `ctrl-f` | Find | `riffle.find`, `text.find` |
-| `ctrl-n` | New | `riffle.compose` |
+| `ctrl-a` | Select all | `fini.select_all` |
+| `ctrl-z` | Undo | `fini.undo`, `text.undo` |
+| `ctrl-y` | Redo | `fini.redo`, `text.redo` |
+| `ctrl-shift-z` | Redo | `fini.redo`, `text.redo` |
+| `ctrl-s` | Save | `fini.compose.save`, `fini.attachment.save` |
+| `ctrl-p` | Print | `fini.print` |
+| `ctrl-f` | Find | `fini.find`, `text.find` |
+| `ctrl-n` | New | `fini.compose` |
 | `ctrl-w` | Close window | `window.close` |
-| `ctrl-0` | Reset zoom (browsers) | **Override:** `riffle.account.all` (D23) |
+| `ctrl-0` | Reset zoom (browsers) | **Override:** `fini.account.all` (D23) |
 <!-- kept-win:end -->
 
 ## Windows mapping
@@ -554,18 +554,18 @@ A sheet over the main window lists every binding in the active keymap, user over
 
 ## User keymap
 
-- **File:** `~/Library/Application Support/Riffle/keymap.json` (macOS) and `%APPDATA%\Riffle\keymap.json` (Windows). It is a JSON array of `{ "context": "<Context>" | null, "bindings": { "<keystroke>": "<command>" | null } }`, the same shape as Zed's and Allele's keymaps. `null` as the value unbinds a default. `//` line comments are allowed.
+- **File:** `~/Library/Application Support/Fini/keymap.json` (macOS) and `%APPDATA%\Fini\keymap.json` (Windows). It is a JSON array of `{ "context": "<Context>" | null, "bindings": { "<keystroke>": "<command>" | null } }`, the same shape as Zed's and Allele's keymaps. `null` as the value unbinds a default. `//` line comments are allowed.
 - **Merging:** user entries override the preset per `(context, keystroke)`. Every other default stays.
-- **Presets** (`keyboard.preset` in settings): `riffle` (default, the table above) and `superhuman`. Like Mimestream's shortcut sets, a preset changes a fixed list of `Mail` bindings:
+- **Presets** (`keyboard.preset` in settings): `fini` (default, the table above) and `superhuman`. Like Mimestream's shortcut sets, a preset changes a fixed list of `Mail` bindings:
 
 <!-- presets:begin -->
-| Context | Key | `riffle` | `superhuman` |
+| Context | Key | `fini` | `superhuman` |
 |---|---|---|---|
-| Mail | `z` | `riffle.snooze` | `riffle.undo` |
-| Mail | `u` | `riffle.undo` | `riffle.toggle_read` |
-| Mail | `h` | `riffle.view.metadata` | `riffle.snooze` |
-| Mail | `i` | (unbound) | `riffle.view.metadata` |
-| Mail | `shift-u` | `riffle.toggle_read` | (unbound) |
+| Mail | `z` | `fini.snooze` | `fini.undo` |
+| Mail | `u` | `fini.undo` | `fini.toggle_read` |
+| Mail | `h` | `fini.view.metadata` | `fini.snooze` |
+| Mail | `i` | (unbound) | `fini.view.metadata` |
+| Mail | `shift-u` | `fini.toggle_read` | (unbound) |
 <!-- presets:end -->
 
   Mute is `Shift-M` in both presets (D70), so it is no longer a preset difference.
@@ -593,9 +593,9 @@ Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on
 <!-- check-summary:begin -->
 ```
 contexts=18 table_rows=210
-bindings mac/riffle=212
+bindings mac/fini=212
 bindings mac/superhuman=212
-bindings win/riffle=198
+bindings win/fini=198
 bindings win/superhuman=198
 reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=52
 win_exceptions=44 win_mechanical_mismatch=0
@@ -608,9 +608,9 @@ KEYMAP-CHECK collisions=0 undeclared_shadows=0 chord_conflicts=0 text_leaks=0 re
 
 **Cross-file check (REQ-KEY-32).** `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` checks the other spec files against this one:
 
-- **A. Command ids.** Every backticked `riffle.*` command id in `docs/spec/*.md` is a command in the binding table or in the *Command registry: unbound commands*. File names such as `riffle.db` are not command ids.
+- **A. Command ids.** Every backticked `fini.*` command id in `docs/spec/*.md` is a command in the binding table or in the *Command registry: unbound commands*. File names such as `fini.db` are not command ids.
 - **R. Registry.** Every registry row has a blank Key and is absent from the binding table. Its *Appears in* names exactly the files that use the id, and at least one other file uses it.
-- **B. 11's keys.** This covers every table in 11 that has a *Command* column: menu bar, Dock and context menus. Each key 11 shows in its *⌘ shortcut* or *Key* cell is converted from glyphs and must be a macOS binding of that same command here. Rows naming several commands (`riffle.reply` / `reply_all` / `forward` with `R` / `A` / `F`) are matched by position. `riffle.classify.*` matches every command with that prefix. A `system` item's key must be on the Kept or reserved macOS lists; the check does not test which system action it names.
+- **B. 11's keys.** This covers every table in 11 that has a *Command* column: menu bar, Dock and context menus. Each key 11 shows in its *⌘ shortcut* or *Key* cell is converted from glyphs and must be a macOS binding of that same command here. Rows naming several commands (`fini.reply` / `reply_all` / `forward` with `R` / `A` / `F`) are matched by position. `fini.classify.*` matches every command with that prefix. A `system` item's key must be on the Kept or reserved macOS lists; the check does not test which system action it names.
 - **Blank cells.** 11 defines a blank cell as "09 has no binding". So for each command in a menu-bar table, each kind of key bound here must be shown on at least one of its 11 rows: a modifier shortcut, and a single key or chord.
 - `RESULT=PASS` requires `unknown_ids=0`, `registry_errors=0`, `menu_mismatch=0` and at least one menu key checked.
 
@@ -640,7 +640,7 @@ Under D29 these files defer to this one. Each item is an exact edit; none is mad
 
 ### 02-accounts-providers.md
 
-1. **REQ-PRV-10:** replace "(reached with `Tab` from the list or by clicking the banner)" with "(reached with `Ctrl-Tab`, Windows `F6`, from the list, or by clicking the banner; `Tab` in the list switches splits)". Add: "`Shift-R` in the list or reader also re-authenticates the account whose banner is showing." The command name `riffle.reauth_account` and `R` = Reply elsewhere already match.
+1. **REQ-PRV-10:** replace "(reached with `Tab` from the list or by clicking the banner)" with "(reached with `Ctrl-Tab`, Windows `F6`, from the list, or by clicking the banner; `Tab` in the list switches splits)". Add: "`Shift-R` in the list or reader also re-authenticates the account whose banner is showing." The command name `fini.reauth_account` and `R` = Reply elsewhere already match.
 2. **Accounts, position paragraph:** replace "the `G 1`…`G 9` jumps" with "the `Cmd-1`…`Cmd-9` account filters".
 3. **REQ-PRV-27:** replace "the `G 1`–`G 9` shortcuts" with "the `Cmd-1`–`Cmd-9` shortcuts", and in its Acceptance replace "makes `G 1` open B's inbox" with "makes `Cmd-1` filter the current view to B".
 
@@ -651,7 +651,7 @@ Under D29 these files defer to this one. Each item is an exact edit; none is mad
 
 ### 06-attachments.md
 
-1. **Strip key table and REQ-ATT-27 to REQ-ATT-31:** replace each key with its command name, keeping the key in brackets as "(key: 09)" if wanted: `riffle.attachment.focus_strip` (Tab), `riffle.attachment.leave` (Shift-Tab, Esc), `riffle.attachment.next` / `previous` (→ / ←), `riffle.attachment.quick_look` (Space, ⌘Y), `riffle.attachment.open` (Enter), `riffle.attachment.save` (⌘S), `riffle.attachment.save_all` (⌥⇧⌘S), `riffle.attachment.copy` (⌘C), `riffle.attachment.reveal` (⌥⌘R); library `riffle.go_to.attachments` (G F), `riffle.attachment.toggle_layout` (V), `riffle.attachment.show_duplicates` (I), `riffle.attachment.show_source` (⌥Enter).
+1. **Strip key table and REQ-ATT-27 to REQ-ATT-31:** replace each key with its command name, keeping the key in brackets as "(key: 09)" if wanted: `fini.attachment.focus_strip` (Tab), `fini.attachment.leave` (Shift-Tab, Esc), `fini.attachment.next` / `previous` (→ / ←), `fini.attachment.quick_look` (Space, ⌘Y), `fini.attachment.open` (Enter), `fini.attachment.save` (⌘S), `fini.attachment.save_all` (⌥⇧⌘S), `fini.attachment.copy` (⌘C), `fini.attachment.reveal` (⌥⌘R); library `fini.go_to.attachments` (G F), `fini.attachment.toggle_layout` (V), `fini.attachment.show_duplicates` (I), `fini.attachment.show_source` (⌥Enter).
 2. **Cross-file dependencies, 09 bullet:** mark it done ("09 carries the `AttachmentStrip` and `AttachmentLibrary` contexts").
 3. Add one sentence: "On Windows, ⌘Y, ⌥⇧⌘S and ⌥⌘R have no shortcut (`Ctrl+Y` is Redo and `Ctrl+Alt` is AltGr); Space, the menus and `Ctrl+K` reach those commands."
 
@@ -665,13 +665,13 @@ Applied; verified by `--crossref` (`menu_mismatch=0`). The non-key items, Pause 
 
 ### 12-settings.md
 
-1. **Keyboard › Shortcut preset:** "Riffle (Superhuman-style) / Gmail / Apple Mail" → "Riffle / Superhuman" (`keyboard.preset` = `riffle` | `superhuman`; KEY defines two presets).
+1. **Keyboard › Shortcut preset:** "Fini (Superhuman-style) / Gmail / Apple Mail" → "Fini / Superhuman" (`keyboard.preset` = `fini` | `superhuman`; KEY defines two presets).
 2. **Keyboard › Sequence timeout:** default 1000 ms → 1500 ms (range 500–2000 ms unchanged).
-3. **Show shortcut bar row:** applied. 12 names the command `riffle.view.shortcut_bar` (`Cmd-Alt-/`), as 10 and 11 do; the setting key `view.footer` stays.
+3. **Show shortcut bar row:** applied. 12 names the command `fini.view.shortcut_bar` (`Cmd-Alt-/`), as 10 and 11 do; the setting key `view.footer` stays.
 
 ### 13-appearance.md
 
-1. **The per-message toggle:** applied. 13 names the command `riffle.view.original_colours` on `Cmd-Alt-Shift-D`, with no Windows key, matching the binding table and 11's View menu.
+1. **The per-message toggle:** applied. 13 names the command `fini.view.original_colours` on `Cmd-Alt-Shift-D`, with no Windows key, matching the binding table and 11's View menu.
 
 No change is needed in 04, 07, 08, 14 or 15: their keys already match this table. Both renames above are applied; `--crossref` reports `unknown_ids=0`.
 
@@ -709,14 +709,14 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
 - **WebView focus (if RDR picks WKWebView).** A WebView in the reader takes key events. Overcome by the RDR requirement that the reader forwards unhandled keys to GPUI. If the spike cannot meet it, `Reader` bindings fall back to the List focus model: the reader is never focused for keys.
 - **Discoverability of single-letter keys and chords.** Overcome by the footer hints (WIN), the palette showing a shortcut on every row, and the `?` overlay.
 - **Windows has no `Cmd` key, and `Ctrl+Alt` is AltGr.** Overcome by the mechanical mapping with an explicit exception column, checked by the script (REQ-KEY-17).
-- **A system or third-party global shortcut can still shadow a Riffle key** on a particular machine (for example a clipboard manager on `Cmd-Shift-V`). Riffle cannot detect every one. Overcome by the reserved lists, Settings → Keyboard warnings, and `Cmd-K` reaching every command.
+- **A system or third-party global shortcut can still shadow a Fini key** on a particular machine (for example a clipboard manager on `Cmd-Shift-V`). Fini cannot detect every one. Overcome by the reserved lists, Settings → Keyboard warnings, and `Cmd-K` reaching every command.
 
 ## Requirements
 
 - **REQ-KEY-01** Every user-facing action is a named command reachable from the command palette, including actions that have no default key.
   Acceptance: A test lists all registered commands and finds each one when its exact title is typed into the palette.
 - **REQ-KEY-02** The default keymap binds exactly the rows of this file's binding table, in the contexts listed, and nothing else.
-  Acceptance: A test loads the `riffle` preset and compares every binding to a fixture generated by `scripts/keymap-check.py --fixture` from the binding table, with zero differences on macOS and on Windows.
+  Acceptance: A test loads the `fini` preset and compares every binding to a fixture generated by `scripts/keymap-check.py --fixture` from the binding table, with zero differences on macOS and on Windows.
 - **REQ-KEY-03** No two default bindings share the same keystroke in the same context, and no inner binding shadows a parent binding unless it is listed under *Deliberate overrides*.
   Acceptance: `scripts/keymap-check.py` reports `collisions=0` and `undeclared_shadows=0` for both presets on both platforms, including the `Screener`, `AgentDrafts`, `AgentDraftEdit`, `AttachmentLibrary`, `AttachmentStrip`, `Banner`, `QuoteBlock` and `Autocomplete` contexts.
 - **REQ-KEY-04** No default binding uses a reserved shortcut, and every Kept shortcut resolves in every context only to its standard command.
@@ -733,7 +733,7 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
   Acceptance: Select 3 threads, press `Cmd-K`, and the header shows "Acting on 3 threads". Running Done from it removes all three.
 - **REQ-KEY-10** Palette results are ranked by the tier table plus frecency and context boosts, with alphabetical tie-break.
   Acceptance: A unit test with fixed usage history gives `sad` → Send and Done first, `rep` → Reply before Reply All, and identical order across 100 runs.
-- **REQ-KEY-11** Palette aliases map other clients' terms onto Riffle commands (`archive` → Done, `remind` → Snooze, `headers` → Metadata, `files` → Attachment library).
+- **REQ-KEY-11** Palette aliases map other clients' terms onto Fini commands (`archive` → Done, `remind` → Snooze, `headers` → Metadata, `files` → Attachment library).
   Acceptance: Typing `archive` puts Done as the first result.
 - **REQ-KEY-12** The palette shows the bound shortcut on every command row, taken from the active keymap on the active platform, user overrides included.
   Acceptance: After rebinding Done to `D` in `keymap.json`, the Done row shows `D`.
@@ -742,7 +742,7 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
 - **REQ-KEY-14** `?` opens an overlay listing every active binding, grouped by category, with the focused context's section first. Typing filters it.
   Acceptance: Pressing `?` in the Reader shows the Reader-relevant section first, and typing "star" leaves only the Star rows.
 - **REQ-KEY-15** The user keymap at the platform path overrides the preset per `(context, keystroke)`, and `null` unbinds.
-  Acceptance: A file binding `"d": "riffle.done"` in List and `"e": null` in Mail makes `D` mark done and `E` do nothing, with every other default unchanged.
+  Acceptance: A file binding `"d": "fini.done"` in List and `"e": null` in Mail makes `D` mark done and `E` do nothing, with every other default unchanged.
 - **REQ-KEY-16** Saving `keymap.json` applies it within 1 s without restart. A malformed file keeps the previous keymap and shows a banner naming the error line.
   Acceptance: Saving invalid JSON shows the banner with the line number, and the old bindings still work. Fixing it clears the banner within 1 s.
 - **REQ-KEY-17** On Windows, bindings map `Cmd`→`Ctrl` and `Opt`→`Alt`, the explicit exceptions (rows marked `×`) take precedence, and no default uses `Ctrl+Alt`, `Win`, `Alt+letter`, `F10` or `Ctrl+Shift+digit`.
@@ -750,8 +750,8 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
 - **REQ-KEY-18** Bindings with no modifier match by the character produced by the active keyboard layout, not by physical key position.
   Acceptance: On a German layout, `Shift-ß` (which types `?`) opens the shortcut overlay.
 - **REQ-KEY-19** Send, Send and Done, and Send later cannot be bound to a keystroke without a `Cmd` (Windows `Ctrl`) modifier. Such entries are rejected with a banner.
-  Acceptance: A keymap entry `"s": "riffle.send"` in Compose is ignored, and the banner says Send requires a modifier.
-- **REQ-KEY-20** The `superhuman` preset differs from `riffle` only in the bindings listed in the preset table.
+  Acceptance: A keymap entry `"s": "fini.send"` in Compose is ignored, and the banner says Send requires a modifier.
+- **REQ-KEY-20** The `superhuman` preset differs from `fini` only in the bindings listed in the preset table.
   Acceptance: A test diffing the two presets finds exactly the five listed `Mail` keys changed (`Z`, `U`, `H`, `I`, `Shift-U`).
 - **REQ-KEY-21** Settings → Keyboard records a new keystroke for any command, warns when it conflicts with another binding in the same context, shadows a parent binding, clashes with a chord prefix, or hits a reserved shortcut on either platform, and writes the result to `keymap.json`.
   Acceptance: Recording `S` for Mute warns "S is Star in Mail", recording `G` for anything warns "G starts a chord", and recording `Cmd-Opt-D` warns that macOS reserves it.
@@ -775,9 +775,9 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
   Acceptance: With the Acme account in `needs_reauth`, pressing `Shift-R` in the inbox opens the Acme OAuth flow, and pressing `R` on a focused thread opens a reply.
 - **REQ-KEY-31** `Cmd-Shift-.` (Windows `Ctrl+Shift+.`) toggles Pause all agents from any context (REQ-SEC-24).
   Acceptance: Pressing `Cmd-Shift-.` while typing in a reply pauses agents, the toolbar shows the paused indicator, and pressing it again resumes them.
-- **REQ-KEY-32** Every `riffle.*` command id named in any spec file is a command in this file's binding table or in its *Command registry: unbound commands*. Every key shown in a table of 11 is a binding in this table of the command that row names, and every kind of key bound here for a menu command is shown in 11. Keys in other files' prose are not checked mechanically, because prose does not tie a key to a command. Those files name commands instead (D29).
+- **REQ-KEY-32** Every `fini.*` command id named in any spec file is a command in this file's binding table or in its *Command registry: unbound commands*. Every key shown in a table of 11 is a binding in this table of the command that row names, and every kind of key bound here for a menu command is shown in 11. Keys in other files' prose are not checked mechanically, because prose does not tie a key to a command. Those files name commands instead (D29).
   Acceptance: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` exits 0. It prints a `CROSSREF` line with `unknown_ids=0`, `registry_errors=0`, `menu_mismatch=0`, `menu_keys` above 0 and `RESULT=PASS`, matching the *crossref-summary* block under *Verification script*.
-- **REQ-KEY-33** Editing an agent draft in place (`I` in Agent Drafts) uses the `AgentDraftEdit` text context, whose parent is `Global`. No Send command is reachable from it. `Cmd-Enter` (Windows `Ctrl+Enter`) runs `riffle.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns to the queue, where Approve (`Enter`) is the only way forward (decisions.md D34, CMP REQ-CMP-35).
+- **REQ-KEY-33** Editing an agent draft in place (`I` in Agent Drafts) uses the `AgentDraftEdit` text context, whose parent is `Global`. No Send command is reachable from it. `Cmd-Enter` (Windows `Ctrl+Enter`) runs `fini.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns to the queue, where Approve (`Enter`) is the only way forward (decisions.md D34, CMP REQ-CMP-35).
   Acceptance: In Agent Drafts, press `I`, type "thanks", then press `Cmd-Enter`. Nothing is sent and no provider draft is created, the "Approve first" hint shows, and the draft stays pending in the queue with "thanks" in its body. Typing `e`, `#` and `j` in the editor inserts those characters. `Esc` then `Enter` opens the edited draft in compose as a provider draft. `scripts/keymap-check.py` reports `agent_draft_send_reachable=0`.
 
 ## References

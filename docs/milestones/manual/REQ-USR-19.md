@@ -2,7 +2,7 @@
 
 ## Why no test
 
-The acceptance is five consecutive working days of Patrick using Riffle as his only desktop mail client, with his personal Gmail, the Deverge Workspace and the client Workspace "Client A" connected, and no blocking defect recorded. That is a judgement about daily use with real accounts and a real client's admin consent (D4); no fixture can stand in for it.
+The acceptance is five consecutive working days of Patrick using Fini as his only desktop mail client, with his personal Gmail, the Deverge Workspace and the client Workspace "Client A" connected, and no blocking defect recorded. That is a judgement about daily use with real accounts and a real client's admin consent (D4); no fixture can stand in for it.
 
 ## Steps
 
@@ -14,12 +14,12 @@ Setup, once (under 5 minutes):
 
 Each working day, at the end of the day (under 2 minutes):
 
-4. Add a line to the record: the date, "Riffle only: yes/no", and any defect met. Mark a defect **blocking** if it made you open web mail or another client to get something done.
+4. Add a line to the record: the date, "Fini only: yes/no", and any defect met. Mark a defect **blocking** if it made you open web mail or another client to get something done.
 
 After day five:
 
-5. The requirement passes when the record shows five consecutive working days with "Riffle only: yes", names the client, and lists no blocking defect. Attach the record's path here.
+5. The requirement passes when the record shows five consecutive working days with "Fini only: yes", names the client, and lists no blocking defect. Attach the record's path here.
 
 ### Tests covering the testable part
 
-`cargo test -p riffle-app usr_06_triage_read_reply_compose_search_and_settings_by_keys_only` runs the daily flows end to end in the app's window model; `cargo test -p riffle-app sec_27_usr_10` runs a fixture session against a Gmail mock. Neither replaces a week of real use.
+`cargo test -p fini-app usr_06_triage_read_reply_compose_search_and_settings_by_keys_only` runs the daily flows end to end in the app's window model; `cargo test -p fini-app sec_27_usr_10` runs a fixture session against a Gmail mock. Neither replaces a week of real use.

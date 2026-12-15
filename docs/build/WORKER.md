@@ -1,4 +1,4 @@
-# Worker brief: building Riffle M1
+# Worker brief: building Fini M1
 
 Read `docs/BUILD-BRIEF.md` first. It holds the rules, and this file adds the mechanics.
 
@@ -53,7 +53,7 @@ Your prompt names your area prefixes. Read each id's full text and its Acceptanc
 - **Evidence lines:** append one per id to `docs/milestones/M1.md`, using exactly this form:
 
   ```
-  - REQ-SEC-05 | pass | cargo test -p riffle-store sec_05_blob_cache_encrypted
+  - REQ-SEC-05 | pass | cargo test -p fini-store sec_05_blob_cache_encrypted
   ```
 
   `google-half` and `macos-half` lines use the same form.

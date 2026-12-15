@@ -6,7 +6,7 @@ Previous reviewer: 2525689a-e941-4927-bf9d-f3262136a8ce (review 2, at f33128f); 
 
 Re-review 2, against GOAL-BRIEF.md, VISION.md and `decisions.md` (D35, D36, D37, D56, D80 and D91–D99 binding).
 
-**Keys.** keymap-check on 09 returns `RESULT=PASS`, with every counter at 0. The keys 12 quotes are `Cmd-,` (`riffle.settings`) and `Cmd-1`…`Cmd-9` (`riffle.account.n`), and both match 09's fixture. The Keyboard pane uses 09's names: `keyboard.preset`, presets `riffle` / `superhuman`, and a chord window of 1,500 ms.
+**Keys.** keymap-check on 09 returns `RESULT=PASS`, with every counter at 0. The keys 12 quotes are `Cmd-,` (`fini.settings`) and `Cmd-1`…`Cmd-9` (`fini.account.n`), and both match 09's fixture. The Keyboard pane uses 09's names: `keyboard.preset`, presets `fini` / `superhuman`, and a chord window of 1,500 ms.
 
 **Limits (D56).** I checked the Agents & MCP pane line by line against 08, and it mirrors 08:
 - Scopes: REQ-AGT-06's nine `read:*` / `write:*` names, with defaults `read:meta`, `read:body` and `read:headers`.
@@ -21,7 +21,7 @@ Re-review 2, against GOAL-BRIEF.md, VISION.md and `decisions.md` (D35, D36, D37,
 
 ## Re-review 3
 
-I checked each review-2 open finding against the spec at this commit. `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` returns `CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS`. A spec-wide grep finds no stale `riffle.view.footer`, `dark_html_toggle`, `label`/`triage`/`draft` scope, "accent colour" Critical count, or ⌘W card dismissal. I found no new defects.
+I checked each review-2 open finding against the spec at this commit. `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` returns `CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS`. A spec-wide grep finds no stale `fini.view.footer`, `dark_html_toggle`, `label`/`triage`/`draft` scope, "accent colour" Critical count, or ⌘W card dismissal. I found no new defects.
 
 ## Findings
 
@@ -50,7 +50,7 @@ I checked each review-2 open finding against the spec at this commit. `python3 s
   - REQ-AGT-28's scopes, the 0.8 confidence threshold and the Low Power / battery-below-20 % pause.
 
   The Acceptance matches the review's proxy-log test.
-- Status: closed — The Keyboard pane follows 09: presets Riffle / Superhuman, key `keyboard.preset` (09 line 496 uses the same name), and a 1500 ms default. The slider range is 1000–2500 ms (D98). 09's change list still says "500–2000 ms unchanged", but D98 records the decision and 12 asks 09 to restate it, so 12 is not the file in error.
+- Status: closed — The Keyboard pane follows 09: presets Fini / Superhuman, key `keyboard.preset` (09 line 496 uses the same name), and a 1500 ms default. The slider range is 1000–2500 ms (D98). 09's change list still says "500–2000 ms unchanged", but D98 records the decision and 12 asks 09 to restate it, so 12 is not the file in error.
 - Status: closed — Privacy & Security is fixed:
   - the contacts option is replaced by "people I have written to", from Sent, with no contacts scope;
   - a remote-content exceptions table with remove buttons is added (REQ-SEC-09);
@@ -68,9 +68,9 @@ I checked each review-2 open finding against the spec at this commit. `python3 s
 - Status: closed — Polling and the notification prompt are fixed:
   - Polling runs at the chosen interval whether the window is shown, hidden or closed (D94). The help text warns about intervals of 2 min and longer.
   - The permission prompt appears once, after the first account connects (D93). 14's REQ-PLT-07 is aligned: it requests at the end of onboarding.
-  - REQ-SET-21's Acceptance asserts a Critical banner within 60 s while Riffle is hidden.
+  - REQ-SET-21's Acceptance asserts a Critical banner within 60 s while Fini is hidden.
 - Status: closed — The Snippet lines control is removed (Decisions: "Snippet lines — fixed by density"). 13's density table fixes them at 0, 1 and 2 per density, and every height scales with the text-size factor (D99).
-- Status: closed — Re-review 3: 12 Keyboard › Show shortcut bar (REQ-SET-03) now names command `riffle.view.shortcut_bar`, key per 09 (`cmd-alt-/`, Global). That matches 10 and 11. The setting key `view.footer` stays, as 09's change list records. No `riffle.view.footer` remains in the spec. Original finding follows. — Keyboard › Show shortcut bar says it "mirrors View › Show Shortcut Bar, command `riffle.view.footer`". 09 has no `riffle.view.footer`. 09's command, the one 10 and 11 use, is `riffle.view.shortcut_bar` (`cmd-alt-/`). REQ-SET-03's snapshot and the palette test would therefore look for a command that does not exist, and the setting and the menu would not be bound to the same action. Fix: name the command `riffle.view.shortcut_bar`, and optionally rename the key to `view.shortcut_bar` for consistency.
+- Status: closed — Re-review 3: 12 Keyboard › Show shortcut bar (REQ-SET-03) now names command `fini.view.shortcut_bar`, key per 09 (`cmd-alt-/`, Global). That matches 10 and 11. The setting key `view.footer` stays, as 09's change list records. No `fini.view.footer` remains in the spec. Original finding follows. — Keyboard › Show shortcut bar says it "mirrors View › Show Shortcut Bar, command `fini.view.footer`". 09 has no `fini.view.footer`. 09's command, the one 10 and 11 use, is `fini.view.shortcut_bar` (`cmd-alt-/`). REQ-SET-03's snapshot and the palette test would therefore look for a command that does not exist, and the setting and the menu would not be bound to the same action. Fix: name the command `fini.view.shortcut_bar`, and optionally rename the key to `view.shortcut_bar` for consistency.
 
 ## Verdict
 Verdict: PASS

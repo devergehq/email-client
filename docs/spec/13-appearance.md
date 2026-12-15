@@ -4,7 +4,7 @@ Status: revised after review 1, 2026-12-10. Prefix `APP`. Related: `10-window-la
 
 ## Context
 
-Riffle's look follows from three lines in VISION.md: *calm, not empty*; *one accent colour*; *dense where data is dense, no decoration*. Patrick lived in Superhuman for years and wants the same quiet, professional surface, with the native feel of Mimestream and Apple Mail rather than a web app in a frame.
+Fini's look follows from three lines in VISION.md: *calm, not empty*; *one accent colour*; *dense where data is dense, no decoration*. Patrick lived in Superhuman for years and wants the same quiet, professional surface, with the native feel of Mimestream and Apple Mail rather than a web app in a frame.
 
 This file defines the visual system as **design tokens**: named values that every GPUI view reads from one `Theme` struct. No view hard-codes a colour, size or font. Tokens exist in two themes, Light and Dark, and the app follows the macOS appearance unless the person overrides it.
 
@@ -19,7 +19,7 @@ What appearance does for the four mail classes. View names are 03's (D36):
 
 ## Design tokens
 
-Tokens are named `group.role[.state]`. The tables are the source of truth; `riffle-app/src/theme/tokens.rs` mirrors them, and the `theme_contrast` unit test computes every pair in the usage matrix below, for both themes and all eight accent sets, so a token change that breaks contrast fails CI.
+Tokens are named `group.role[.state]`. The tables are the source of truth; `fini-app/src/theme/tokens.rs` mirrors them, and the `theme_contrast` unit test computes every pair in the usage matrix below, for both themes and all eight accent sets, so a token change that breaks contrast fails CI.
 
 Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.05)` with sRGB linearised per IEC 61966-2-1. Every ratio in this file was recomputed by script from the hex values on 2026-12-10, and the same script reproduced the review's figures for the old values (for example old `text.tertiary` on `bg.sidebar` 4.33). Text pairs must reach **4.5:1** (WCAG 1.4.3 AA); non-text UI such as borders, focus rings, the critical bar, unread dots and account markers must reach **3:1** (WCAG 1.4.11).
 
@@ -30,9 +30,9 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 | `bg.window` | `#FFFFFF` | `#1C1C1E` | List and reader background |
 | `bg.sidebar` | `#F5F5F7` | `#151517` | Sidebar background, footer bar |
 | `bg.toolbar` | `#FFFFFF` | `#1C1C1E` | Unified titlebar/toolbar (blends with the content below it) |
-| `bg.raised` | `#FFFFFF` | `#242427` | Popovers, palette, menus drawn by Riffle, compose card, inputs inside them |
+| `bg.raised` | `#FFFFFF` | `#242427` | Popovers, palette, menus drawn by Fini, compose card, inputs inside them |
 | `bg.row.hover` | `#F2F2F5` | `#232326` | Row under the pointer |
-| `bg.row.selected` | from the accent set (`selected`) | from the accent set (`selected`) | Selected row when the list has focus. Riffle Blue: `#E4ECFA` / `#223253` |
+| `bg.row.selected` | from the accent set (`selected`) | from the accent set (`selected`) | Selected row when the list has focus. Fini Blue: `#E4ECFA` / `#223253` |
 | `bg.row.selected.inactive` | `#ECECEF` | `#2A2A2D` | Selected row when another pane has focus |
 | `bg.critical.tint` | `#FDECEA` | `#3A1F1E` | Auth-expired banner, Critical chip, Critical band header |
 | `bg.warning.tint` | `#FDF3E1` | `#33291A` | Provider-error and rate-limit banner, "possibly critical" marker |
@@ -76,7 +76,7 @@ Composite tokens that 10 and 03 name:
 | `button.destructive` | `danger.on` on `danger.fill` | Destructive buttons (SET, MNU confirmations) |
 | `summary.block` | `text.primary` and `text.secondary` on `bg.agent.tint` | Agent summary block (RDR) |
 
-### Usage matrix, with contrast (Riffle Blue accent)
+### Usage matrix, with contrast (Fini Blue accent)
 
 Each row is a foreground token; each cell is its ratio on a surface it is actually drawn on. A dash means the pair never occurs. The `theme_contrast` test iterates exactly this matrix.
 
@@ -126,19 +126,19 @@ Pairs on their own fill: `accent.on` on `accent.fill` 5.45; `danger.on` on `dang
 | `border.strong` on `bg.sidebar` (light) | 2.99 | 3.32 | light `border.strong` `#8E8E93` → `#86868C` |
 | `border.strong` on `bg.raised` (dark) | 2.93 | 3.48 | dark `border.strong` `#6B6B72` → `#77777E` |
 
-**Other accent sets.** `bg.row.selected`, `accent.*`, `focus.ring` and `unread.dot` change with the accent. The test runs the matrix for all eight sets. The lowest ratios over all eight are: light `text.tertiary` on `bg.row.selected` 4.72 (Pink), `text.secondary` 5.24 (Pink), `critical.text` 5.44 (Pink), `unread.dot` on its own selection 4.57 (Green); dark `text.tertiary` 4.78, `text.secondary` 5.39, `critical.text` 5.58 (all Riffle Blue). All pass.
+**Other accent sets.** `bg.row.selected`, `accent.*`, `focus.ring` and `unread.dot` change with the accent. The test runs the matrix for all eight sets. The lowest ratios over all eight are: light `text.tertiary` on `bg.row.selected` 4.72 (Pink), `text.secondary` 5.24 (Pink), `critical.text` 5.44 (Pink), `unread.dot` on its own selection 4.57 (Green); dark `text.tertiary` 4.78, `text.secondary` 5.39, `critical.text` 5.58 (all Fini Blue). All pass.
 
 Disabled controls use `text.tertiary` at 60 % opacity, which WCAG exempts as an inactive component.
 
 ### Accent
 
-One accent colour at a time. The default is **Riffle Blue**. The accent marks only: the focused selection, unread dots, links, the default button and the focus ring. It never marks a mail class; red is kept for Critical, so the two cannot be confused.
+One accent colour at a time. The default is **Fini Blue**. The accent marks only: the focused selection, unread dots, links, the default button and the focus ring. It never marks a mail class; red is kept for Critical, so the two cannot be confused.
 
 Each accent is a set of four values per theme: `fill` (default button, accent fill), `text` (links), `on` (text on `fill`) and `ring` (focus ring and unread dot). In light, `text` and `ring` equal `fill`. The selected-row tint is derived from the set and listed with it: light `selected` = `fill` at 12 % over `#FFFFFF`; dark `selected` = dark `fill` at 30 % over `#1C1C1E`, rounded to the nearest 8-bit value.
 
 | Set | Light `fill` = `text` = `ring` | `on` on `fill` | `text` on `bg.window` | Light `selected` | Dark `fill` | `on` on `fill` | Dark `text` = `ring` on `bg.window` | Dark `selected` |
 |---|---|---|---|---|---|---|---|---|
-| Riffle Blue (default) | `#1F5FD6` | `#FFFFFF` 5.73 | 5.73 | `#E4ECFA` | `#2F64D0` | `#FFFFFF` 5.45 | `#7EA6F8` 7.05 | `#223253` |
+| Fini Blue (default) | `#1F5FD6` | `#FFFFFF` 5.73 | 5.73 | `#E4ECFA` | `#2F64D0` | `#FFFFFF` 5.45 | `#7EA6F8` 7.05 | `#223253` |
 | Indigo | `#4F46E5` | `#FFFFFF` 6.29 | 6.29 | `#EAE9FC` | `#5B54E0` | `#FFFFFF` 5.54 | `#A5A1FA` 7.36 | `#2F2D58` |
 | Purple | `#7E3BD0` | `#FFFFFF` 6.13 | 6.13 | `#F0E7F9` | `#7E44C9` | `#FFFFFF` 5.90 | `#C3A1F5` 7.89 | `#392851` |
 | Pink | `#B8246F` | `#FFFFFF` 5.97 | 5.97 | `#F6E5EE` | `#B03272` | `#FFFFFF` 5.92 | `#F28DC0` 7.57 | `#482337` |
@@ -151,10 +151,10 @@ There is no red, orange or yellow set: red is reserved for Critical, and orange 
 
 **Follow system accent** maps `NSColor.controlAccentColor` (read through `NSApp.effectiveAppearance` and the `AppleAccentColor` value) to a set by this fixed table, never by a colour-distance guess, and never uses the raw system colour:
 
-| macOS accent | Riffle set | Why |
+| macOS accent | Fini set | Why |
 |---|---|---|
-| Multicolor | Riffle Blue | Multicolor means "the app's own accent" |
-| Blue | Riffle Blue | Same hue |
+| Multicolor | Fini Blue | Multicolor means "the app's own accent" |
+| Blue | Fini Blue | Same hue |
 | Purple | Purple | Same hue |
 | Pink | Pink | Same hue |
 | Red | Pink | Red is reserved for Critical; Pink is the nearest hue outside the critical band |
@@ -175,14 +175,14 @@ Each account gets one colour, shown as a 6 pt dot on list rows, a 3 pt bar in th
 
 Two limits keep account colours apart from the accent and from Critical, measured with CIEDE2000 (ΔE00, computed from CIELAB D65):
 
-- **Against the accent:** ΔE00 ≥ 20 from every Riffle Blue value, and ΔE00 ≥ 10 from every value of each of the seven alternative sets, in the same theme.
+- **Against the accent:** ΔE00 ≥ 20 from every Fini Blue value, and ΔE00 ≥ 10 from every value of each of the seven alternative sets, in the same theme.
 - **Against Critical:** hue outside the critical band, and ΔE00 ≥ 20 from `critical.text` in the same theme.
 
-The review's example limit was ΔE00 ≥ 20 against all eight accent sets. A script search over the sRGB gamut found no set of eight distinguishable account colours that clears 20 against eight accents spread around the wheel while staying out of the red band and above 3:1 in both themes. The limits above keep the full 20 against the default accent, which is where the review's failure lay (old Blue `#2563EB` was ΔE00 3.2 from Riffle Blue), and keep ΔE00 ≥ 10, a clearly visible colour difference, against the alternatives. Recorded as D97.
+The review's example limit was ΔE00 ≥ 20 against all eight accent sets. A script search over the sRGB gamut found no set of eight distinguishable account colours that clears 20 against eight accents spread around the wheel while staying out of the red band and above 3:1 in both themes. The limits above keep the full 20 against the default accent, which is where the review's failure lay (old Blue `#2563EB` was ΔE00 3.2 from Fini Blue), and keep ΔE00 ≥ 10, a clearly visible colour difference, against the alternatives. Recorded as D97.
 
 Auto-assigned in this order; the person can reassign in Settings › Accounts. Ratios are against `bg.window`, then the lowest against any surface the marker is drawn on (`bg.sidebar`, `bg.raised`, `bg.row.hover`, both selected-row states, all accent sets).
 
-| # | Name | Light | vs window | lowest | ΔE00 to Riffle Blue | lowest ΔE00 to an alternative | Dark | vs window | lowest | ΔE00 to Riffle Blue | lowest ΔE00 to an alternative |
+| # | Name | Light | vs window | lowest | ΔE00 to Fini Blue | lowest ΔE00 to an alternative | Dark | vs window | lowest | ΔE00 to Fini Blue | lowest ΔE00 to an alternative |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | Teal (design frames, D130) | `#0F766E` | — | — | — | — | `#2DD4BF` | — | — | — | — |
 | 2 | Orange (design frames, D130) | `#C2410C` | — | — | — | — | `#FB923C` | — | — | — | — |
@@ -193,9 +193,9 @@ Auto-assigned in this order; the person can reassign in Settings › Accounts. R
 | 7 | Umber | `#62410E` | 9.20 | 7.75 | 49.7 | 25.3 (Graphite) | `#A07850` | 4.29 | 3.21 | 42.3 | 25.5 (Graphite) |
 | 8 | Mustard | `#8A7A00` | 4.32 | 3.63 | 62.2 | 25.4 (Green) | `#E0D060` | 10.83 | 8.10 | 55.3 | 24.6 (Green) |
 
-The light-theme "lowest" column is set by the Pink selection tint (Ochre on it is 3.08, the lowest of all); the dark one by Riffle Blue's (Umber 3.21). Against `critical.text` the closest is Mauve dark at ΔE00 21.2. Between account colours the closest pair is ΔE00 12.5 (Ochre and Mustard, light). Hues run from 36° (Umber, light) to 315° (Orchid, light); Umber dark at 30° is the nearest to the band edge.
+The light-theme "lowest" column is set by the Pink selection tint (Ochre on it is 3.08, the lowest of all); the dark one by Fini Blue's (Umber 3.21). Against `critical.text` the closest is Mauve dark at ΔE00 21.2. Between account colours the closest pair is ΔE00 12.5 (Ochre and Mustard, light). Hues run from 36° (Umber, light) to 315° (Orchid, light); Umber dark at 30° is the nearest to the band edge.
 
-The old Blue and Orange are gone: Blue was ΔE00 3.2 from Riffle Blue, and Orange (17°) sat inside the red family. Colour is never the only cue: the 2–4 letter short label (`DEV`, `ME`, `ACME`) is shown beside every account marker, and its tooltip shows the full address. This covers colour-blind users and more than eight accounts.
+The old Blue and Orange are gone: Blue was ΔE00 3.2 from Fini Blue, and Orange (17°) sat inside the red family. Colour is never the only cue: the 2–4 letter short label (`DEV`, `ME`, `ACME`) is shown beside every account marker, and its tooltip shows the full address. This covers colour-blind users and more than eight accounts.
 
 ### Typography
 
@@ -211,12 +211,12 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Riffle Blue, and Orang
 | `font.mono` | JetBrains Mono, bundled, falling back to Menlo | JetBrains Mono, falling back to Consolas | 12 / 18 / 400 (headers, raw source, Message-ID) |
 | `font.footer` | same as `font.ui` | same | 11 / 14 / 400 |
 
-Riffle bundles the design frames' typefaces, Inter and JetBrains Mono (both SIL OFL 1.1), and uses them on every platform (D130, superseding the earlier system-font choice).
+Fini bundles the design frames' typefaces, Inter and JetBrains Mono (both SIL OFL 1.1), and uses them on every platform (D130, superseding the earlier system-font choice).
 
 ### Text size and zoom: two mechanisms, defined
 
 - **Text size** (`appearance.font_size`, Settings › Appearance, 11–18 pt, default 13) is app-wide. It sets the scale factor `f = font_size / 13`. Every typography token **and every height and padding in the density table** is multiplied by `f` and rounded to the nearest whole point, so text never outgrows its row. The toolbar band (`toolbar.height`) is the one exception: it stays 52 pt because the traffic-light position is fixed when a window is created (see Density).
-- **Zoom** (`riffle.view.zoom_in` / `zoom_out` / `zoom_reset`, shown in View as Make Text Bigger / Smaller / Actual Size, keys from 09) changes only the content of the reader and the compose body, in steps of 10 % from 50 % to 300 %, on top of `f`. It does not change list rows, the sidebar or chrome. The zoom level is kept per window for the session and resets to 100 % at launch.
+- **Zoom** (`fini.view.zoom_in` / `zoom_out` / `zoom_reset`, shown in View as Make Text Bigger / Smaller / Actual Size, keys from 09) changes only the content of the reader and the compose body, in steps of 10 % from 50 % to 300 %, on top of `f`. It does not change list rows, the sidebar or chrome. The zoom level is kept per window for the session and resets to 100 % at launch.
 
 ### Density modes
 
@@ -254,19 +254,19 @@ Compact matches Superhuman's dense list; Comfortable matches Mimestream; Roomy m
 Most HTML mail is designed for a white page. The setting Settings › Appearance › "HTML mail in dark mode" (`appearance.dark_html`) has three values; mode 1 has three branches.
 
 1. **Adapt (default).**
-   - **1a. Dark styles.** If the message declares `@media (prefers-color-scheme: dark)` rules or a `color-scheme` meta or property that includes `dark`, Riffle renders it with the renderer's dark scheme active, so the message's own dark palette applies.
-   - **1b. No colours.** Otherwise, if the message sets no background colour on `body`, `table` or `td` and no `bgcolor` attribute (plain or lightly styled mail), Riffle renders it with `text.primary` on `bg.window`.
+   - **1a. Dark styles.** If the message declares `@media (prefers-color-scheme: dark)` rules or a `color-scheme` meta or property that includes `dark`, Fini renders it with the renderer's dark scheme active, so the message's own dark palette applies.
+   - **1b. No colours.** Otherwise, if the message sets no background colour on `body`, `table` or `td` and no `bgcolor` attribute (plain or lightly styled mail), Fini renders it with `text.primary` on `bg.window`.
    - **1c. Fallback.** Otherwise it renders as mode 2.
 
-   Riffle never inverts colours algorithmically: Gmail-app-style full inversion wrecks brand colours and images.
+   Fini never inverts colours algorithmically: Gmail-app-style full inversion wrecks brand colours and images.
 2. **Original on a paper card.** The message renders unchanged on a `#FFFFFF` card with a 12 pt inset and 10 pt radius, inside the dark reader. The dark chrome stays dark, and the mail looks as its sender intended.
 3. **Always original.** The same as 2 but full-bleed, with no card inset.
 
-**The per-message toggle** (command `riffle.view.original_colours` on `⌥⇧⌘D` in 09, no Windows key, View › Show Original Colours / Adapt Colours) has two states, which is 04's Original/Adapted toggle (REQ-RDR-14): **Adapted** is mode 1 (whichever branch applies), and **Original** is mode 2, or mode 3 when the setting is "Always original". It applies only in dark mode and only to HTML messages, and it never changes other messages.
+**The per-message toggle** (command `fini.view.original_colours` on `⌥⇧⌘D` in 09, no Windows key, View › Show Original Colours / Adapt Colours) has two states, which is 04's Original/Adapted toggle (REQ-RDR-14): **Adapted** is mode 1 (whichever branch applies), and **Original** is mode 2, or mode 3 when the setting is "Always original". It applies only in dark mode and only to HTML messages, and it never changes other messages.
 
 The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works with either rendering engine the RDR spike chooses.
 
-**Fixtures.** Three named fixtures in the RDR corpus (`crates/riffle-render/tests/corpus/dark/`) test the branches:
+**Fixtures.** Three named fixtures in the RDR corpus (`crates/fini-render/tests/corpus/dark/`) test the branches:
 
 | File | Content | Expected in dark mode under Adapt |
 |---|---|---|
@@ -279,10 +279,10 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
 | Decision | Chosen | Rejected, and why |
 |---|---|---|
 | Theme source | Follow macOS appearance by default; manual Light/Dark override | Light-only (fails the must-have); a custom theme engine with user CSS (scope creep, and contrast can no longer be guaranteed) |
-| Accent | One accent at a time: Riffle Blue plus seven precomputed sets, mapped from the system accent by a fixed table | Raw system accent (yellow or graphite fails contrast on white); per-account accent (blurs the "one accent" principle and collides with account colours); nearest-colour mapping (untestable, and maps Red onto the critical hue) |
+| Accent | One accent at a time: Fini Blue plus seven precomputed sets, mapped from the system accent by a fixed table | Raw system accent (yellow or graphite fails contrast on white); per-account accent (blurs the "one accent" principle and collides with account colours); nearest-colour mapping (untestable, and maps Red onto the critical hue) |
 | Critical colour | Red is reserved for Critical, errors and destructive buttons, defined as a numeric hue band | Orange for Critical (reads as "warning"); a colour per class (four competing colours make the list noisy, against *calm*) |
 | Account palette | Eight colours chosen by script to clear the accent and critical limits; no blue, no orange | The old palette (Blue matched the accent; Orange sat in the red family) |
-| Account limit | ΔE00 ≥ 20 against Riffle Blue, ≥ 10 against the seven alternatives (D97) | ≥ 20 against all eight sets: no eight-colour palette satisfies it (script search) |
+| Account limit | ΔE00 ≥ 20 against Fini Blue, ≥ 10 against the seven alternatives (D97) | ≥ 20 against all eight sets: no eight-colour palette satisfies it (script search) |
 | Toolbar height | 44 pt in every density (D96, D129) | 44 pt in Compact: the traffic lights cannot be moved after window creation in GPUI |
 | Text size | One factor scales type and every density height | Fixed row heights with scaling type (text overflows at 18 pt) |
 | Zoom | Reader and compose content only, per window | A second global factor (two controls for one effect) |
@@ -294,19 +294,19 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
 
 ## Limitations and how they are overcome
 
-- **GPUI has no native NSAppearance-driven controls.** Riffle draws every control itself, so they can drift from macOS. Overcome: the tokens copy macOS system colour values where one exists (for example `#F5F5F7`, `#1D1D1F`), and the Settings › Appearance frame is compared against Apple Mail at 100 % zoom during design review.
-- **Accessibility settings like Increase Contrast** are not applied automatically to custom-drawn UI. Overcome: Riffle reads `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` and swaps in a high-contrast token set: borders become `text.secondary`, and `text.tertiary` becomes `text.secondary`.
+- **GPUI has no native NSAppearance-driven controls.** Fini draws every control itself, so they can drift from macOS. Overcome: the tokens copy macOS system colour values where one exists (for example `#F5F5F7`, `#1D1D1F`), and the Settings › Appearance frame is compared against Apple Mail at 100 % zoom during design review.
+- **Accessibility settings like Increase Contrast** are not applied automatically to custom-drawn UI. Overcome: Fini reads `NSWorkspace.accessibilityDisplayShouldIncreaseContrast` and swaps in a high-contrast token set: borders become `text.secondary`, and `text.tertiary` becomes `text.secondary`.
 - **The system accent can be any colour.** Overcome: the fixed mapping table above.
 - **The traffic lights cannot move after window creation.** Overcome: the toolbar height does not vary (D96).
-- **HTML mail can carry hostile CSS** (fixed positioning, huge fonts). Overcome: RDR sanitises the HTML, and the reader clips message content to the reader rect, so mail CSS can never restyle Riffle's chrome.
-- **Windows has no Increase Contrast API that matches macOS.** Overcome: Windows *High Contrast* themes are detected, and Riffle switches to the system colours (`SystemColors`) instead of its own tokens.
+- **HTML mail can carry hostile CSS** (fixed positioning, huge fonts). Overcome: RDR sanitises the HTML, and the reader clips message content to the reader rect, so mail CSS can never restyle Fini's chrome.
+- **Windows has no Increase Contrast API that matches macOS.** Overcome: Windows *High Contrast* themes are detected, and Fini switches to the system colours (`SystemColors`) instead of its own tokens.
 
 ## Requirements
 
 - **REQ-APP-01** Every colour, font, size, spacing and radius used by a view is read from the `Theme` token struct; no literal colour values appear in view code.
-  Acceptance: `rg '#[0-9A-Fa-f]{6}|rgb\(' crates/riffle-app/src --glob '!theme/**'` returns zero matches.
-- **REQ-APP-02** Riffle follows the macOS system appearance by default and switches theme within one frame of the system change, with no relaunch.
-  Acceptance: With Theme = System, toggling System Settings › Appearance from Light to Dark recolours every open Riffle window within 100 ms.
+  Acceptance: `rg '#[0-9A-Fa-f]{6}|rgb\(' crates/fini-app/src --glob '!theme/**'` returns zero matches.
+- **REQ-APP-02** Fini follows the macOS system appearance by default and switches theme within one frame of the system change, with no relaunch.
+  Acceptance: With Theme = System, toggling System Settings › Appearance from Light to Dark recolours every open Fini window within 100 ms.
 - **REQ-APP-03** A manual Light or Dark override in Settings › Appearance takes precedence over the system appearance and persists across relaunch.
   Acceptance: Set Theme = Dark with macOS in Light, quit, relaunch: windows open dark.
 - **REQ-APP-04** Every foreground/surface pair in the usage matrix meets its threshold (4.5:1 text, 3:1 non-text) in both themes and for all eight accent sets, and every account colour meets 3:1 on every surface its marker is drawn on.
@@ -315,7 +315,7 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: A test computes the HSL hue of every chromatic token, accent set and account colour, and finds only `critical.text`, `critical.bar`, `danger.fill` and `bg.critical.tint` in the band; a screenshot review of all manifest frames finds red only on Critical rows, the Critical band, the Critical chip, the auth-expired banner and destructive buttons.
 - **REQ-APP-06** Accent colour marks only selection, unread dots, links, the default button and the focus ring.
   Acceptance: In the Unified Inbox frame with three accounts using the first three palette colours, every pixel cluster within ΔE00 5 of `accent.fill` or `accent.text` belongs to one of those five element types or to the design frames' Blue account dot (colour 3, D130), and no dot of colours 4–8 falls within it.
-- **REQ-APP-07** Settings › Appearance offers Riffle Blue plus the seven alternative sets in this file and "Follow system accent", which maps the nine macOS accent values by the fixed table.
+- **REQ-APP-07** Settings › Appearance offers Fini Blue plus the seven alternative sets in this file and "Follow system accent", which maps the nine macOS accent values by the fixed table.
   Acceptance: Selecting each of the eight sets and running `theme_contrast` passes for all eight; setting the macOS accent to Red with Follow system on selects the Pink set, and Orange and Yellow select Graphite.
 - **REQ-APP-08** Each account has an auto-assigned colour from the eight-colour palette, in the listed order, plus a 2–4 character short label. In the list the account's dot is the marker, as the design draws it; its tooltip gives the short label and the full address (D133).
   Acceptance: Adding three accounts assigns Teal, Orange and Blue; every unified-list row shows the account's dot, and the dot's tooltip shows the short label and the full address.
@@ -329,14 +329,14 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: In dark mode, `dark-mq.eml` renders with background `#101010` and text `#EEEEEE`; `plain.eml` renders `text.primary` on `bg.window`; `branded-bg.eml` renders on a `#FFFFFF` card with its `#F4F1EA` tables unchanged; none shows an inverted logo.
 - **REQ-APP-13** A per-message toggle in the reader switches that message between Adapted and Original rendering without affecting other messages.
   Acceptance: Toggling message A to Original leaves message B in the same thread in Adapted, and toggling A again returns it to Adapted.
-- **REQ-APP-14** When macOS Reduce Motion is enabled, all Riffle animations have zero duration.
+- **REQ-APP-14** When macOS Reduce Motion is enabled, all Fini animations have zero duration.
   Acceptance: With Reduce Motion on, pressing `E` removes the row in the next frame with no collapse animation.
-- **REQ-APP-15** When macOS Increase Contrast is enabled, Riffle switches to its high-contrast token set.
+- **REQ-APP-15** When macOS Increase Contrast is enabled, Fini switches to its high-contrast token set.
   Acceptance: With Increase Contrast on, pane dividers render in `text.secondary` and timestamps render at at least 5.8:1 on `bg.window`.
 - **REQ-APP-16** Both themes are drawn as the `Design Tokens — Light & Dark` frame in the design file, listing every token in this file with its hex value.
   Acceptance: pen-check finds the frame, and a token-name diff between the frame and `tokens.rs` is empty.
-- **REQ-APP-17** Every account colour from 4 to 8 (1–3 are the design frames' own, D130) is at least ΔE00 20 from every Riffle Blue value, at least ΔE00 10 from every value of the seven alternative sets, at least ΔE00 20 from `critical.text`, and outside the critical hue band, in the same theme.
-  Acceptance: The `theme_contrast` test computes CIEDE2000 for every account colour against every accent value and `critical.text` in both themes, and passes with this file's palette (lowest values 22.7 against Riffle Blue, 10.4 against an alternative, 21.2 against `critical.text`).
+- **REQ-APP-17** Every account colour from 4 to 8 (1–3 are the design frames' own, D130) is at least ΔE00 20 from every Fini Blue value, at least ΔE00 10 from every value of the seven alternative sets, at least ΔE00 20 from `critical.text`, and outside the critical hue band, in the same theme.
+  Acceptance: The `theme_contrast` test computes CIEDE2000 for every account colour against every accent value and `critical.text` in both themes, and passes with this file's palette (lowest values 22.7 against Fini Blue, 10.4 against an alternative, 21.2 against `critical.text`).
 - **REQ-APP-18** Zoom (Make Text Bigger, Make Text Smaller, Actual Size) scales only the reader and compose content, from 50 % to 300 % in 10 % steps, independently of the text-size setting.
   Acceptance: Two Make Text Bigger steps make the reader body 14 × 1.2 = 16.8 pt while list rows keep their height; Actual Size returns the body to 14 pt.
 - **REQ-APP-19** The tokens `bg.warning.tint`, `bg.agent.tint`, `bg.badge`, `danger.fill`, `danger.on` and `critical.bar` exist in both themes, and the composites `chip.critical`, `banner.critical`, `banner.warning`, `marker.possibly_critical`, `marker.new_sender`, `button.destructive` and `summary.block` resolve to the tokens listed in this file.

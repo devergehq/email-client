@@ -2,7 +2,7 @@
 
 Roadmap M0 spike S3 (16-roadmap), decisions D39 and D60. Question: can the local search index live as SQLite FTS5 tables inside the SQLCipher store, encrypted with it, fast enough for M1?
 
-**Answer: yes.** It is now riffle-store's search tables (`crates/riffle-store/src/search.rs`, schema v1 in `schema.rs`).
+**Answer: yes.** It is now fini-store's search tables (`crates/fini-store/src/search.rs`, schema v1 in `schema.rs`).
 
 ## What was built
 
@@ -14,14 +14,14 @@ Roadmap M0 spike S3 (16-roadmap), decisions D39 and D60. Question: can the local
 
 ## Results
 
-Release build, Apple M2 Ultra, `cargo run --release -p riffle-store --example s3_bench -- 50000` (synthetic messages, ~600-byte bodies, 500 per transaction, everything encrypted as shipped):
+Release build, Apple M2 Ultra, `cargo run --release -p fini-store --example s3_bench -- 50000` (synthetic messages, ~600-byte bodies, 500 per transaction, everything encrypted as shipped):
 
-| Messages | Index time | Per message | `riffle.db` | "invoice" (50 hits) | Two-word query | No match |
+| Messages | Index time | Per message | `fini.db` | "invoice" (50 hits) | Two-word query | No match |
 |---|---|---|---|---|---|---|
 | 5,000 | 0.20 s | 40 µs | 7.7 MB | 2.4 ms | 1.0 ms | 0.04 ms |
 | 50,000 | 2.5 s | 50 µs | 70 MB | 7.5 ms | 5.0–5.3 ms | 0.15 ms |
 
-The 14 performance fixture is 50,000 cached messages, so search stays well inside interactive budgets on this machine. The CI-gated budgets (REQ-PLT-19/21/22) still need the `riffle-bench-m1` runner (M1, 8 GB), which this spike did not have.
+The 14 performance fixture is 50,000 cached messages, so search stays well inside interactive budgets on this machine. The CI-gated budgets (REQ-PLT-19/21/22) still need the `fini-bench-m1` runner (M1, 8 GB), which this spike did not have.
 
 ## Pitfalls found
 
@@ -29,10 +29,10 @@ The 14 performance fixture is 50,000 cached messages, so search stays well insid
 2. **One transaction per message is fsync-bound.** Sync must write a page of messages per transaction (`Store::upsert_messages`). With WAL, `synchronous=NORMAL` is durable across app crashes; a power cut can lose the last commits, which sync re-fetches.
 3. Wiping an account deletes `message_fts` rows by `account_id`, a full scan of the index; acceptable for a rare operation, followed by `VACUUM`.
 
-## Security checks (tests in `crates/riffle-store/src/tests.rs`)
+## Security checks (tests in `crates/fini-store/src/tests.rs`)
 
-- `sec_05_store_is_sqlcipher_and_key_never_on_disk`: plain `sqlite3 riffle.db .tables` fails with "file is not a database"; no subject or body word appears in any file under the data directory; neither the root key nor the derived key (raw or hex) is on disk.
-- `sec_38_plt_26_fts5_inside_sqlcipher`: MATCH finds subject, body and attachment text; after close, no indexed word appears in `riffle.db`, `-wal`, `-shm` or anywhere under the data and cache directories, and the data directory holds only `riffle.db*` and `writer.lock` (no index directory).
+- `sec_05_store_is_sqlcipher_and_key_never_on_disk`: plain `sqlite3 fini.db .tables` fails with "file is not a database"; no subject or body word appears in any file under the data directory; neither the root key nor the derived key (raw or hex) is on disk.
+- `sec_38_plt_26_fts5_inside_sqlcipher`: MATCH finds subject, body and attachment text; after close, no indexed word appears in `fini.db`, `-wal`, `-shm` or anywhere under the data and cache directories, and the data directory holds only `fini.db*` and `writer.lock` (no index directory).
 - `sec_28_29_30_wipe_account_and_report`: after a wipe, `MATCH` for a word only that account had returns nothing.
 
 ## Not covered

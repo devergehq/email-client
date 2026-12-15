@@ -15,10 +15,10 @@ ref="docs/design/frames/$frame.png"
 [ -f "$ref" ] || { echo "no reference $ref" >&2; exit 2; }
 out=target/design-diff; mkdir -p "$out"
 unset RUSTUP_TOOLCHAIN RUSTUP_TOOLCHAIN_SOURCE
-cargo build -q -p riffle-app --release
+cargo build -q -p fini-app --release
 support=$(mktemp -d)
-RIFFLE_SUPPORT_DIR="$support" RIFFLE_CAPTURE="$PWD/$out/$frame.app.png" RIFFLE_SCENE="$scene" RIFFLE_APPEARANCE="$appearance" \
-  ./target/release/riffle-app 2>&1 | grep -E 'riffle: (captured|capture failed)' || true
+FINI_SUPPORT_DIR="$support" FINI_CAPTURE="$PWD/$out/$frame.app.png" FINI_SCENE="$scene" FINI_APPEARANCE="$appearance" \
+  ./target/release/fini-app 2>&1 | grep -E 'fini: (captured|capture failed)' || true
 rm -rf "$support"
 python3 - "$ref" "$out/$frame.app.png" "$out/$frame.side.png" "$frame" <<'PY'
 import sys

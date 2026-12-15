@@ -4,16 +4,16 @@ Status: revised after review 1, 2026-12-10. Depends on `01-user-and-principles.m
 
 ## Context
 
-Triage is the core loop of Riffle: open the app, see what needs Patrick across every account, clear it by keyboard, and close the app at inbox zero. Superhuman proved the loop (`E` to mark done, an Important split, nothing in the way). HEY proved that most mail should never reach the main view at all (Screener, Feed, Paper Trail). Riffle combines the two across several accounts, and adds a deterministic classifier plus an optional agent.
+Triage is the core loop of Fini: open the app, see what needs Patrick across every account, clear it by keyboard, and close the app at inbox zero. Superhuman proved the loop (`E` to mark done, an Important split, nothing in the way). HEY proved that most mail should never reach the main view at all (Screener, Feed, Paper Trail). Fini combines the two across several accounts, and adds a deterministic classifier plus an optional agent.
 
 The four mail classes from `01-user-and-principles.md` drive everything here:
 
 | Class | Short name | View | Label (Gmail) |
 |---|---|---|---|
-| 1 Critical | Critical | Critical band, pinned at the top of every inbox view (see "Where the Critical band appears") | `riffle/class/critical` |
-| 2 Important notification (and person-to-person mail) | Important | Important | `riffle/class/important` |
-| 3 Unimportant notification | Notifications | Other › Notifications | `riffle/class/notification` |
-| 4 Marketing and announcements | Marketing | Other › Marketing | `riffle/class/marketing` |
+| 1 Critical | Critical | Critical band, pinned at the top of every inbox view (see "Where the Critical band appears") | `fini/class/critical` |
+| 2 Important notification (and person-to-person mail) | Important | Important | `fini/class/important` |
+| 3 Unimportant notification | Notifications | Other › Notifications | `fini/class/notification` |
+| 4 Marketing and announcements | Marketing | Other › Marketing | `fini/class/marketing` |
 
 ### Classes are per message; views list threads
 
@@ -68,10 +68,10 @@ Key bindings are owned by `09-keyboard-commands.md` (D29), which is the single s
 | Done | `threads.modify` remove `INBOX` | add `INBOX` |
 | Star | toggle `STARRED` on the latest message | toggle back |
 | Mark read / unread | toggle `UNREAD` (mark read removes it from every message of the thread; mark unread adds it to the latest message) | toggle back |
-| Snooze… | add `riffle/snoozed`, remove `INBOX`; due time stored (see REQ-TRI-21) | remove `riffle/snoozed`, add `INBOX` |
-| Mute thread | add `riffle/muted`, remove `INBOX` | remove `riffle/muted`, add `INBOX` |
-| Reclassify… (then choose class 1–4) | replace `riffle/class/*` | restore previous class label |
-| Screen in / Screen out (in Screener) | remove `riffle/screener`; Screen out also removes `INBOX` and adds `riffle/screened-out` | restore labels |
+| Snooze… | add `fini/snoozed`, remove `INBOX`; due time stored (see REQ-TRI-21) | remove `fini/snoozed`, add `INBOX` |
+| Mute thread | add `fini/muted`, remove `INBOX` | remove `fini/muted`, add `INBOX` |
+| Reclassify… (then choose class 1–4) | replace `fini/class/*` | restore previous class label |
+| Screen in / Screen out (in Screener) | remove `fini/screener`; Screen out also removes `INBOX` and adds `fini/screened-out` | restore labels |
 | Undo | reverses the last action above | n/a |
 | Next thread / Previous thread | none | n/a |
 | Open thread | marks read per the Settings default | n/a |
@@ -84,7 +84,7 @@ Key bindings are owned by `09-keyboard-commands.md` (D29), which is the single s
 | Go to All Mail | none | n/a |
 | Open Possibly critical | none | n/a |
 
-Where a command has a provider effect, it applies to every account in view; with "Local only" state storage (REQ-TRI-47) the `riffle/*` labels are kept in the local store instead.
+Where a command has a provider effect, it applies to every account in view; with "Local only" state storage (REQ-TRI-47) the `fini/*` labels are kept in the local store instead.
 
 **Constraints this file hands to `09-keyboard-commands.md`** (09 records the conflict check against macOS, Gmail and Superhuman):
 
@@ -117,7 +117,7 @@ Rules about this pipeline:
 - **An authenticated critical detector match overrides user rules and sender memory.** A broad rule such as `from: *@github.com → Notifications`, or "always Marketing" for stripe.com, must not send a GitHub security alert or a Stripe "payment failed" to Other. When stage 4 matches with authentication, it wins over a stage 2 or 3 result. The only exception is a user rule with the option **"Also applies to critical mail"** ticked, which is off by default for every rule. Sender memory has no such option. When the override happens, the message's classification reason records the rule or memory entry that was overridden, for example "Critical detector: GitHub security alert (overrode rule 'GitHub → Notifications')". A stage 1 thread override by the user still wins, because it is a decision about that specific thread. (REQ-TRI-41, D17.)
 - **Agents sit below user rules and detectors.** An agent may raise a message's class (for example Notifications → Critical) at any time, but may not lower a class set by stages 1–5. This stops a hostile email from instructing an agent to bury a real security alert.
 - **Agent results can arrive late.** If an agent reclassifies a message after it is shown, the row moves with a short "moved by Bob" marker, and never while the row is selected or under the pointer.
-- **The class is written to Gmail** as a `riffle/class/*` label (hidden from Gmail's label list with `labelListVisibility: labelHide`, visible in Gmail search), so every device running Riffle and every agent agrees, and Gmail search `label:riffle-class-critical` works on the phone. This holds for accounts whose state storage is "On this account"; accounts set to "Local only" keep the class in the local store (REQ-TRI-47).
+- **The class is written to Gmail** as a `fini/class/*` label (hidden from Gmail's label list with `labelListVisibility: labelHide`, visible in Gmail search), so every device running Fini and every agent agrees, and Gmail search `label:fini-class-critical` works on the phone. This holds for accounts whose state storage is "On this account"; accounts set to "Local only" keep the class in the local store (REQ-TRI-47).
 - **Gmail's own `IMPORTANT` marker** is used only at stage 8: unclassified mail carrying `IMPORTANT` is classed Important. It never overrides stages 1–7, because Gmail marks much CI mail as important. This narrows VISION's definition `Important = IMPORTANT ∪ STARRED ∪ rules`; see the design decisions table and D12.
 - **"Unclassified" means decided at stage 7 or 8.** No user, rule, detector, pack or agent claimed the message; only generic headers or the default placed it. The classification reason shows "Unclassified (header heuristic)" or "Unclassified (default)". (REQ-TRI-33.)
 
@@ -140,31 +140,31 @@ The Screener's list has three tabs: New senders (the waiting mail), Allowed (the
 
 A **first-time sender** is an address (or, for mailing lists, a List-Id) that is not on the account's screened-in list, has no prior Screener decision, and is not matched by a user rule.
 
-- **Seeding.** On first connection, Riffle seeds the screened-in list from the last 24 months of the account's mail, using:
+- **Seeding.** On first connection, Fini seeds the screened-in list from the last 24 months of the account's mail, using:
   1. every recipient of the account's Sent mail;
   2. every sender of received mail that the user read, starred or replied to (a message without `UNREAD`, a message with `STARRED`, or a message in a thread that contains a message the user sent).
   The second source matters because machine senders (notifications@github.com, Vercel, Stripe, Xero) never appear in Sent. (REQ-TRI-17, REQ-TRI-36.)
-- **Existing mail is not screened.** Mail already in the inbox when an account is connected keeps its place: it is classified, but it never receives `riffle/screener`. The Screener applies only to mail that arrives after connection. (REQ-TRI-37.)
+- **Existing mail is not screened.** Mail already in the inbox when an account is connected keeps its place: it is classified, but it never receives `fini/screener`. The Screener applies only to mail that arrives after connection. (REQ-TRI-37.)
 - **Machine mail that the pipeline recognises bypasses the Screener.** A message whose class was decided at stage 1, 2, 3, 4 or 5 (user override, user rule, sender memory, critical detector or notification pack) is never held in the Screener. A GitHub `review_requested` mail from a never-seen sender on day one goes straight to Important. Only mail decided at stages 6–8 from a first-time sender is screened. (REQ-TRI-35.)
-- A screened message gets `riffle/screener` and stays in Gmail's `INBOX`. Riffle shows it only in the Screener view, not in Important or Other. Keeping `INBOX` means the Gmail phone app still shows it, so nothing is lost if Riffle is not running.
+- A screened message gets `fini/screener` and stays in Gmail's `INBOX`. Fini shows it only in the Screener view, not in Important or Other. Keeping `INBOX` means the Gmail phone app still shows it, so nothing is lost if Fini is not running.
 - **Critical bypasses the Screener.** A message classed Critical by an authenticated detector appears in the Critical band even from a first-time sender, with a "new sender" marker.
 - **A possibly-critical item in the Screener is visible from the inbox top.** It is counted in the Critical band header line and in the Dock badge, so a contract from a new human sender is never visible only in the Screener. (REQ-TRI-38 to REQ-TRI-40.)
 - Screen in asks which class this sender's future mail should default to (Important by default; classes 2, 3 or 4 can be picked), like HEY's Imbox/Feed/Paper Trail choice. The waiting messages move to that class, and later mail from the sender skips the Screener.
-- Screen out removes `INBOX` from the sender's existing mail, adds `riffle/screened-out`, and does the same automatically for that sender's future mail at sync. Screened-out mail is still in All Mail, search and the Screened Out view.
-- Screener decisions are stored per account in the local store and, for accounts whose state storage is "On this account", mirrored to the account's `riffle/state` message (see Limitations), so they survive a reinstall.
+- Screen out removes `INBOX` from the sender's existing mail, adds `fini/screened-out`, and does the same automatically for that sender's future mail at sync. Screened-out mail is still in All Mail, search and the Screened Out view.
+- Screener decisions are stored per account in the local store and, for accounts whose state storage is "On this account", mirrored to the account's `fini/state` message (see Limitations), so they survive a reinstall.
 
-## Notifications when Riffle is in the background
+## Notifications when Fini is in the background
 
-"Impossible to miss" must hold when the Riffle window is not in front. When a message classed Critical or Important arrives at sync, Riffle posts (under the default settings) a macOS notification through the platform notification trait (`14-platform-architecture.md`). The notification shows the account, the sender and the subject, and clicking it brings Riffle forward with that thread open. Notification posting is configurable per class in Settings › Notifications. The defaults are Critical: Banner + sound; Important: Banner; Notifications and Marketing: None, matching the Notifications pane in `12-settings.md`. A per-account override and a "Notify for possibly critical in Screener" toggle (default on) sit in the same pane. (REQ-TRI-42, D37; D37 supersedes D19's "Important off".)
+"Impossible to miss" must hold when the Fini window is not in front. When a message classed Critical or Important arrives at sync, Fini posts (under the default settings) a macOS notification through the platform notification trait (`14-platform-architecture.md`). The notification shows the account, the sender and the subject, and clicking it brings Fini forward with that thread open. Notification posting is configurable per class in Settings › Notifications. The defaults are Critical: Banner + sound; Important: Banner; Notifications and Marketing: None, matching the Notifications pane in `12-settings.md`. A per-account override and a "Notify for possibly critical in Screener" toggle (default on) sit in the same pane. (REQ-TRI-42, D37; D37 supersedes D19's "Important off".)
 
-When Riffle is not running at all, no classification and no notification happens (see Limitations).
+When Fini is not running at all, no classification and no notification happens (see Limitations).
 
-## Riffle state on accounts Patrick does not administer
+## Fini state on accounts Patrick does not administer
 
-Riffle writes `riffle/*` labels and a hidden `riffle/state` message into every account it manages. In a client's Google Workspace those writes are visible to the client's admin, fall under the client's retention and eDiscovery, and may go beyond the written consent VISION requires for client accounts. Each account therefore has a setting, **Settings › Accounts › Store Riffle state on this account: On this account / Local only**:
+Fini writes `fini/*` labels and a hidden `fini/state` message into every account it manages. In a client's Google Workspace those writes are visible to the client's admin, fall under the client's retention and eDiscovery, and may go beyond the written consent VISION requires for client accounts. Each account therefore has a setting, **Settings › Accounts › Store Fini state on this account: On this account / Local only**:
 
-- **On this account** (default for personal Gmail and Workspaces Patrick administers): `riffle/class/*`, `riffle/screener`, `riffle/screened-out`, `riffle/snoozed`, `riffle/muted` and the `riffle/state` message are written to the provider, as described above.
-- **Local only** (default for every client Workspace, that is, any Workspace domain not marked as administered by the user when the account is added): Riffle creates no `riffle/*` labels and no `riffle/state` message on that account. Class, Screener decisions, snooze due times and mute state live in the local store only. Gmail system effects that are the user's own triage (`INBOX` for done, screen out, snooze and mute; `STARRED`; `UNREAD`) are still applied to the provider, because they are ordinary mail actions the client's own mail app would also make.
+- **On this account** (default for personal Gmail and Workspaces Patrick administers): `fini/class/*`, `fini/screener`, `fini/screened-out`, `fini/snoozed`, `fini/muted` and the `fini/state` message are written to the provider, as described above.
+- **Local only** (default for every client Workspace, that is, any Workspace domain not marked as administered by the user when the account is added): Fini creates no `fini/*` labels and no `fini/state` message on that account. Class, Screener decisions, snooze due times and mute state live in the local store only. Gmail system effects that are the user's own triage (`INBOX` for done, screen out, snooze and mute; `STARRED`; `UNREAD`) are still applied to the provider, because they are ordinary mail actions the client's own mail app would also make.
 
 "Local only" is one of the stated local-state exceptions allowed by REQ-USR-05. Its cost is that a second Mac or a reinstall rebuilds class and Screener state from scratch for that account, and that snoozed or muted mail on that account depends on the local store. (REQ-TRI-47, D16.)
 
@@ -179,7 +179,7 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
 | Milestone | Requirements |
 |---|---|
 | MVP | REQ-TRI-01 to REQ-TRI-47 (every requirement in this file) |
-| Later | Microsoft 365 and IMAP mappings of these actions (owned by `02-accounts-providers.md`); mirroring rules to Gmail filters (D7); an always-on worker that enforces mute and snooze and posts critical notifications while no Mac runs Riffle |
+| Later | Microsoft 365 and IMAP mappings of these actions (owned by `02-accounts-providers.md`); mirroring rules to Gmail filters (D7); an always-on worker that enforces mute and snooze and posts critical notifications while no Mac runs Fini |
 
 `16-roadmap.md` maps these to milestones.
 
@@ -187,30 +187,30 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
 
 | Decision | Chosen | Rejected options and why |
 |---|---|---|
-| Done semantics | Remove `INBOX` (archive), matching Superhuman | `riffle/done` label that leaves mail in Gmail's inbox: Gmail on the phone would never reach zero and the two clients would disagree. *Awaiting Patrick's confirmation, D1* |
-| Class storage | `riffle/class/*` labels on Gmail, or the local store for "Local only" accounts | Local-only class everywhere: breaks "server is the source of truth", and agents on another machine would disagree. Labels everywhere including client Workspaces: writes into mailboxes Patrick does not administer without clear consent (D16). Gmail's own categories: cannot be created or renamed, and they do not separate urgent from noise |
+| Done semantics | Remove `INBOX` (archive), matching Superhuman | `fini/done` label that leaves mail in Gmail's inbox: Gmail on the phone would never reach zero and the two clients would disagree. *Awaiting Patrick's confirmation, D1* |
+| Class storage | `fini/class/*` labels on Gmail, or the local store for "Local only" accounts | Local-only class everywhere: breaks "server is the source of truth", and agents on another machine would disagree. Labels everywhere including client Workspaces: writes into mailboxes Patrick does not administer without clear consent (D16). Gmail's own categories: cannot be created or renamed, and they do not separate urgent from noise |
 | Critical presentation | A pinned band at the top of every inbox view (unified/Important, Other and its sub-views, Screener), not in label or search views | A separate Critical tab: a tab can be ignored, which is the failure this class exists to prevent. Notifications alone: transient. The band in label and search views as well: pollutes answers to specific questions |
-| Important view definition | `riffle/class/important` ∪ starred non-critical inbox threads; Gmail's `IMPORTANT` counts only at stage 8 for otherwise unclassified mail | VISION's `IMPORTANT ∪ STARRED ∪ rules`: Gmail marks much CI and notification mail `IMPORTANT`, so class 3 noise would flood Important and defeat the split. Recorded as D12 and posted to Patrick |
+| Important view definition | `fini/class/important` ∪ starred non-critical inbox threads; Gmail's `IMPORTANT` counts only at stage 8 for otherwise unclassified mail | VISION's `IMPORTANT ∪ STARRED ∪ rules`: Gmail marks much CI and notification mail `IMPORTANT`, so class 3 noise would flood Important and defeat the split. Recorded as D12 and posted to Patrick |
 | Other split | Notifications and Marketing as sub-views of Other | Two top-level views: adds a key and a sidebar row for mail the user wants to ignore. One merged Other only: loses the bulk-clear of marketing |
 | Classifier order | User > rules > memory > detectors > packs > agent > headers > default, with authenticated detectors outranking rules and memory unless a rule opts in | Agent first: makes the deterministic layer advisory, and opens prompt-injection demotion. Headers first: a newsletter from a client contact would outrank a user rule. Strict first-match order with no detector override: a broad rule silently buries security alerts (D17) |
 | Thread placement | Highest class among the thread's inbox messages, thread override wins | Latest message's class: a critical reply followed by a bot comment would drop out of the band. Class of the first message: a revived thread would keep a stale class |
 | Screener default | On for accounts with Ownership = Mine, off for administered and client accounts (D35, reconciling D2 and D53); seeded from Sent recipients plus senders read, starred or replied to; recognised machine mail bypasses it; existing mail is never screened | Off by default: new human senders and unknown bulk senders would land straight in Important. Seeding from Sent only: machine senders never appear in Sent, so GitHub and deploy mail would be screened on day one. On without seeding: hundreds of decisions on day one (D15) |
-| Screener effect | Keep `INBOX`, add `riffle/screener` | Remove `INBOX` like HEY: unscreened mail, possibly from a new client, would disappear from the phone too |
+| Screener effect | Keep `INBOX`, add `fini/screener` | Remove `INBOX` like HEY: unscreened mail, possibly from a new client, would disappear from the phone too |
 | Key bindings | Owned by `09-keyboard-commands.md`; this file names commands and hands 09 constraints (D29) | Keys assigned here: two files would drift, and the first draft's `C` for reclassify collided with Compose in Gmail and Superhuman (D14) |
 | Background alerting | macOS notification for Critical by default | No notifications (Superhuman's calm default): critical mail would be missable whenever another app is in front |
 | Undo model | Local action stack replaying inverse label changes | Provider history rollback: Gmail has no transactional undo. Confirmation dialogs: slow, and the opposite of Superhuman's feel |
-| Snooze and mute | Riffle labels plus local enforcement, in the MVP (D13) | Gmail's native snooze and mute: not available through the public Gmail API. Deferring both: triage without them pushes Patrick back to Gmail web for two daily actions |
+| Snooze and mute | Fini labels plus local enforcement, in the MVP (D13) | Gmail's native snooze and mute: not available through the public Gmail API. Deferring both: triage without them pushes Patrick back to Gmail web for two daily actions |
 
 ## Limitations and how they are overcome
 
-| Limitation | Effect | How Riffle overcomes it |
+| Limitation | Effect | How Fini overcomes it |
 |---|---|---|
-| The public Gmail API exposes no snooze and no mute | Gmail web and the phone do not treat Riffle's snoozed or muted threads natively | `riffle/snoozed` and `riffle/muted` labels carry the state to every device; Riffle enforces them at sync. While no Riffle instance runs, a muted thread's new message stays in Gmail's inbox until the next sync removes it. An always-on worker (later milestone) closes this gap |
-| Snooze due times have no server field | The due time lives in the local store | The due time is also written into one hidden state message per account, labelled `riffle/state`, holding snooze due times and Screener decisions as JSON, so a second machine or reinstall recovers it; if lost, the thread returns at the next launch, never later. Not written for "Local only" accounts |
-| Rules run only while Riffle runs | Classification lags when the Mac is asleep | On wake, a backlog sync classifies everything before showing the list; rules expressible as Gmail filters (from, to, subject, `list:`) can optionally be mirrored to Gmail filters so they run server-side (needs the `gmail.settings.basic` scope; off by default, D7) |
-| Critical alerting needs Riffle running | While Riffle is not running, `riffle/class/critical` is never applied and no notification is posted, so a contract or security alert arriving overnight is visible only as ordinary Gmail inbox mail | Critical alerting depends on the Gmail phone app's own notifications while Riffle is not running. On launch, Riffle classifies the backlog first and posts one summary notification "N critical arrived while Riffle was closed". An always-on worker (later milestone) closes this gap |
+| The public Gmail API exposes no snooze and no mute | Gmail web and the phone do not treat Fini's snoozed or muted threads natively | `fini/snoozed` and `fini/muted` labels carry the state to every device; Fini enforces them at sync. While no Fini instance runs, a muted thread's new message stays in Gmail's inbox until the next sync removes it. An always-on worker (later milestone) closes this gap |
+| Snooze due times have no server field | The due time lives in the local store | The due time is also written into one hidden state message per account, labelled `fini/state`, holding snooze due times and Screener decisions as JSON, so a second machine or reinstall recovers it; if lost, the thread returns at the next launch, never later. Not written for "Local only" accounts |
+| Rules run only while Fini runs | Classification lags when the Mac is asleep | On wake, a backlog sync classifies everything before showing the list; rules expressible as Gmail filters (from, to, subject, `list:`) can optionally be mirrored to Gmail filters so they run server-side (needs the `gmail.settings.basic` scope; off by default, D7) |
+| Critical alerting needs Fini running | While Fini is not running, `fini/class/critical` is never applied and no notification is posted, so a contract or security alert arriving overnight is visible only as ordinary Gmail inbox mail | Critical alerting depends on the Gmail phone app's own notifications while Fini is not running. On launch, Fini classifies the backlog first and posts one summary notification "N critical arrived while Fini was closed". An always-on worker (later milestone) closes this gap |
 | Deterministic classification misfiles some mail | A critical item could fall into Notifications, Marketing or the Screener | Detectors are tuned for recall and outrank broad rules; the possibly-critical scan covers the Screener and every non-critical class, is counted in the Critical band header and the Dock badge, and opens with one key; reclassify teaches the sender in one keystroke |
-| Writing to client-owned mailboxes | `riffle/*` labels and the `riffle/state` message are visible to a client's admin and fall under the client's retention and eDiscovery, which may exceed the written consent given | Per-account "Store Riffle state on this account" setting, "Local only" by default for client Workspaces; local-only state is a stated exception to REQ-USR-05 |
+| Writing to client-owned mailboxes | `fini/*` labels and the `fini/state` message are visible to a client's admin and fall under the client's retention and eDiscovery, which may exceed the written consent given | Per-account "Store Fini state on this account" setting, "Local only" by default for client Workspaces; local-only state is a stated exception to REQ-USR-05 |
 | Gmail rate limits (250 quota units per user per second) | Bulk done of thousands of messages is throttled | Bulk actions use `messages.batchModify` in batches of 1,000 message IDs, are applied optimistically, and show progress |
 | Thread-level vs message-level labels | A new message in a done thread comes back to the inbox | That is the intended behaviour, as in Gmail and Superhuman, except for muted threads; the revived thread is placed by the thread placement rule |
 
@@ -242,30 +242,30 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
   Acceptance: Through MCP, an agent's attempt to set a detector-classified critical message to marketing is rejected with an error and logged; its attempt to raise a notification to critical succeeds.
 - **REQ-TRI-13** Agent classifications are written as `ai/class/*` labels, recorded in the audit log, and can be reverted per agent in bulk.
   Acceptance: After an agent classifies 20 messages, the audit log lists 20 entries for that agent, and "Revert all by this agent" restores all 20 to their prior classes.
-- **REQ-TRI-14** For an account whose state storage is "On this account", the resolved class of every inbox message is stored on Gmail as exactly one `riffle/class/*` label, hidden from Gmail's label list; for a "Local only" account it is stored only in the local store.
-  Acceptance: For any classified message on an "On this account" account, `messages.get` returns exactly one `riffle/class/*` label ID and the label's `labelListVisibility` is `labelHide`; on a "Local only" account, `labels.list` returns no `riffle/` label.
+- **REQ-TRI-14** For an account whose state storage is "On this account", the resolved class of every inbox message is stored on Gmail as exactly one `fini/class/*` label, hidden from Gmail's label list; for a "Local only" account it is stored only in the local store.
+  Acceptance: For any classified message on an "On this account" account, `messages.get` returns exactly one `fini/class/*` label ID and the label's `labelListVisibility` is `labelHide`; on a "Local only" account, `labels.list` returns no `fini/` label.
 - **REQ-TRI-15** The user can reclassify a thread with the Reclassify… command followed by a class choice (key: see 09-keyboard-commands.md) and optionally make the choice apply to all future mail from that sender or List-Id; Reclassify… is not bound to Compose's key.
   Acceptance: Running Reclassify… → Marketing moves the thread to Marketing within one frame, and the Compose key still opens the composer; choosing "Always for this sender" then classes the next fixture message from that sender as Marketing at stage 3.
 - **REQ-TRI-16** On an account where the Screener is on, first-time senders' messages that no stage from 1 to 5 decided go to the Screener view, keep Gmail's `INBOX` label, and do not appear in Important or Other until screened in; by default the Screener is on for accounts with Ownership = Mine and off for administered and client accounts (D35), and the user can turn it on for any account.
-  Acceptance: A plain message with no list headers from a never-seen address to a Mine account with default settings shows only in Screener in Riffle, carries `INBOX` and `riffle/screener` in Gmail, and is absent from Important and Other; the same message to a client Workspace account with default settings appears in Important, not in the Screener, and carries no `riffle/screener` label; after turning the Screener on for that client account, the next such message goes to the Screener.
+  Acceptance: A plain message with no list headers from a never-seen address to a Mine account with default settings shows only in Screener in Fini, carries `INBOX` and `fini/screener` in Gmail, and is absent from Important and Other; the same message to a client Workspace account with default settings appears in Important, not in the Screener, and carries no `fini/screener` label; after turning the Screener on for that client account, the next such message goes to the Screener.
 - **REQ-TRI-17** When an account is first connected, every recipient of the account's Sent mail from the last 24 months is marked screened in.
   Acceptance: After connecting a fixture account whose Sent mail has 50 distinct recipients, a new message from any of those 50 bypasses the Screener.
 - **REQ-TRI-18** Critical-class mail from a first-time sender bypasses the Screener and appears in the Critical band with a "new sender" marker.
   Acceptance: A DKIM-aligned DocuSign envelope from a never-seen sender appears in the Critical band, shows the "new sender" marker, and is absent from the Screener.
-- **REQ-TRI-19** Screen in sets the sender's default class, moves their waiting mail into that class, and sends their later mail straight to that class; Screen out removes `INBOX` from their existing and future mail and adds `riffle/screened-out`.
-  Acceptance: Screening in a sender with two waiting messages and choosing class 3 moves both to Other › Notifications and removes `riffle/screener` from both; the next message from that sender goes straight to Notifications and never appears in the Screener. Screening out a sender with three waiting messages removes `INBOX` from all three in Gmail; a fourth message from them arriving later never appears in any inbox view and is listed under Screened Out.
+- **REQ-TRI-19** Screen in sets the sender's default class, moves their waiting mail into that class, and sends their later mail straight to that class; Screen out removes `INBOX` from their existing and future mail and adds `fini/screened-out`.
+  Acceptance: Screening in a sender with two waiting messages and choosing class 3 moves both to Other › Notifications and removes `fini/screener` from both; the next message from that sender goes straight to Notifications and never appears in the Screener. Screening out a sender with three waiting messages removes `INBOX` from all three in Gmail; a fourth message from them arriving later never appears in any inbox view and is listed under Screened Out.
 - **REQ-TRI-20** Done removes `INBOX` from the whole thread on the provider and selects the next thread in the list.
   Acceptance: Running Done on a thread removes it from the list, selects the thread below it, and within 60 seconds Gmail web shows the thread in All Mail without the Inbox label.
-- **REQ-TRI-21** Snooze… offers preset times (later today, tomorrow morning, next week, custom) and returns the thread to the inbox at the chosen time while Riffle runs, or at the next launch after the due time.
-  Acceptance: Snoozing a thread for two minutes removes it from the inbox and adds `riffle/snoozed`; after two minutes it reappears at the top of its view with `INBOX` restored and `riffle/snoozed` removed.
+- **REQ-TRI-21** Snooze… offers preset times (later today, tomorrow morning, next week, custom) and returns the thread to the inbox at the chosen time while Fini runs, or at the next launch after the due time.
+  Acceptance: Snoozing a thread for two minutes removes it from the inbox and adds `fini/snoozed`; after two minutes it reappears at the top of its view with `INBOX` restored and `fini/snoozed` removed.
 - **REQ-TRI-22** Star toggles `STARRED` and a starred thread appears in Important while it remains in the inbox.
   Acceptance: Starring a Notifications thread adds `STARRED` in Gmail and moves the thread to Important; unstarring returns it to Notifications.
 - **REQ-TRI-23** Mute thread removes the thread from the inbox and keeps any new message in that thread out of the inbox at sync, unless the new message is classed Critical.
-  Acceptance: After muting a thread, a new reply to it arrives with `INBOX` removed by Riffle at the next sync and does not appear in any inbox view; a critical-class reply does appear in the Critical band.
+  Acceptance: After muting a thread, a new reply to it arrives with `INBOX` removed by Fini at the next sync and does not appear in any inbox view; a critical-class reply does appear in the Critical band.
 - **REQ-TRI-24** Every triage action (done, star, read or unread, snooze, mute, reclassify, screen in or out, bulk actions) applies in the UI optimistically, is queued to the provider, retries on transient failure, and reverts with a visible error if the provider rejects it.
   Acceptance: With the network disconnected, running Done on five threads removes them at once and shows "5 changes waiting"; on reconnect the queue drains and Gmail reflects all five. A forced 403 reverts the affected row and shows an error banner.
 - **REQ-TRI-25** Undo (and `Cmd-Z` outside text fields) reverses the most recent action on the one undo stack (triage actions, a send still in its undo-send hold, a discarded draft; CMP REQ-CMP-29, REQ-CMP-39), including bulk actions, and the undo stack holds at least the last 50 actions for the session across all accounts.
-  Acceptance: After done, star and reclassify on three different accounts, running Undo three times restores all three to their prior state in Riffle and in Gmail; a toast shows what each undo reversed.
+  Acceptance: After done, star and reclassify on three different accounts, running Undo three times restores all three to their prior state in Fini and in Gmail; a toast shows what each undo reversed.
 - **REQ-TRI-26** After each triage action a toast names the action and the undo key, and stays visible for at least five seconds.
   Acceptance: Running Done shows "Done · <Undo key> to undo" for five seconds; running Undo during that time restores the thread.
 - **REQ-TRI-27** The user can mark every thread in the current view done with one confirmed command, and the command excludes the Critical band unless the user includes it explicitly.
@@ -285,11 +285,11 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
 - **REQ-TRI-34** Bulk triage actions on more than 100 threads run in provider batches within the provider's rate limits and show progress.
   Acceptance: Marking 3,000 marketing threads done completes without any 429 response going unretried, and a progress indicator reports the count applied until finished.
 - **REQ-TRI-35** A message from a first-time sender whose class was decided at stage 1, 2, 3, 4 or 5 (user override, user rule, sender memory, critical detector or notification pack) bypasses the Screener and goes to its class's view.
-  Acceptance: On a freshly connected fixture account, a GitHub notification with `X-GitHub-Reason: review_requested` from never-seen `notifications@github.com` appears in Important, not in the Screener, and carries no `riffle/screener` label.
+  Acceptance: On a freshly connected fixture account, a GitHub notification with `X-GitHub-Reason: review_requested` from never-seen `notifications@github.com` appears in Important, not in the Screener, and carries no `fini/screener` label.
 - **REQ-TRI-36** Screener seeding on first connection also marks screened in every sender of received mail from the last 24 months that the user read, starred or replied to.
   Acceptance: A fixture account whose 24-month history holds read mail from `alerts@vercel.com`, a starred message from `billing@xero.com` and a replied-to thread from `jane@client.example`, none of them in Sent, seeds all three as screened in, and a new message from each bypasses the Screener.
 - **REQ-TRI-37** Mail already in the inbox when an account is connected is classified but never moved to the Screener.
-  Acceptance: Connecting a fixture account with 30 inbox messages from 30 senders who are not on the seeded list leaves all 30 in Important or Other, none in the Screener, and none carrying `riffle/screener`.
+  Acceptance: Connecting a fixture account with 30 inbox messages from 30 senders who are not on the seeded list leaves all 30 in Important or Other, none in the Screener, and none carrying `fini/screener`.
 - **REQ-TRI-38** A possibly-critical keyword scan runs on every non-critical inbox message, including the Screener and the Important, Notifications and Marketing classes, except threads the user reclassified by hand; it matches subject, body text and attachment filenames against an editable list that includes at least contract, agreement, invoice, overdue, final notice and signature, and marks matches "possibly critical".
   Acceptance: Fixtures containing "overdue" in the subject of a Marketing-class message, "final notice" in the body of a Notifications-class message, and "Agreement.pdf" as an attachment on a Screener message each show the "possibly critical" marker; the same Marketing fixture reclassified by hand to Marketing shows no marker.
 - **REQ-TRI-39** The Critical band header shows a count line "N possibly critical" whenever N is greater than zero, where N counts every item marked possibly critical in the scan's scope (REQ-TRI-38): the Screener and the Important, Notifications and Marketing classes, so a possibly-critical Important-class thread counts towards N; the Open Possibly critical command, bound to a single key (or a click on the line), opens the Possibly critical view listing exactly those N items.
@@ -298,8 +298,8 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
   Acceptance: With 2 unread critical threads and the "Services Agreement.pdf" fixture waiting in the Screener, the badge reads 3 under "critical only"; screening the sender in removes it from the count and the badge returns to 2.
 - **REQ-TRI-41** An authenticated critical detector match overrides a class set by a user rule or by sender memory, unless the rule has "Also applies to critical mail" ticked (off by default); the classification reason records the overridden rule or memory entry.
   Acceptance: With the rule `from: *@github.com → Notifications` (option unticked), a DKIM-aligned GitHub security alert fixture lands in Critical and its metadata panel reads "overrode rule 'from: *@github.com → Notifications'"; ticking "Also applies to critical mail" on that rule and syncing the same fixture again places it in Notifications.
-- **REQ-TRI-42** When Critical-class or Important-class mail arrives, Riffle posts a macOS notification that opens the thread when clicked; notifications are configurable per class in Settings › Notifications with defaults Critical: Banner + sound, Important: Banner, Notifications: None, Marketing: None (D37, which supersedes D19).
-  Acceptance: With Riffle running and another app in front and default settings, a critical fixture arriving at sync posts one banner with sound naming the account, sender and subject, and clicking it brings Riffle forward with that thread open; an Important fixture posts one banner without sound; a Notifications-class fixture and a Marketing-class fixture post nothing.
+- **REQ-TRI-42** When Critical-class or Important-class mail arrives, Fini posts a macOS notification that opens the thread when clicked; notifications are configurable per class in Settings › Notifications with defaults Critical: Banner + sound, Important: Banner, Notifications: None, Marketing: None (D37, which supersedes D19).
+  Acceptance: With Fini running and another app in front and default settings, a critical fixture arriving at sync posts one banner with sound naming the account, sender and subject, and clicking it brings Fini forward with that thread open; an Important fixture posts one banner without sound; a Notifications-class fixture and a Marketing-class fixture post nothing.
 - **REQ-TRI-43** A thread is placed in the highest class held by any of its messages that carry `INBOX` (Critical > Important > Notifications > Marketing), and a thread-level user override wins over that rule.
   Acceptance: A fixture thread with a Notifications CI message followed by a critical reply shows in the Critical band; a done Important thread revived by a Notifications message shows in Notifications; after Reclassify… → Important on that revived thread it shows in Important even when a further Marketing message arrives.
 - **REQ-TRI-44** A Go to command, each with a key assigned in `09-keyboard-commands.md`, exists for every inbox and label view: Important, Other (repeating cycles Other › Notifications › Marketing), Screener, Starred, Snoozed, Muted and All Mail.
@@ -308,8 +308,8 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
   Acceptance: With the first of ten threads selected, running Next thread four times selects the fifth; with the fifth thread open in the reader, Previous thread opens the fourth without returning to the list.
 - **REQ-TRI-46** Mark read / unread toggles a thread between read and unread by changing Gmail's `UNREAD` label, and the sidebar unread counts update optimistically. Key: see 09-keyboard-commands.md.
   Acceptance: Running Mark read / unread on a read thread adds `UNREAD` to its latest message in Gmail within 60 seconds and raises the view's unread count by one within one frame; running it again removes `UNREAD` from every message of the thread.
-- **REQ-TRI-47** Each account has a "Store Riffle state on this account" setting (On this account / Local only), defaulting to Local only for client Workspaces the user does not administer; under Local only, Riffle writes no `riffle/*` label and no `riffle/state` message to that account and keeps class, Screener, snooze and mute state locally.
-  Acceptance: Adding a fixture client Workspace account not marked as administered shows the setting as Local only; after classifying, screening, snoozing and muting on that account, `labels.list` returns no `riffle/` label and no message carries a `riffle/state` label, and the triage state survives an app restart.
+- **REQ-TRI-47** Each account has a "Store Fini state on this account" setting (On this account / Local only), defaulting to Local only for client Workspaces the user does not administer; under Local only, Fini writes no `fini/*` label and no `fini/state` message to that account and keeps class, Screener, snooze and mute state locally.
+  Acceptance: Adding a fixture client Workspace account not marked as administered shows the setting as Local only; after classifying, screening, snoozing and muting on that account, `labels.list` returns no `fini/` label and no message carries a `fini/state` label, and the triage state survives an app restart.
 
 ## References
 
@@ -317,7 +317,7 @@ VISION marks snooze "(later)" and lists only the Important/Other split for triag
 - **HEY:** the Screener (Yes/No on first-time senders, choice of destination on Yes), Imbox / The Feed / Paper Trail as the model for Important / Marketing / Notifications. help.hey.com/article/722-the-screener; help.hey.com/article/759-imbox.
 - **Gmail keyboard shortcuts:** go-to sequences, next/previous, mark unread, compose on `C`; the collision list for 09. support.google.com/mail/answer/6594.
 - **Gmail API:** labels and system categories (`CATEGORY_UPDATES`, `CATEGORY_PROMOTIONS`, `CATEGORY_SOCIAL`, `CATEGORY_FORUMS`), `UNREAD`, `threads.modify`, `messages.batchModify`, `labelListVisibility`. developers.google.com/gmail/api/guides/labels.
-- **Mimestream:** label-faithful Gmail behaviour, so actions in Riffle look identical in Gmail web.
+- **Mimestream:** label-faithful Gmail behaviour, so actions in Fini look identical in Gmail web.
 - **Spark:** Smart Inbox grouping of people, notifications and newsletters; pinned items.
 - **Linear:** footer key hints, toast-with-undo, the feel of instant optimistic updates.
 - **RFCs:** RFC 2919 (List-Id), RFC 2369 and RFC 8058 (List-Unsubscribe), RFC 3834 (Auto-Submitted).

@@ -6,7 +6,7 @@ The acceptance times Open thread to the first message body being rendered, on th
 
 ## Steps
 
-1. With the release build and the same ~50,000-message cache as REQ-USR-26, open Riffle on the unified inbox, reading pane visible.
+1. With the release build and the same ~50,000-message cache as REQ-USR-26, open Fini on the unified inbox, reading pane visible.
 2. Start a QuickTime screen recording of the window.
 3. Press J then Return, twenty times in a row at about one press a second, moving down the list (the threads are cached, so no network is involved).
 4. Stop the recording. Step frame by frame through the three openings that looked slowest: from the frame the selection moves to the first frame showing the message body text.
@@ -14,4 +14,4 @@ The acceptance times Open thread to the first message body being rendered, on th
 
 ### Tests covering the testable part
 
-`cargo test -p riffle-app usr_27_open_thread_shows_first_body_within_100ms_on_50k_cache` opens 100 pseudo-random threads of a 50,000-message cache in the reader and checks the first message body is ready within 100 ms at p95. This file covers only the drawn frame.
+`cargo test -p fini-app usr_27_open_thread_shows_first_body_within_100ms_on_50k_cache` opens 100 pseudo-random threads of a 50,000-message cache in the reader and checks the first message body is ready within 100 ms at p95. This file covers only the drawn frame.

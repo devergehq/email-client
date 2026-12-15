@@ -15,7 +15,7 @@ MCP claims checked against `modelcontextprotocol/modelcontextprotocol`, `docs/sp
 
 ## Findings
 - Status: closed — Two classifiers that disagree. Fixed by REQ-AGT-23, REQ-AGT-24 and REQ-AGT-26:
-  - REQ-AGT-23 makes `riffle-rules` the engine for 03's stages 1–5, 7 and 8.
+  - REQ-AGT-23 makes `fini-rules` the engine for 03's stages 1–5, 7 and 8.
   - REQ-AGT-24 ships no class rules of its own and classes a DMARC-failing lookalike as Important with a warning.
   - REQ-AGT-26 adopts REQ-TRI-12's no-lowering rule. Its Acceptance cases (a) to (d) cover the rejected Notifications→Marketing lower and the stage-8 fall-through, which matches 03 line 108.
 - Status: closed — Class vocabulary. Fixed by REQ-AGT-36 and the "Class vocabulary" and "View names" tables:
@@ -28,8 +28,8 @@ MCP claims checked against `modelcontextprotocol/modelcontextprotocol`, `docs/sp
 - Status: closed — Never-send crate graph and type name. REQ-AGT-10:
   - uses 15's `HumanCaller` (D32);
   - gives the `Provider` trait no send method;
-  - confines `SendProvider` implementations to `riffle-send`;
-  - forbids `riffle-core` and every crate reachable from `riffle-mcp` or `riffle-agent` from depending on it;
+  - confines `SendProvider` implementations to `fini-send`;
+  - forbids `fini-core` and every crate reachable from `fini-mcp` or `fini-agent` from depending on it;
   - checks all of this with `cargo tree` in its Acceptance (REQ-PLT-24 in 14).
 
   One defect remains in its compile-fail test. It is raised as a new finding below.
@@ -46,13 +46,13 @@ MCP claims checked against `modelcontextprotocol/modelcontextprotocol`, `docs/sp
   - the global pause takes precedence over the per-client `rate_limited`.
 
   Its Acceptance includes the `mark_done` before-and-after case. The 15 REQ-SEC-24 and 12 REQ-SET-11 alignment is being fixed elsewhere.
-- Status: closed — REQ-AGT-10 Acceptance now requires `trybuild` compile-fail on (a) constructing `HumanCaller` via its private constructor or a struct literal and (b) calling the `HumanCaller`-gated `core::send` from `riffle-mcp`. It says explicitly that naming the type compiles and does not count, which matches 15 REQ-SEC-20.
-  - Original finding: REQ-AGT-10's compile-fail Acceptance tests the wrong thing ("A `trybuild` compile-fail test that names `HumanCaller` from `riffle-mcp` fails to compile").
-  - `HumanCaller` is the capability that `riffle-core`'s public action API takes (15 line 75: "the `core` action API takes a `Caller` capability … `HumanCaller` token"; 14 crate layout: `riffle-core` holds "the `Caller` capability").
-  - `riffle-mcp` depends on `riffle-core`, so naming the type compiles in any correct implementation, and this Acceptance fails against correct code.
-  - 15 REQ-SEC-20 states the actual guarantee: `riffle-mcp` "cannot **construct**" a `HumanCaller`, and calling `core::send` from it does not compile.
+- Status: closed — REQ-AGT-10 Acceptance now requires `trybuild` compile-fail on (a) constructing `HumanCaller` via its private constructor or a struct literal and (b) calling the `HumanCaller`-gated `core::send` from `fini-mcp`. It says explicitly that naming the type compiles and does not count, which matches 15 REQ-SEC-20.
+  - Original finding: REQ-AGT-10's compile-fail Acceptance tests the wrong thing ("A `trybuild` compile-fail test that names `HumanCaller` from `fini-mcp` fails to compile").
+  - `HumanCaller` is the capability that `fini-core`'s public action API takes (15 line 75: "the `core` action API takes a `Caller` capability … `HumanCaller` token"; 14 crate layout: `fini-core` holds "the `Caller` capability").
+  - `fini-mcp` depends on `fini-core`, so naming the type compiles in any correct implementation, and this Acceptance fails against correct code.
+  - 15 REQ-SEC-20 states the actual guarantee: `fini-mcp` "cannot **construct**" a `HumanCaller`, and calling `core::send` from it does not compile.
 
-  Fix in **08**: change the test to "constructs a `HumanCaller` (or calls a `HumanCaller`-gated action such as `core::send`) from `riffle-mcp`". 08's own cross-file note on 15 D5 already identifies the constructor mechanism as the real gate.
+  Fix in **08**: change the test to "constructs a `HumanCaller` (or calls a `HumanCaller`-gated action such as `core::send`) from `fini-mcp`". 08's own cross-file note on 15 D5 already identifies the constructor mechanism as the real gate.
 - Status: closed — The Errors table adds `-32012` `read_rate_limited` with 15 REQ-SEC-33's defaults (120 calls a minute, 2,000 bodies an hour) and `data.limit`. It sits in the precedence list, REQ-AGT-15's outcomes and the qualified "reads continue" in REQ-AGT-17 and REQ-AGT-35. REQ-AGT-17's Acceptance has the 121st `get_thread` audited as `read_rate_limited` while a `mark_done` still succeeds, matching 15 REQ-SEC-33's Acceptance.
   - Original finding: Read rate limits from 15 have no place in 08's error contract (Errors table, REQ-AGT-15, REQ-AGT-17, REQ-AGT-35; against 15 REQ-SEC-33, which requires a read rate-limit error that is audit-logged as `read_rate_limited`). 08 owns the error codes, but:
   - its only `rate_limited` row (`-32011`) is defined as "a **write** while this client is paused by its write budget";

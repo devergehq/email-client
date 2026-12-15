@@ -1,4 +1,4 @@
-# GOAL-BRIEF: Riffle requirements and design package
+# GOAL-BRIEF: Fini requirements and design package
 
 Read this first, together with `docs/VISION.md`. The `/goal` condition is proven only by `scripts/spec-check.sh` and a pen-check. This file says what to produce and how.
 

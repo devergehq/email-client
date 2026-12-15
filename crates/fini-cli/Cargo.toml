@@ -1,0 +1,19 @@
+[package]
+name = "fini-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The `fini` command: `fini doctor`, `fini open <mailto>`, and (M2) the `fini mcp` stdio relay. A short-lived relay, never a second owner of state."
+build = "build.rs"
+
+[[bin]]
+name = "fini"
+path = "src/main.rs"
+
+[dependencies]
+fini-core = { path = "../fini-core" }
+fini-platform = { path = "../fini-platform" }
+fini-mcp = { path = "../fini-mcp" }
+
+[dev-dependencies]
+tempfile = "3"
