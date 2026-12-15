@@ -390,6 +390,16 @@ pub fn settings_pane(s: &mut crate::settings::Settings, id: &str) {
     }
 }
 
+/// The add-account sheet in the state an onboarding frame draws (D151):
+/// `picker` or `waiting` (the browser sign-in under way).
+pub fn add_account(v: &mut crate::views::settings::SettingsView, state: &str) {
+    let mut a = crate::accounts::AddAccount::new();
+    if state == "waiting" {
+        a.step = crate::accounts::Step::Waiting { account: riffle_core::ids::AccountId::new("new") };
+    }
+    v.adding = Some(a);
+}
+
 /// Context Menus — Message Row (D150): the menu open on the second row of
 /// the Important list, Done highlighted as the frame draws it.
 pub fn row_menu(model: &mut WindowModel) {
@@ -444,6 +454,34 @@ pub fn empty_list(model: &mut WindowModel, state: &str) {
 
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
+    if let Some(state) = req.scene.strip_prefix("add-") {
+        // onboarding frames (D151): Settings › Accounts with the add sheet open.
+        settings_pane(&mut shared.borrow_mut().settings, "accounts");
+        crate::views::settings::open(cx);
+        // The window opens on a later turn of the loop: open the sheet then.
+        let state = state.to_string();
+        cx.spawn(async move |cx| {
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(25)).await;
+                let done = cx
+                    .update(|cx| match crate::views::settings::window(cx) {
+                        Some(w) => w
+                            .update(cx, |v, _, cx| {
+                                add_account(v, &state);
+                                cx.notify();
+                            })
+                            .is_ok(),
+                        None => false,
+                    });
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.activate(true);
+        return capture_after(cx, req, false);
+    }
     if req.scene == "settings" || req.scene.starts_with("settings-") {
         let id = req.scene.strip_prefix("settings-").unwrap_or("compose").to_string();
         settings_pane(&mut shared.borrow_mut().settings, &id);

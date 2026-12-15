@@ -111,6 +111,9 @@ pub struct SignedIn {
 pub struct AddAccount {
     pub step: Step,
     pub tiles: Vec<ProviderTile>,
+    /// The picker row the keyboard and Continue act on (onboarding frame,
+    /// D151): the first enabled provider until 1–4 or ↑ ↓ moves it.
+    pub selected: usize,
     /// Every Riffle screen shown, in order, each marked whether it came
     /// after the consent callback returned (the D126 count).
     pub shown: Vec<(Screen, bool)>,
@@ -120,9 +123,31 @@ pub struct AddAccount {
 impl AddAccount {
     /// Open the picker. M1 builds Google only (02 tier table).
     pub fn new() -> AddAccount {
-        let mut a = AddAccount { step: Step::Picker, tiles: add_account_tiles(BuildProviders::MVP), shown: vec![], consent_returned: false };
+        let tiles = add_account_tiles(BuildProviders::MVP);
+        let selected = tiles.iter().position(|t| t.enabled).unwrap_or(0);
+        let mut a = AddAccount { step: Step::Picker, tiles, selected, shown: vec![], consent_returned: false };
         a.show();
         a
+    }
+
+    /// Select picker row `i` if its provider is in this build.
+    pub fn select(&mut self, i: usize) -> bool {
+        if self.tiles.get(i).is_some_and(|t| t.enabled) {
+            self.selected = i;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Move the picker selection by `d` over the enabled rows.
+    pub fn step_selection(&mut self, d: i64) {
+        let enabled: Vec<usize> = self.tiles.iter().enumerate().filter(|(_, t)| t.enabled).map(|(i, _)| i).collect();
+        if enabled.is_empty() {
+            return;
+        }
+        let at = enabled.iter().position(|&i| i == self.selected).unwrap_or(0) as i64;
+        self.selected = enabled[(at + d).rem_euclid(enabled.len() as i64) as usize];
     }
 
     fn show(&mut self) {
