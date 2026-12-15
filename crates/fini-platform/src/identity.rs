@@ -1,7 +1,7 @@
 //! Bundle and Keychain identifiers shared by the app, `fini-sendd` and the packaging files.
 //!
-//! The bundle identifier is not fixed by the spec yet (the name Fini is a placeholder, D5);
-//! these values follow the D38 GitHub organisation. The Team ID is injected at build time
+//! The bundle identifier is fixed by D154 and must not change once a signed build has
+//! shipped (Keychain items, caches and permissions hang off it). The Team ID is injected at build time
 //! through `FINI_TEAM_ID` by the release pipeline (REQ-PLT-13); dev builds never use the
 //! access group (15 D1, dev fallback).
 
