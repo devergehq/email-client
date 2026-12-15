@@ -21,7 +21,8 @@ pub enum Health {
     Ok,
     FirstSync { done: u32, total: u32 },
     AuthExpired,
-    ProviderError { status: u16, retry_in: u32 },
+    /// `detail` is the provider's own message ("Invalid label name"), shown and logged.
+    ProviderError { status: u16, retry_in: u32, detail: String },
     RateLimited { paused_for: u32 },
     Paused,
 }

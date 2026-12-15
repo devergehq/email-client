@@ -207,8 +207,12 @@ async fn run_check(cx: &mut AsyncApp, window: Option<gpui::WindowHandle<MainView
             s.update.apply(outcome, |p| p.is_dir());
             s.update.result_text()
         };
+        // Asked for by name (Check for Updates…): answer in an alert, as Mac apps do.
+        // A toast in one window's corner went unnoticed (Patrick's 0.1.2 report).
         if let Some(w) = window {
-            let _ = w.update(cx, |v, _, _| v.model.toast = Some(text));
+            let _ = w.update(cx, |_, window, cx| {
+                let _ = window.prompt(gpui::PromptLevel::Info, &text, None, &["OK"], cx);
+            });
         }
         cx.refresh_windows();
     });

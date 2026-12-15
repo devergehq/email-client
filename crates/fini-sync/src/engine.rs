@@ -282,6 +282,8 @@ impl AccountSync {
     }
 
     fn on_error(&mut self, e: ProviderError, now: u64) {
+        // Every sync failure reaches the log (REQ-PLT-23); the banner alone hid the cause.
+        tracing::warn!(account = %self.account.as_str(), error = ?e, "sync: cycle failed");
         match e {
             ProviderError::Auth(f) => {
                 let hint = likely_testing_expiry(now / 1000, self.auth.refresh_issued_at(), self.auth.refresh_token_expires_in());
@@ -321,9 +323,34 @@ impl AccountSync {
     async fn flush_outbox(&mut self) -> Result<(), ProviderError> {
         let entries = self.store.outbox(&self.account);
         let Some(last) = entries.last().map(|e| e.seq) else { return Ok(()) };
-        let originals: Vec<LabelOp> = entries.into_iter().map(|e| e.op).collect();
-        let mut ops = originals.clone();
-        self.resolve_label_names(&mut ops).await?;
+        let all: Vec<LabelOp> = entries.into_iter().map(|e| e.op).collect();
+        // Resolve label names one operation at a time: a label Gmail refuses to create
+        // (a permanent 4xx) sets that operation aside, like any other rejection. It must
+        // not fail the cycle, or the same refusal repeats every cycle and no mail ever
+        // syncs again (Patrick's 0.1.2: "Gmail returned an error (400)" forever).
+        let mut originals = Vec::with_capacity(all.len());
+        let mut ops = Vec::with_capacity(all.len());
+        for original in all {
+            let mut op = vec![original.clone()];
+            match self.resolve_label_names(&mut op).await {
+                Ok(()) => {
+                    originals.push(original);
+                    ops.extend(op);
+                }
+                Err(e) => match is_rejection(&e) {
+                    Some((status, message)) => {
+                        tracing::warn!(account = %self.account.as_str(), status, %message, "sync: label refused, change set aside");
+                        self.rejected.push(RejectedOp { op: original, status, message });
+                    }
+                    None => return Err(e),
+                },
+            }
+        }
+        if ops.is_empty() {
+            self.store.ack(&self.account, last);
+            self.refresh_pending();
+            return Ok(());
+        }
         match self.provider.apply_label_ops(&ops).await {
             Ok(()) => {}
             Err(e) if is_rejection(&e).is_some() => {
@@ -333,7 +360,10 @@ impl AccountSync {
                 for (op, original) in ops.iter().zip(originals) {
                     if let Err(e) = self.provider.apply_label_ops(std::slice::from_ref(op)).await {
                         match is_rejection(&e) {
-                            Some((status, message)) => self.rejected.push(RejectedOp { op: original, status, message }),
+                            Some((status, message)) => {
+                                tracing::warn!(account = %self.account.as_str(), status, %message, "sync: change refused, set aside");
+                                self.rejected.push(RejectedOp { op: original, status, message })
+                            }
                             None => return Err(e),
                         }
                     }

@@ -652,3 +652,23 @@ async fn core_label_deltas_are_queued_with_resolved_label_ids() {
     assert!(h.mock.labels_of("18c1a0000000a002").contains("Label_1"));
     assert!(!h.mock.labels_of("18c1a0000000a002").contains("INBOX"));
 }
+
+/// Patrick's 0.1.2: a 400 every cycle and no new mail. A label Gmail refuses to create
+/// must set that one change aside, not fail the cycle forever: new mail still arrives,
+/// the outbox empties, and the refusal is reported once.
+#[tokio::test]
+async fn prv_28_refused_label_creation_sets_change_aside_and_sync_continues() {
+    let mut h = harness().await;
+    h.until(60, |h| h.sync.status().state == SyncState::Ok).await;
+    let id = "18c1a0000000a005";
+    h.mock.script(Some("POST"), "/labels", 400, r#"{"error":{"code":400,"message":"Invalid label name"}}"#, None, 1000);
+    h.sync.apply_local(vec![LabelOp { message_ids: vec![id.into()], add: vec!["fini/refused".into()], remove: vec![] }]);
+    let new = h.mock.add_synthetic(1, "after.example");
+    h.until(120, |h| h.store.message(&h.account(), &new[0]).is_some()).await;
+    assert_eq!(h.sync.status().pending, 0, "the refused change left the outbox");
+    assert_ne!(h.sync.status().state, SyncState::Error { reason: String::new() });
+    let r = h.sync.take_rejections();
+    assert_eq!(r.len(), 1, "{r:?}");
+    assert_eq!(r[0].status, 400);
+    assert!(r[0].message.contains("Invalid label name"), "{}", r[0].message);
+}

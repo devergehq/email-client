@@ -15,8 +15,14 @@ pub fn shell_health(s: &SyncState) -> Health {
         SyncState::Ok | SyncState::Syncing => Health::Ok,
         SyncState::FullResync { pages_done, messages_fetched } => Health::FirstSync { done: *messages_fetched, total: *messages_fetched + *pages_done },
         SyncState::NeedsReauth { .. } => Health::AuthExpired,
-        SyncState::BlockedByAdmin { .. } | SyncState::ClientInvalid { .. } => Health::ProviderError { status: 403, retry_in: 0 },
-        SyncState::Error { reason } => Health::ProviderError { status: reason.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0), retry_in: 0 },
+        SyncState::BlockedByAdmin { .. } | SyncState::ClientInvalid { .. } => Health::ProviderError { status: 403, retry_in: 0, detail: String::new() },
+        SyncState::Error { reason } => {
+            let (code, rest) = reason.split_once(' ').unwrap_or((reason.as_str(), ""));
+            match code.parse() {
+                Ok(status) => Health::ProviderError { status, retry_in: 0, detail: rest.trim().to_string() },
+                Err(_) => Health::ProviderError { status: 0, retry_in: 0, detail: reason.clone() },
+            }
+        }
         SyncState::Offline => Health::Paused,
     }
 }

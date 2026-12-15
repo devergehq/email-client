@@ -135,6 +135,8 @@ pub enum Request {
     AgentActivity,
     /// "Check for Updates…" (REQ-PLT-14).
     CheckForUpdates,
+    /// About Fini: name and version, as a native alert.
+    About,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -493,9 +495,18 @@ impl WindowModel {
                     text: format!("{}: sign-in expired. Press ⏎ to sign in again.", a.short_label),
                     critical: true,
                 }),
-                Health::ProviderError { status, retry_in } => out.push(Banner {
+                Health::ProviderError { status, retry_in, detail } => out.push(Banner {
                     account: Some(a.id().clone()),
-                    text: format!("Gmail returned an error for {} ({status}). Retrying in {retry_in} s", a.account.email),
+                    text: {
+                        let what = match (*status, detail.is_empty()) {
+                            (0, _) => detail.clone(),
+                            (s, true) => format!("{s}"),
+                            (s, false) => format!("{s}: {detail}"),
+                        };
+                        // No countdown is known for a sync error: say when, not "0 s".
+                        let when = if *retry_in > 0 { format!("Retrying in {retry_in} s") } else { "Fini retries at the next sync".to_string() };
+                        format!("Gmail returned an error for {} ({what}). {when}", a.account.email)
+                    },
                     critical: false,
                 }),
                 Health::RateLimited { paused_for } => out.push(Banner {
@@ -1327,6 +1338,7 @@ impl WindowModel {
             "fini.window.agent_activity" => self.requests.push(Request::AgentActivity),
             "fini.settings" => self.requests.push(Request::Settings),
             "fini.check_updates" => self.requests.push(Request::CheckForUpdates),
+            "fini.about" => self.requests.push(Request::About),
             "window.full_screen" => {
                 self.full_screen = !self.full_screen;
                 self.requests.push(Request::ToggleFullScreen);

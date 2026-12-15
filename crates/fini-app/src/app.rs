@@ -181,8 +181,24 @@ pub fn handle_requests(view: &mut MainView, window: &mut Window, cx: &mut gpui::
                     cx.defer(move |cx| crate::update::check_now(cx, h));
                 }
             }
+            Request::About => {
+                let _ = window.prompt(gpui::PromptLevel::Info, &about_title(), Some(&about_detail()), &["OK"], cx);
+            }
             Request::OAuth(_) | Request::AgentActivity => {}
         }
+    }
+}
+
+/// "Fini 0.1.3": the About alert's title, from the version Cargo built.
+pub fn about_title() -> String {
+    format!("Fini {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The About alert's detail line: the update channel this build checks, if any.
+pub fn about_detail() -> String {
+    match fini_platform::update::channel() {
+        Some(c) => format!("Version {} ({c} channel). Deverge.", env!("CARGO_PKG_VERSION")),
+        None => format!("Version {} (development build, no updates). Deverge.", env!("CARGO_PKG_VERSION")),
     }
 }
 
@@ -272,7 +288,14 @@ pub fn open_main(cx: &mut App, model: WindowModel) -> gpui::Task<gpui::Result<Wi
         bounds = Bounds::new(point(px(r.x), px(r.y)), size(px(r.w), px(r.h)));
     }
     let opts = window_options(model.kind, bounds);
-    cx.open_window(opts, move |window, cx| cx.new(|cx| MainView::new(model, None, window, cx)))
+    cx.open_window(opts, move |window, cx| {
+        let view = cx.new(|cx| MainView::new(model, None, window, cx));
+        // The menu bar is built from a window's state. Build it as the window opens,
+        // not on the first change: 0.1.2 showed an empty menu bar until a click.
+        let v = view.clone();
+        cx.defer(move |cx| v.update(cx, |v, cx| refresh_menus(cx, &v.model)));
+        view
+    })
 }
 
 fn to_frame(b: Bounds<gpui::Pixels>) -> Frame {
