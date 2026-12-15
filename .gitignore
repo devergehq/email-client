@@ -2,3 +2,5 @@
 
 # Google OAuth client JSON (REQ-PRV-03, D128): never committed
 /config/*.json
+/build/
+__pycache__/
