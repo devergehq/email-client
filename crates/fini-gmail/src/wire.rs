@@ -149,6 +149,18 @@ pub struct Label {
     pub label_list_visibility: Option<String>,
 }
 
+/// The body of `labels.create`: only the fields a caller may set. `id` and `type` are
+/// output-only in Gmail's Label resource and are not sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewLabel {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_list_visibility: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_list_visibility: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ListLabelsResponse {
     #[serde(default)]

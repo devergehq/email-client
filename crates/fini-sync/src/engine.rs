@@ -330,21 +330,35 @@ impl AccountSync {
         // syncs again (Patrick's 0.1.2: "Gmail returned an error (400)" forever).
         let mut originals = Vec::with_capacity(all.len());
         let mut ops = Vec::with_capacity(all.len());
+        // A label Gmail refused once in this cycle is not asked for again: every change
+        // that needs it is set aside at once. Patrick's 0.1.4 queue paid a label list and
+        // a refused create per change, ~1.5 s each, before any mail was fetched.
+        let mut refused: HashMap<String, (u16, String)> = HashMap::new();
+        let total = all.len();
         for original in all {
+            if let Some((status, message)) = original.add.iter().chain(original.remove.iter()).find_map(|l| refused.get(l)) {
+                self.rejected.push(RejectedOp { op: original, status: *status, message: message.clone() });
+                continue;
+            }
             let mut op = vec![original.clone()];
             match self.resolve_label_names(&mut op).await {
                 Ok(()) => {
                     originals.push(original);
                     ops.extend(op);
                 }
-                Err(e) => match is_rejection(&e) {
+                Err((label, e)) => match is_rejection(&e) {
                     Some((status, message)) => {
-                        tracing::warn!(account = %self.account.as_str(), status, %message, "sync: label refused, change set aside");
+                        tracing::warn!(account = %self.account.as_str(), %label, status, %message, "sync: label refused, changes needing it set aside");
+                        refused.insert(label, (status, message.clone()));
                         self.rejected.push(RejectedOp { op: original, status, message });
                     }
                     None => return Err(e),
                 },
             }
+        }
+        if !refused.is_empty() {
+            let set_aside = total - ops.len();
+            tracing::warn!(account = %self.account.as_str(), set_aside, of = total, labels = ?refused.keys().collect::<Vec<_>>(), "sync: outbox flushed with refusals");
         }
         if ops.is_empty() {
             self.store.ack(&self.account, last);
@@ -395,7 +409,9 @@ impl AccountSync {
         }
     }
 
-    async fn resolve_label_names(&mut self, ops: &mut [LabelOp]) -> Result<(), ProviderError> {
+    /// Replace label names with Gmail ids, creating labels that do not exist yet.
+    /// On failure, names the label that failed.
+    async fn resolve_label_names(&mut self, ops: &mut [LabelOp]) -> Result<(), (String, ProviderError)> {
         let names = self.store.label_names(&self.account);
         let mut created: HashMap<String, String> = HashMap::new();
         for op in ops.iter_mut() {
@@ -407,7 +423,7 @@ impl AccountSync {
                     *l = id.clone();
                     continue;
                 }
-                let id = self.provider.ensure_label(l).await?;
+                let id = self.provider.ensure_label(l).await.map_err(|e| (l.clone(), e))?;
                 created.insert(l.clone(), id.clone());
                 *l = id;
             }

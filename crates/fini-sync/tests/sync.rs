@@ -657,6 +657,25 @@ async fn core_label_deltas_are_queued_with_resolved_label_ids() {
 /// must set that one change aside, not fail the cycle forever: new mail still arrives,
 /// the outbox empties, and the refusal is reported once.
 #[tokio::test]
+async fn prv_28_one_refused_label_is_asked_for_once_per_cycle_not_once_per_change() {
+    let mut h = harness().await;
+    h.until(60, |h| h.sync.status().state == SyncState::Ok).await;
+    // Refused on every attempt, including the name-only retry.
+    h.mock.script(Some("POST"), "/labels", 400, r#"{"error":{"code":400,"message":"Invalid request"}}"#, None, 1000);
+    h.mock.clear_requests();
+    let ops: Vec<LabelOp> = (0..40)
+        .map(|i| LabelOp { message_ids: vec![format!("18c1a00000{i:06x}")], add: vec!["fini/class/critical".into()], remove: vec![] })
+        .collect();
+    h.sync.apply_local(ops);
+    let new = h.mock.add_synthetic(1, "after.example");
+    h.until(120, |h| h.store.message(&h.account(), &new[0]).is_some()).await;
+    assert_eq!(h.sync.status().pending, 0);
+    assert_eq!(h.sync.take_rejections().len(), 40, "every change needing the label is set aside");
+    let creates = h.mock.count("POST", "/labels");
+    assert!(creates <= 2, "one create and its name-only retry, not one per change: {creates}");
+}
+
+#[tokio::test]
 async fn prv_28_refused_label_creation_sets_change_aside_and_sync_continues() {
     let mut h = harness().await;
     h.until(60, |h| h.sync.status().state == SyncState::Ok).await;

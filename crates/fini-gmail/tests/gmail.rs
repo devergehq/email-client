@@ -435,6 +435,35 @@ async fn prv_08_admin_policy_on_sign_in_is_blocked_by_admin() {
     );
 }
 
+/// Patrick's 0.1.4: Gmail answered `labels.create` with 400 "Invalid request". The body
+/// carries only settable fields (no output-only `id` or `type`), and a 400 is retried
+/// once with the name alone, so the label is created and the change can sync.
+#[tokio::test]
+async fn prv_28_label_create_sends_only_settable_fields() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    p.ensure_label("fini/class/critical").await.unwrap();
+    let posts: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "POST" && r.path.ends_with("/labels")).collect();
+    assert_eq!(posts.len(), 1);
+    let body: serde_json::Value = serde_json::from_str(&posts[0].body).unwrap();
+    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    assert!(!keys.contains(&"id") && !keys.contains(&"type"), "output-only fields sent: {keys:?}");
+    assert_eq!(body["name"], "fini/class/critical");
+}
+
+#[tokio::test]
+async fn prv_28_a_refused_label_create_is_retried_with_the_name_only() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    mock.script(Some("POST"), "/labels", 400, r#"{"error":{"code":400,"message":"Invalid request"}}"#, None, 1);
+    let id = p.ensure_label("fini/class/critical").await.expect("created on the retry");
+    let posts: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "POST" && r.path.ends_with("/labels")).collect();
+    assert_eq!(posts.len(), 2, "one refused, one retried");
+    let retry: serde_json::Value = serde_json::from_str(&posts[1].body).unwrap();
+    assert_eq!(retry, serde_json::json!({"name": "fini/class/critical"}));
+    assert!(mock.with(|s| s.labels.iter().any(|l| l.id == id && l.name == "fini/class/critical")));
+}
+
 /// REQ-TRI-14: the class labels Fini creates (`fini/class/*`) are hidden from Gmail's
 /// label list (and message list); a user label it creates stays visible.
 #[tokio::test]
