@@ -15,7 +15,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub mod check;
-#[cfg(unix)]
+/// macOS only: the helper uses `ditto` and `open`, and swaps an `.app` bundle.
+#[cfg(target_os = "macos")]
 pub mod install;
 pub mod release;
 pub mod verify;
