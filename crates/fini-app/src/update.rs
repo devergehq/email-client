@@ -148,6 +148,30 @@ pub fn start(cx: &mut App, shared: SharedRef) {
     let writable = bundle.as_deref().is_some_and(update::install::is_writable);
     let team = fini_platform::identity::team_id();
     if let Err(off) = update::gate(update::channel(), team, Version::current(), bundle.as_deref(), writable) {
+        // Installed with the quarantine flag (any update a 0.1.2-or-earlier helper
+        // installed), macOS runs Fini translocated, where it cannot update. Clear the
+        // flag on the real bundle and relaunch from it, once.
+        #[cfg(target_os = "macos")]
+        if matches!(off, update::Disabled::Location(update::install_location::Problem::Translocated)) {
+            if let (Some(b), Some(team), Some(root)) = (bundle.as_deref(), team, check::cache_root()) {
+                match update::install::translocated_original(b).ok_or_else(|| "macOS did not say where Fini was opened from".to_string()).and_then(|orig| {
+                    update::install::recover_from_translocation(&orig, team, &root.join("untranslocate"), std::time::SystemTime::now())
+                }) {
+                    Ok(orig) => {
+                        tracing::info!(from = %b.display(), to = %orig.display(), "update: leaving App Translocation, relaunching");
+                        if std::process::Command::new("/usr/bin/open").arg("-n").arg(&orig).spawn().is_ok() {
+                            cx.quit();
+                            return;
+                        }
+                    }
+                    Err(why) => {
+                        tracing::warn!(%why, "update: could not leave App Translocation");
+                        shared.borrow_mut().update = UpdateState::off(format!("{} ({why})", off.explain()));
+                        return;
+                    }
+                }
+            }
+        }
         shared.borrow_mut().update = UpdateState::off(off.explain());
         return;
     }
