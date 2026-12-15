@@ -44,6 +44,10 @@ provisioning profiles without creating anything.
 2. `git tag v0.1.0 && git push origin v0.1.0`. The tag must equal the Cargo version.
    `v0.x` and hyphenated tags publish as pre-releases.
 
+Each merge to master also runs the `warm` job, a release-profile build that saves the
+cargo cache a tag restores. Tags cannot share caches with each other, only with master, so
+without it every release compiled every dependency from scratch (about 11 minutes).
+
 The workflow then:
 
 1. builds with `FINI_TEAM_ID` and `FINI_UPDATE_CHANNEL=stable` compiled in;
@@ -71,7 +75,8 @@ Fini.app/Contents/
 1. Download the zip from the release, unzip it, and move `Fini.app` to `/Applications`.
 2. **Once:** copy the Google client file to Fini's support folder. The repository is public,
    so the file is never built into the app:
-   `mkdir -p ~/Library/Application\ Support/Fini && cp config/google-client.json ~/Library/Application\ Support/Fini/`
+   `mkdir -p ~/Library/Application\ Support/Fini && cp <your Fini checkout>/config/google-client.json ~/Library/Application\ Support/Fini/`
+   (the file is git-ignored, so only the checkout it was saved in has it).
 3. Open Fini and add your accounts.
 
 ## Local builds
