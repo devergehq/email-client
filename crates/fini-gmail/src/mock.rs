@@ -57,6 +57,8 @@ pub struct LoggedRequest {
     pub at: tokio::time::Instant,
     /// The `client_id` presented, for token requests.
     pub client_id: Option<String>,
+    /// The request body as text.
+    pub body: String,
 }
 
 #[derive(Clone, Debug)]
@@ -447,6 +449,7 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
         host,
         at: tokio::time::Instant::now(),
         client_id: form.get("client_id").cloned(),
+        body: String::from_utf8_lossy(&body).into_owned(),
     });
 
     // Scripted responses first.

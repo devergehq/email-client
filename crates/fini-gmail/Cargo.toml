@@ -9,6 +9,7 @@ license.workspace = true
 test-support = ["dep:hyper", "dep:hyper-util", "dep:http-body-util", "dep:bytes"]
 
 [dependencies]
+tracing = "0.1"
 fini-core = { path = "../fini-core" }
 fini-provider = { path = "../fini-provider" }
 fini-mime = { path = "../fini-mime" }

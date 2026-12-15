@@ -425,23 +425,27 @@ impl Provider for GmailProvider {
         if let Some(l) = self.labels().await?.into_iter().find(|l| l.name == name) {
             return Ok(l.id);
         }
-        let created: Label = self
-            .send_json(
-                Method::POST,
-                "labels",
-                &Label {
-                    id: String::new(),
-                    name: name.into(),
-                    label_type: None,
-                    // Fini's own labels (`fini/class/*` and the like, REQ-TRI-14) carry
-                    // state, not user filing: hidden from Gmail's label list and from the
-                    // message list. User labels stay visible.
-                    message_list_visibility: Some(if is_fini_label(name) { "hide" } else { "show" }.into()),
-                    label_list_visibility: Some(if is_fini_label(name) { "labelHide" } else { "labelShow" }.into()),
-                },
-            )
-            .await?;
-        Ok(created.id)
+        // Fini's own labels (`fini/class/*` and the like, REQ-TRI-14) carry state, not
+        // user filing: hidden from Gmail's label list and from the message list. User
+        // labels stay visible.
+        let full = NewLabel {
+            name: name.into(),
+            message_list_visibility: Some(if is_fini_label(name) { "hide" } else { "show" }.into()),
+            label_list_visibility: Some(if is_fini_label(name) { "labelHide" } else { "labelShow" }.into()),
+        };
+        match self.send_json::<_, Label>(Method::POST, "labels", &full).await {
+            Ok(created) => Ok(created.id),
+            // Gmail refused the request as written (Patrick's 0.1.4: 400 "Invalid request").
+            // Ask once more with the name alone, the least it accepts; a label that exists
+            // but shows in Gmail beats a change that never syncs.
+            Err(ProviderError::Http { status: 400, message }) => {
+                tracing::warn!(label = name, %message, "gmail: labels.create refused; retrying with the name only");
+                let bare = NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None };
+                let created: Label = self.send_json(Method::POST, "labels", &bare).await?;
+                Ok(created.id)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn list_drafts(&self) -> ProviderResult<Vec<m::Draft>> {
