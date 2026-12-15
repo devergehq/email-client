@@ -669,3 +669,122 @@ fn critical_band_marks_unscreened_senders_and_snippets_stop_short(cx: &mut TestA
     }
     assert!(checked > 0, "some snippet drawn");
 }
+
+/// window-empty-loading-offline-states (D149): the empty list is a centred
+/// card in four states, its buttons run their commands, and 03's lines
+/// (REQ-WIN-19) still label it.
+#[gpui::test]
+fn empty_list_follows_the_states_frame(cx: &mut TestAppContext) {
+    use riffle_app::state::mailbox::{Health, View};
+    use riffle_app::views::main::model::EmptyKind;
+    let base = || {
+        let mut b = Builder::default().account("me", "Personal", "me@example.com").account("dev", "Deverge", "dev@example.com");
+        for i in 0..3 {
+            b = b.thread("dev", &format!("n{i}"), "GitHub", "CI", MailClass::Notification, &[]);
+        }
+        b
+    };
+    // Inbox zero: "All clear." with Open Other and its go-to key.
+    let (view, vcx, shared) = open(cx, base().build());
+    view.update(vcx, |v, _| v.model.go(View::Important));
+    vcx.run_until_parked();
+    let card = view.read_with(vcx, |v, _| v.model.empty_card().unwrap());
+    assert_eq!(card.kind, EmptyKind::Clear);
+    assert_eq!((card.eyebrow.as_str(), card.title.as_str()), ("INBOX ZERO", "All clear."));
+    assert_eq!(card.body, "Nothing important across 2 accounts. 3 in Other.");
+    assert_eq!(card.actions[0].0, "Open Other");
+    assert_eq!(card.actions[0].1, "G O");
+    assert!(card.footer.contains(&"Deverge synced 09:14".to_string()), "REQ-WIN-19 lines kept: {:?}", card.footer);
+    let lines = view.read_with(vcx, |v, _| v.model.empty_state().unwrap());
+    assert_eq!(lines[1], "Nothing here", "03's lines unchanged");
+    assert!(vcx.debug_bounds("empty-card").is_some());
+    let b = vcx.debug_bounds("empty-action-0").expect("Open Other drawn");
+    vcx.simulate_click(b.center(), Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Other, "the button opens Other"));
+    // Offline: Retry with the live sync key; the queue count in the sentence.
+    view.update(vcx, |v, _| v.model.go(View::Important));
+    shared.borrow_mut().mailbox.online = false;
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let card = view.read_with(vcx, |v, _| v.model.empty_card().unwrap());
+    assert_eq!(card.kind, EmptyKind::Offline);
+    assert_eq!(card.title, "You're offline");
+    assert_eq!(card.actions[0].0, "Retry");
+    assert_eq!(card.actions[0].2, "riffle.sync_now");
+    assert!(!card.actions[0].1.is_empty(), "Retry shows its key");
+    assert!(vcx.debug_bounds("empty-action-0").is_some());
+    // Loading: the first sync's progress, numbers grouped.
+    shared.borrow_mut().mailbox.online = true;
+    shared.borrow_mut().mailbox.accounts[1].health = Health::FirstSync { done: 1204, total: 3880 };
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let card = view.read_with(vcx, |v, _| v.model.empty_card().unwrap());
+    assert_eq!(card.kind, EmptyKind::Loading);
+    assert_eq!(card.title, "Syncing Deverge…");
+    assert_eq!(card.body, "Fetching 1,204 of 3,880 messages. You can triage what has already arrived.");
+    assert!(card.actions.is_empty());
+    // Auth expired comes first: Sign in again (primary) and Remove.
+    shared.borrow_mut().mailbox.accounts[0].health = Health::AuthExpired;
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let card = view.read_with(vcx, |v, _| v.model.empty_card().unwrap());
+    assert_eq!(card.kind, EmptyKind::AuthExpired);
+    assert_eq!(card.title, "Personal account needs you");
+    assert!(card.body.contains("me@example.com") && card.body.contains("Mail is not syncing."), "{}", card.body);
+    assert_eq!(card.actions.iter().map(|a| a.2.as_str()).collect::<Vec<_>>(), ["riffle.reauth_account", "riffle.account.remove"]);
+    assert_eq!(card.actions[1].3.as_deref(), Some("me"), "Remove names the account");
+    let b = vcx.debug_bounds("empty-action-1").expect("Remove drawn");
+    vcx.simulate_click(b.center(), Modifiers::default());
+    vcx.run_until_parked();
+    view.read_with(vcx, |v, _| assert!(matches!(&v.model.dialog, Some(riffle_app::views::main::model::Dialog::Revoke { account, .. }) if account.as_str() == "me"), "Remove asks first"));
+}
+
+/// The four empty-list capture scenes draw headless before any capture
+/// (D149): each gives its card, with no list rows and no Critical band.
+#[gpui::test]
+fn empty_list_capture_scenes_draw_headless(cx: &mut TestAppContext) {
+    use riffle_app::views::main::model::EmptyKind;
+    for (state, kind) in [("clear", EmptyKind::Clear), ("loading", EmptyKind::Loading), ("offline", EmptyKind::Offline), ("auth", EmptyKind::AuthExpired)] {
+        let mb = riffle_app::design_capture::mailbox("inbox");
+        let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+        let s2 = shared.clone();
+        cx.update(|cx| app::init(cx, s2));
+        let s3 = shared.clone();
+        let (view, vcx) = cx.add_window_view(move |window, cx| {
+            let mut m = WindowModel::new(s3, WindowKind::Viewer);
+            riffle_app::design_capture::empty_list(&mut m, state);
+            MainView::new(m, None, window, cx)
+        });
+        vcx.simulate_resize(size(px(1440.), px(944.)));
+        vcx.run_until_parked();
+        let card = view.read_with(vcx, |v, _| v.model.empty_card()).unwrap_or_else(|| panic!("{state}: no card"));
+        assert_eq!(card.kind, kind, "{state}");
+        assert!(vcx.debug_bounds("empty-card").is_some(), "{state}: card drawn");
+        assert!(vcx.debug_bounds("critical-band").is_none(), "{state}: no band");
+        if state == "offline" {
+            assert!(card.body.contains("6 changes"), "{}", card.body);
+        }
+        if state == "auth" {
+            assert_eq!(card.title, "Client account needs you");
+        }
+        vcx.update(|w, _| w.remove_window());
+        cx.run_until_parked();
+    }
+}
+
+/// D149: the empty card sits in the middle of the list column, as the frame
+/// centres it, not at the top.
+#[gpui::test]
+fn empty_card_is_centred_in_the_list(cx: &mut TestAppContext) {
+    use riffle_app::state::mailbox::View;
+    let (view, vcx, _shared) = open(cx, Builder::default().account("me", "ME", "me@example.com").build());
+    view.update(vcx, |v, _| v.model.go(View::Important));
+    vcx.run_until_parked();
+    let list = vcx.debug_bounds("empty-state").expect("empty state");
+    let card = vcx.debug_bounds("empty-card").expect("card");
+    let mid_list = f32::from(list.origin.y) + f32::from(list.size.height) / 2.;
+    let mid_card = f32::from(card.origin.y) + f32::from(card.size.height) / 2.;
+    assert!(f32::from(list.size.height) > 400., "fills the column: {list:?}");
+    assert!((mid_list - mid_card).abs() < 4., "centred: list {list:?} card {card:?}");
+}
