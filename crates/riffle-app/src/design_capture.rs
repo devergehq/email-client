@@ -390,6 +390,15 @@ pub fn settings_pane(s: &mut crate::settings::Settings, id: &str) {
     }
 }
 
+/// Context Menus — Message Row (D150): the menu open on the second row of
+/// the Important list, Done highlighted as the frame draws it.
+pub fn row_menu(model: &mut WindowModel) {
+    model.open_row_menu(1, (430.0, 250.0));
+    if let Some(m) = model.row_menu.as_mut() {
+        m.highlight = m.items.iter().position(|i| i.as_ref().is_some_and(|i| i.title == "Done"));
+    }
+}
+
 /// window-empty-loading-offline-states (D149): Important emptied (Critical
 /// too, so no band), then the state the panel shows: `clear`, `loading`
 /// (Deverge's first sync), `offline` (six changes queued) or `auth`
@@ -467,6 +476,9 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     }
     if req.scene == "search" {
         search_results(&mut model);
+    }
+    if req.scene == "menu" {
+        row_menu(&mut model);
     }
     if let Some(state) = req.scene.strip_prefix("empty-") {
         empty_list(&mut model, state);

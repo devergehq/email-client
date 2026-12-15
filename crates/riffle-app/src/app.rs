@@ -66,7 +66,9 @@ pub fn init(cx: &mut App, shared: SharedRef) {
         let Some(Some(view)) = window.root::<MainView>() else { return };
         let stroke = Stroke::from_gpui(&ev.keystroke);
         let handled = view.update(cx, |v, cx| {
-            let h = paste(v, &stroke, cx) || raw_copy(v, &stroke, cx) || v.model.key(stroke, Instant::now());
+            // An open context menu takes the keys first (D150).
+            let menu_key = v.model.row_menu.is_some() && !stroke.cmd && !stroke.alt && !stroke.ctrl;
+            let h = (menu_key && v.model.row_menu_key(&stroke.key)) || paste(v, &stroke, cx) || raw_copy(v, &stroke, cx) || v.model.key(stroke, Instant::now());
             v.after_change(window, cx);
             h
         });

@@ -788,3 +788,78 @@ fn empty_card_is_centred_in_the_list(cx: &mut TestAppContext) {
     assert!(f32::from(list.size.height) > 400., "fills the column: {list:?}");
     assert!((mid_list - mid_card).abs() < 4., "centred: list {list:?} card {card:?}");
 }
+
+/// Context Menus — Message Row (D150): right-click draws the menu at the
+/// pointer; hovering Classify opens its submenu; a click runs the item and
+/// closes it; Escape and a click outside close it; arrows move the highlight.
+#[gpui::test]
+fn row_context_menu_follows_the_frame(cx: &mut TestAppContext) {
+    use gpui::MouseUpEvent;
+    let (view, vcx, _shared) = open(cx, fixture::demo());
+    vcx.run_until_parked();
+    let rows_before = view.read_with(vcx, |v, _| v.model.rows().len());
+    let r = vcx.debug_bounds("row-1").expect("row 1 drawn");
+    let at = r.center();
+    vcx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    vcx.simulate_event(MouseUpEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1 });
+    vcx.run_until_parked();
+    let menu = vcx.debug_bounds("row-menu").expect("menu drawn");
+    assert!((f32::from(menu.origin.x) - f32::from(at.x)).abs() < 2., "at the pointer: {menu:?} {at:?}");
+    // Opens at the pointer, moved up only as far as keeps it in the window.
+    let bottom = f32::from(menu.origin.y) + f32::from(menu.size.height);
+    assert!(f32::from(menu.origin.y) <= f32::from(at.y) + 1. && bottom <= 800. - 7., "in the window: {menu:?}");
+    assert!((f32::from(menu.origin.y) - f32::from(at.y)).abs() < 2. || (bottom - 792.).abs() < 2., "at the pointer or flush with the bottom margin: {menu:?}");
+    assert_eq!(f32::from(menu.size.width), 260.);
+    let item0 = vcx.debug_bounds("row-menu-item-0").unwrap();
+    assert_eq!(f32::from(item0.size.height), 26.);
+    // Arrow keys move the highlight; Escape closes.
+    vcx.simulate_keystrokes("down");
+    assert_eq!(view.read_with(vcx, |v, _| v.model.row_menu.as_ref().unwrap().highlight), Some(0));
+    vcx.simulate_keystrokes("escape");
+    assert!(view.read_with(vcx, |v, _| v.model.row_menu.is_none()), "Escape closes");
+    assert_eq!(view.read_with(vcx, |v, _| v.model.rows().len()), rows_before, "Escape ran nothing");
+    // Reopen, open Classify's submenu, close by clicking outside.
+    vcx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    vcx.run_until_parked();
+    let items = view.read_with(vcx, |v, _| v.model.row_menu.as_ref().unwrap().items.clone());
+    let classify = items.iter().position(|i| i.as_ref().is_some_and(|i| i.title == "Classify")).unwrap();
+    let done = items.iter().position(|i| i.as_ref().is_some_and(|i| i.title == "Done")).unwrap();
+    let c = vcx.debug_bounds(Box::leak(format!("row-menu-item-{classify}").into_boxed_str())).unwrap();
+    vcx.simulate_click(c.center(), Modifiers::default());
+    vcx.run_until_parked();
+    let sub = vcx.debug_bounds("row-submenu").expect("submenu drawn");
+    assert!(f32::from(sub.origin.x) > f32::from(menu.origin.x) + 200., "beside the menu: {sub:?}");
+    vcx.simulate_click(gpui::point(px(5.), px(790.)), Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("row-menu").is_none(), "a click outside closes it");
+    // Reopen and choose Done: the clicked row leaves the list.
+    vcx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    vcx.run_until_parked();
+    let thread = view.read_with(vcx, |v, _| v.model.rows()[1].thread.clone());
+    let d = vcx.debug_bounds(Box::leak(format!("row-menu-item-{done}").into_boxed_str())).unwrap();
+    vcx.simulate_click(d.center(), Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("row-menu").is_none(), "closes after running");
+    assert!(view.read_with(vcx, |v, _| !v.model.rows().iter().any(|r| r.thread == thread)), "Done ran on the right-clicked row");
+}
+
+/// The context-menu capture scene draws headless before any capture (D150).
+#[gpui::test]
+fn row_menu_capture_scene_draws_headless(cx: &mut TestAppContext) {
+    let mb = riffle_app::design_capture::mailbox("inbox");
+    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Riffle))));
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let s3 = shared.clone();
+    let (view, vcx) = cx.add_window_view(move |window, cx| {
+        let mut m = WindowModel::new(s3, WindowKind::Viewer);
+        m.view = riffle_app::state::mailbox::View::Important;
+        riffle_app::design_capture::row_menu(&mut m);
+        MainView::new(m, None, window, cx)
+    });
+    vcx.simulate_resize(size(px(1440.), px(944.)));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("row-menu").is_some(), "menu drawn");
+    let h = view.read_with(vcx, |v, _| v.model.row_menu.as_ref().and_then(|m| m.highlight));
+    assert!(h.is_some(), "Done highlighted");
+}

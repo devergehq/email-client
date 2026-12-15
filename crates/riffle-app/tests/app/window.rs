@@ -930,3 +930,81 @@ fn overlay_columns_flow_every_section_in_order_and_keys_join() {
     assert_eq!(join_keys(&s(&["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"])), "⌘1–9");
     assert_eq!(join_keys(&s(&["⌘K"])), "⌘K");
 }
+
+/// D150: the message-row menu follows the frame Context Menus — Message Row:
+/// Open first, triage, reply, details, the destructive pair last; Classify
+/// and From Sender are submenus.
+#[test]
+fn mnu_10_row_menu_follows_the_frame_order() {
+    let mut m = viewer(important(3));
+    let menu = m.context_click_row(1);
+    let titles: Vec<String> = menu.iter().map(|i| i.as_ref().map(|i| i.title.clone()).unwrap_or_else(|| "—".into())).collect();
+    eprintln!("{titles:?}");
+    let pos = |t: &str| titles.iter().position(|x| x == t).unwrap_or_else(|| panic!("{t} missing: {titles:?}"));
+    assert_eq!(titles[0], "Open");
+    let order = ["Open", "Open in New Window", "Done", "Reply", "Classify", "Show Metadata", "Copy Message Link", "Mark as Spam", "Move to Trash"];
+    for w in order.windows(2) {
+        assert!(pos(w[0]) < pos(w[1]), "{} before {}: {titles:?}", w[0], w[1]);
+    }
+    assert_eq!(titles.last().unwrap(), "Move to Trash", "destructive last");
+    let classify = menu.iter().flatten().find(|i| i.title == "Classify").unwrap();
+    assert_eq!(classify.submenu.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Critical", "Important", "Notifications", "Marketing"]);
+    assert_eq!(classify.submenu[0].hint.as_deref(), Some("⇧C 1"));
+    let from = menu.iter().flatten().find(|i| i.title == "From Sender").unwrap();
+    assert!(from.submenu.iter().any(|s| s.title == "Show All from Sender"));
+    assert_eq!(menu.iter().flatten().find(|i| i.title == "Done").unwrap().hint.as_deref(), Some("E"));
+    assert!(!titles.iter().any(|t| t.contains("Snooze")), "unshipped");
+}
+
+/// D150: the open menu runs its items, opens submenus, and keys move in it.
+#[test]
+fn mnu_10_row_menu_runs_items_and_keys() {
+    let mut m = viewer(important(3));
+    let before = m.rows().len();
+    m.open_row_menu(0, (100., 120.));
+    let done = m.row_menu.as_ref().unwrap().items.iter().position(|i| i.as_ref().is_some_and(|i| i.title == "Done")).unwrap();
+    assert!(m.choose_row_menu(done, None));
+    assert!(m.row_menu.is_none(), "closes after running");
+    assert_eq!(m.rows().len(), before - 1, "Done ran on the clicked row");
+    // Classify opens its submenu; Escape closes the submenu, then the menu.
+    m.open_row_menu(0, (100., 120.));
+    let c = m.row_menu.as_ref().unwrap().items.iter().position(|i| i.as_ref().is_some_and(|i| i.title == "Classify")).unwrap();
+    assert!(m.choose_row_menu(c, None));
+    assert_eq!(m.row_menu.as_ref().unwrap().submenu, Some(c));
+    assert!(m.row_menu_key("escape"));
+    assert!(m.row_menu.as_ref().is_some_and(|r| r.submenu.is_none()));
+    assert!(m.row_menu_key("escape"));
+    assert!(m.row_menu.is_none());
+    // Down highlights Open first; Return runs it.
+    m.open_row_menu(0, (100., 120.));
+    m.row_menu_key("down");
+    assert_eq!(m.row_menu.as_ref().unwrap().highlight, Some(0));
+    m.row_menu_key("up");
+    let last = m.row_menu.as_ref().unwrap().items.len() - 1;
+    assert_eq!(m.row_menu.as_ref().unwrap().highlight, Some(last), "wraps to Move to Trash");
+}
+
+/// D150: the open menu titles Star, Read and Mute for the clicked row.
+#[test]
+fn mnu_10_row_menu_titles_follow_the_row() {
+    let mut m = viewer(important(2));
+    m.open_row_menu(0, (0., 0.));
+    let t: Vec<String> = m.row_menu.as_ref().unwrap().items.iter().flatten().map(|i| i.title.clone()).collect();
+    assert!(t.contains(&"Star".to_string()) && !t.iter().any(|x| x.contains(" / ")), "{t:?}");
+    assert!(t.contains(&"Mark as Read".to_string()) || t.contains(&"Mark as Unread".to_string()), "{t:?}");
+}
+
+/// D150: modifier shortcuts show in the row menu too (⌥⏎, ⌥⌘L).
+#[test]
+fn mnu_10_row_menu_shows_modifier_shortcuts() {
+    let mut m = viewer(important(2));
+    let menu = m.context_click_row(0);
+    let hint = |t: &str| menu.iter().flatten().find(|i| i.title == t).and_then(|i| i.hint.clone());
+    assert_eq!(hint("Open in New Window").as_deref(), Some("⌥⏎"));
+    assert_eq!(hint("Copy Message Link").as_deref(), Some("⌥⌘L"));
+    assert_eq!(hint("Done").as_deref(), Some("E"));
+    // A single key wins over a modifier shortcut, as 11's Key column shows.
+    assert_eq!(hint("Reply").as_deref(), Some("R"));
+    assert_eq!(hint("Mark as Spam").as_deref(), Some("!"));
+    assert_eq!(hint("Move to Trash").as_deref(), Some("#"));
+}

@@ -213,6 +213,9 @@ impl Render for MainView {
         if let Some(d) = self.dialog(&t, cx) {
             root = root.child(d);
         }
+        if let Some(menu) = self.row_menu(&t, window, cx) {
+            root = root.child(menu);
+        }
         if let Some(c) = &self.model.compose {
             if c.placement == Placement::Card {
                 root = root.child(
@@ -1256,8 +1259,8 @@ impl MainView {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, window, cx| {
-                    let _menu = this.model.context_click_row(i);
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.model.open_row_menu(i, (f32::from(e.position.x), f32::from(e.position.y)));
                     this.after_change(window, cx);
                 }),
             )
@@ -1393,6 +1396,137 @@ impl MainView {
                     .child(txt(t, m.footer_status(), 12.0, 400.0, h(t, "text.tertiary"))),
             )
             .into_any_element()
+    }
+
+    /// The message-row context menu as the frame Context Menus — Message
+    /// Row draws it (D150): a raised rounded panel of 26 pt rows, key hints
+    /// in mono at the right, the highlight in the accent fill, hairlines
+    /// between groups, Spam and Trash in the danger colour; ▸ items open a
+    /// submenu beside their row. A click outside closes it.
+    fn row_menu(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.model.row_menu.as_ref()?;
+        const W: f32 = 260.;
+        const ROW: f32 = 26.;
+        const SEP: f32 = 9.;
+        let mono = t.font("font.mono").family;
+        let vp = window.viewport_size();
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        // Padding 5 + 5 and a 1 pt border each side.
+        let height: f32 = 12. + menu.items.iter().map(|i| if i.is_some() { ROW } else { SEP }).sum::<f32>();
+        let x = menu.at.0.min(vw - W - 8.).max(8.);
+        let y = menu.at.1.min(vh - height - 8.).max(8.);
+        let accent = t.accent_hsla(AccentRole::DefaultButton);
+        let panel = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Menu)
+                .absolute()
+                .w(px(W))
+                .p(px(5.))
+                .rounded(px(8.))
+                .bg(h(t, "bg.raised"))
+                .border_1()
+                .border_color(h(t, "border.subtle"))
+                .shadow_lg()
+                .flex()
+                .flex_col()
+        };
+        let row = |id: (&'static str, usize), title: String, hint: Option<String>, chevron: bool, lit: bool, danger: bool| {
+            let fg = if lit { h(t, "accent.on") } else if danger { h(t, "critical.text") } else { h(t, "text.primary") };
+            let key = format!("{}-{}", id.0, id.1);
+            div()
+                .id(id)
+                .debug_selector(move || key.clone())
+                .role(Role::MenuItem)
+                .aria_label(title.clone())
+                .h(px(ROW))
+                .px(px(10.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .when(lit, |d| d.bg(accent))
+                .child(div().flex_1().child(txt(t, title, 13.0, 400.0, fg)))
+                .when_some(hint, |d, k| d.child(div().font_family(mono.clone()).text_size(px(10.)).text_color(if lit { fg } else { h(t, "text.tertiary") }).child(k)))
+                .when(chevron, |d| d.child(crate::icons::icon("chevron-right", 11.0, if lit { fg } else { h(t, "text.tertiary") })))
+        };
+        let sep = || div().h(px(SEP)).flex().items_center().child(div().h(px(1.)).w_full().bg(h(t, "border.subtle")));
+        let mut list = panel("row-menu").aria_label("Message actions").left(px(x)).top(px(y));
+        let mut sub_top = None;
+        let mut offset = 5.;
+        for (i, it) in menu.items.iter().enumerate() {
+            let Some(it) = it else {
+                list = list.child(sep());
+                offset += SEP;
+                continue;
+            };
+            let lit = menu.highlight == Some(i) || menu.submenu == Some(i);
+            if menu.submenu == Some(i) {
+                sub_top = Some(y + offset - 5.);
+            }
+            let danger = matches!(it.command.as_deref(), Some("riffle.spam" | "riffle.trash"));
+            list = list.child(
+                row(("row-menu-item", i), it.title.clone(), it.hint.clone(), !it.submenu.is_empty(), lit, danger)
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if let Some(m) = this.model.row_menu.as_mut() {
+                            if *on {
+                                m.highlight = Some(i);
+                                let has_sub = m.items.get(i).and_then(|x| x.as_ref()).is_some_and(|x| !x.submenu.is_empty());
+                                m.submenu = has_sub.then_some(i);
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.model.choose_row_menu(i, None);
+                        this.after_change(window, cx);
+                    })),
+            );
+            offset += ROW;
+        }
+        let mut layer = div()
+            .id("row-menu-layer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.model.row_menu = None;
+                    this.after_change(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| {
+                    this.model.row_menu = None;
+                    this.after_change(window, cx);
+                }),
+            )
+            .child(list);
+        if let (Some(si), Some(top)) = (menu.submenu, sub_top) {
+            if let Some(Some(parent)) = menu.items.get(si) {
+                let sx = if x + 2. * W + 4. <= vw { x + W - 4. } else { x - W + 4. };
+                let mut sub = panel("row-submenu").aria_label(parent.title.clone()).left(px(sx)).top(px(top));
+                for (k, s) in parent.submenu.iter().enumerate() {
+                    sub = sub.child(
+                        row(("row-submenu-item", k), s.title.clone(), s.hint.clone(), false, false, false)
+                            .hover(|d| d.bg(accent))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.model.choose_row_menu(si, Some(k));
+                                this.after_change(window, cx);
+                            })),
+                    );
+                }
+                layer = layer.child(sub);
+            }
+        }
+        Some(layer.into_any_element())
     }
 
     fn overlay(&self, t: &Theme, _cx: &mut Context<Self>) -> Option<AnyElement> {

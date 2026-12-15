@@ -238,6 +238,8 @@ pub struct WindowModel {
     pub filter: Vec<AccountId>,
     pub focus: Pane,
     pub overlay: Option<Overlay>,
+    /// The message-row context menu, open at a window point (REQ-MNU-10, D150).
+    pub row_menu: Option<RowMenu>,
     pub cursor: usize,
     pub selection: BTreeSet<ThreadId>,
     pub layout: Layout,
@@ -295,6 +297,7 @@ impl WindowModel {
             filter: vec![],
             focus: if kind == WindowKind::Compose { Pane::Compose } else { Pane::List },
             overlay: None,
+            row_menu: None,
             cursor: 0,
             selection: BTreeSet::new(),
             layout: Layout { footer_visible: footer, ..Layout::default() },
@@ -1580,6 +1583,94 @@ impl WindowModel {
         self.focus = Pane::List;
     }
 
+    /// Right-click at `at` (window points): select the row, then open its
+    /// context menu there (REQ-MNU-10, D150).
+    pub fn open_row_menu(&mut self, i: usize, at: (f32, f32)) {
+        let mut items: Vec<_> = self.context_click_row(i);
+        // Star/Unstar, Mark as Read/Unread, Mute/Unmute: the one that applies
+        // to the selection, as the Message menu titles it (11 "Dynamic menu state").
+        let d = self.dynamic();
+        for it in items.iter_mut().flatten() {
+            it.title = match it.title.as_str() {
+                "Star / Unstar" => if d.starred { "Unstar" } else { "Star" }.into(),
+                "Mark as Read / Unread" => if d.unread { "Mark as Read" } else { "Mark as Unread" }.into(),
+                "Mute" if d.muted => "Unmute".into(),
+                _ => std::mem::take(&mut it.title),
+            };
+        }
+        self.row_menu = (!items.is_empty()).then(|| RowMenu { items, at, highlight: None, submenu: None });
+    }
+
+    /// Run a context-menu item (or a submenu item) and close the menu.
+    /// Items that open a submenu keep the menu open with it showing.
+    pub fn choose_row_menu(&mut self, i: usize, sub: Option<usize>) -> bool {
+        let Some(menu) = self.row_menu.as_mut() else { return false };
+        let Some(Some(item)) = menu.items.get(i).cloned() else { return false };
+        let item = match sub {
+            Some(k) => match item.submenu.get(k) {
+                Some(s) => s.clone(),
+                None => return false,
+            },
+            None if !item.submenu.is_empty() => {
+                menu.submenu = Some(i);
+                menu.highlight = Some(i);
+                return true;
+            }
+            None => item,
+        };
+        self.row_menu = None;
+        match item.command {
+            Some(c) => {
+                self.run(&c);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Up/Down/Right/Left/Return/Escape while the menu is open.
+    pub fn row_menu_key(&mut self, key: &str) -> bool {
+        let Some(menu) = self.row_menu.as_mut() else { return false };
+        let selectable: Vec<usize> = menu.items.iter().enumerate().filter(|(_, x)| x.as_ref().is_some_and(|x| x.command.is_some() || !x.submenu.is_empty())).map(|(i, _)| i).collect();
+        let step = |cur: Option<usize>, fwd: bool| -> Option<usize> {
+            let pos = cur.and_then(|c| selectable.iter().position(|&s| s == c));
+            match (pos, fwd) {
+                (None, true) => selectable.first().copied(),
+                (None, false) => selectable.last().copied(),
+                (Some(p), true) => selectable.get((p + 1) % selectable.len()).copied(),
+                (Some(p), false) => selectable.get((p + selectable.len() - 1) % selectable.len()).copied(),
+            }
+        };
+        match key {
+            "escape" => {
+                if menu.submenu.take().is_none() {
+                    self.row_menu = None;
+                }
+                true
+            }
+            "down" | "up" => {
+                menu.submenu = None;
+                menu.highlight = step(menu.highlight, key == "down");
+                true
+            }
+            "right" => {
+                if let Some(h) = menu.highlight.filter(|&h| menu.items.get(h).and_then(|x| x.as_ref()).is_some_and(|x| !x.submenu.is_empty())) {
+                    menu.submenu = Some(h);
+                }
+                true
+            }
+            "left" => {
+                menu.submenu = None;
+                true
+            }
+            "enter" => match menu.highlight {
+                Some(h) => self.choose_row_menu(h, None),
+                None => true,
+            },
+            _ => true,
+        }
+    }
+
     /// Right-click: select the clicked row first if it was not selected (REQ-MNU-10).
     pub fn context_click_row(&mut self, i: usize) -> Vec<Option<crate::menus::ContextItem>> {
         let Some(r) = self.rows().get(i).cloned() else { return vec![] };
@@ -2155,4 +2246,16 @@ impl WindowModel {
             footer,
         })
     }
+}
+
+/// An open message-row context menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowMenu {
+    pub items: Vec<Option<crate::menus::ContextItem>>,
+    /// Window point of the right-click.
+    pub at: (f32, f32),
+    /// The highlighted item (hover or arrow keys).
+    pub highlight: Option<usize>,
+    /// The item whose submenu is showing.
+    pub submenu: Option<usize>,
 }
