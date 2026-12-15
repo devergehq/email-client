@@ -766,3 +766,24 @@ fn rdr_25_raw_view_saves_the_exact_bytes_as_eml_and_cmd_c_copies(cx: &mut TestAp
     assert!(copied.contains("Subject: Quarterly") && !copied.contains("caf="), "header section copied: {copied}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// window-thread-reading and window-unified-inbox (D153): the metadata panel
+/// ends 18 pt under its grid (the Thread row), never taller than 210 pt, so a
+/// wide reader docks it lower than the inbox's narrow one; the Classified as
+/// line sits below the fold and scrolls into view.
+#[gpui::test]
+fn metadata_panel_hugs_its_grid(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <billing@vendor.com>", "Bill", AUTH, "<p>Your bill</p>")];
+    let mut o = open(cx, &raws, "md-hug");
+    o.vcx.simulate_keystrokes("h");
+    redraw(&mut o);
+    redraw(&mut o);
+    let panel = o.vcx.debug_bounds("metadata-panel").expect("panel");
+    let grid = o.vcx.debug_bounds("metadata-grid").expect("grid");
+    let gap = f32::from(panel.bottom() - grid.bottom());
+    assert!((gap - 18.).abs() <= 1., "panel ends 18 pt under the grid, got {gap}");
+    assert!(f32::from(panel.size.height) <= 210.5, "capped at 210 pt: {panel:?}");
+    if let Some(c) = o.vcx.debug_bounds("classified-as") {
+        assert!(c.top() >= panel.bottom() - px(1.), "Classified as is below the fold: {c:?} vs {panel:?}");
+    }
+}

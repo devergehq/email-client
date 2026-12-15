@@ -706,7 +706,15 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
     };
     let (sec, ter, val) = (t.hsla("text.secondary"), t.hsla("text.tertiary"), t.hsla("text.sender.read"));
     let aria = format!("Metadata: {}", p.verdict_label());
+    // The frames size the panel to end under its Thread row (D153): 209 pt
+    // in the inbox's narrow reader, where two rows wrap, 178 pt in a thread
+    // window. Two markers measure the panel's top and the grid's bottom.
+    let fit = area.metadata_fit.clone();
+    let top: Rc<std::cell::Cell<f32>> = Rc::default();
+    let top2 = top.clone();
     let mut d = div()
+        .relative()
+        .child(canvas(move |b, _, _| top2.set(f32::from(b.origin.y)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
         .flex_none()
         .w_full()
         .flex()
@@ -714,7 +722,7 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         .gap(px(12.))
         .px(px(t.metrics().reader_padding_x))
         .pt(px(16.))
-        .pb(px(18.))
+        .pb(px(METADATA_PAD_BOTTOM))
         .child(
             div()
                 .flex()
@@ -871,7 +879,7 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         }
         row.into_any_element()
     };
-    let mut grid = div().w_full().flex().flex_col().gap(px(6.));
+    let mut grid = div().debug_selector(|| "metadata-grid".into()).w_full().flex().flex_col().gap(px(6.));
     let mut k = 0usize;
     for f in p.identity.iter().chain(&p.lists) {
         if f.display == "none" {
@@ -933,13 +941,34 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         let v = tx(f.display.clone(), 12., 16., 400., val, true).into_any_element();
         grid = grid.child(grid_row(f.label, v, vec![(200 + j, f.label, f.copy.clone())], false, cx));
     }
-    d = d.child(grid);
+    let fit2 = fit.clone();
+    d = d.child(grid.relative().child(
+        canvas(
+            move |b, window, _| {
+                let h = f32::from(b.origin.y + b.size.height) - top.get() + METADATA_PAD_BOTTOM;
+                if (h - fit2.get()).abs() > 0.5 {
+                    fit2.set(h);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full(),
+    ));
     if let Some(line) = msg_id.and_then(|id| crate::reader::classified_as(&id, class)) {
-        d = d.child(div().id("classified-as").debug_selector(|| "classified-as".into()).role(Role::Label).aria_label(line.clone()).child(tx(line, 12., 16., 400., sec, false)));
+        // Starts exactly at the fold: the column's 12 pt gap plus this
+        // margin equals the panel's bottom padding (D153).
+        d = d.child(div().id("classified-as").debug_selector(|| "classified-as".into()).mt(px(METADATA_PAD_BOTTOM - 12.)).role(Role::Label).aria_label(line.clone()).child(tx(line, 12., 16., 400., sec, false)));
     }
-    // The design frame docks the panel at 210 pt, its grid ending at Thread;
-    // anything below (the Classified as line, extra provider fields) scrolls
-    // (D137).
+    // The panel ends under the Thread row, at most 210 pt (D137, D153);
+    // anything below (the Classified as line, extra provider fields) scrolls.
+    let cap = match fit.get() {
+        h if h > 0. => h.min(METADATA_PANEL_H),
+        _ => METADATA_PANEL_H,
+    };
     div()
         .id("metadata-panel")
         .debug_selector(|| "metadata-panel".into())
@@ -947,7 +976,7 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<r
         .aria_label(aria)
         .flex_none()
         .w_full()
-        .max_h(px(METADATA_PANEL_H))
+        .max_h(px(cap))
         .overflow_y_scroll()
         .bg(t.hsla("bg.sidebar"))
         .border_t_1()
@@ -969,6 +998,7 @@ pub fn downloads_folder(setting: &str) -> std::path::PathBuf {
 
 /// The metadata panel's docked height in the inbox design frame.
 const METADATA_PANEL_H: f32 = 210.;
+const METADATA_PAD_BOTTOM: f32 = 18.;
 
 /// The raw source view (REQ-RDR-25) as the design frame
 /// window-metadata-and-raw-source draws it (D142): tabs for the header
