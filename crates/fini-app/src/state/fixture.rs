@@ -182,7 +182,8 @@ pub fn many(n: usize) -> Mailbox {
     b.build()
 }
 
-/// The demo mailbox the app opens with until real sync is wired in.
+/// A demo mailbox for tests and examples. The app never opens with it: a real
+/// launch starts empty and fills from sync (see `main.rs`).
 pub fn demo() -> Mailbox {
     Builder::default()
         .account("me", "ME", "patrick@personal.example")
@@ -199,4 +200,19 @@ pub fn demo() -> Mailbox {
         .saved_search("Invoices this month")
         .attachments("t-docusign", 2)
         .build()
+}
+
+#[cfg(test)]
+mod launch_tests {
+    /// A real launch starts with an empty mailbox; the demo is for tests and design
+    /// captures only. v0.1.0 and v0.1.1 shipped with three fake accounts and eight fake
+    /// threads in the inbox, because `main.rs` still opened with `demo()`.
+    #[test]
+    fn win_a_real_launch_never_opens_with_demo_mail() {
+        let main = include_str!("../main.rs");
+        let real_launch = &main[main.find("let dir = settings::support_dir();").expect("the real-launch path")..];
+        assert!(!real_launch.contains("fixture::demo"), "main.rs opens a real launch with the demo mailbox");
+        assert!(real_launch.contains("Mailbox::default()"));
+        assert!(real_launch.contains("open_add_account"), "no accounts must open the onboarding picker");
+    }
 }
