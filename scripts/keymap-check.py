@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Riffle keymap check (docs/spec/09-keyboard-commands.md, REQ-KEY-02/03/04/05/17/20).
+"""Fini keymap check (docs/spec/09-keyboard-commands.md, REQ-KEY-02/03/04/05/17/20).
 
 Parses the marked blocks in 09 and checks, for both presets and both platforms:
 collisions, undeclared shadows, chord-prefix conflicts, unmodified keys reachable
@@ -20,7 +20,7 @@ import re
 import sys
 
 MODS = ["ctrl", "alt", "shift", "cmd", "win"]
-SEND_CMDS = {"riffle.send", "riffle.send_and_done", "riffle.send_later"}
+SEND_CMDS = {"fini.send", "fini.send_and_done", "fini.send_later"}
 # Contexts from which no Send command may be reachable, even through fallback
 # (D34, REQ-CMP-35, REQ-KEY-29, REQ-KEY-33): the Agent Drafts queue and its editor.
 NO_SEND_CTX = ("AgentDrafts", "AgentDraftEdit")
@@ -114,9 +114,9 @@ def is_printable_unmodified(ks):
 
 # ---------------------------------------------------------------- --crossref
 # REQ-KEY-32. Mechanical checks of the other spec files against 09:
-#  A. every backticked `riffle.*` command id in docs/spec/*.md is a command in
+#  A. every backticked `fini.*` command id in docs/spec/*.md is a command in
 #     09's binding table or in its registry of unbound commands (file names such
-#     as `riffle.db` are not command ids);
+#     as `fini.db` are not command ids);
 #  R. every registry row has no key, is not also in the binding table, names the
 #     files the id is actually used in, and is used by at least one other file;
 #  B. every table in 11 with a Command column: each key 11 shows for a command
@@ -131,7 +131,7 @@ GLYPH_MODS = {"⌘": "cmd", "⌥": "alt", "⇧": "shift", "⌃": "ctrl"}
 GLYPH_KEYS = {"⏎": "enter", "⌫": "delete", "⌦": "delete", "→": "right", "←": "left", "↑": "up",
               "↓": "down", "+": "=", "−": "-", "esc": "escape", "space": "space", "tab": "tab",
               "enter": "enter", "return": "enter"}
-ID_RE = re.compile(r"`(riffle\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)`")
+ID_RE = re.compile(r"`(fini\.[a-z0-9_]+(?:\.[a-z0-9_]+)*)`")
 
 
 def glyph_stroke(tok):
@@ -249,7 +249,7 @@ def crossref(path, text, args):
         cmds = re.findall(r"`([^`]+)`", ccell)
         if not cmds:
             continue
-        # `riffle.reply` / `reply_all` / `forward`: later names share the first's namespace
+        # `fini.reply` / `reply_all` / `forward`: later names share the first's namespace
         ns = cmds[0].rsplit(".", 1)[0] + "." if "." in cmds[0] else ""
         cmds = [c if ("." in c or c == "system") else ns + c for c in cmds]
         daggers = ["†" in part for part in re.split(r",\s+|\s+/\s+", ccell) if "`" in part]
@@ -372,10 +372,10 @@ def main():
         for p in plats:
             shadows.add((r[0], norm(unquote(r[1])), p, unquote(r[3])))
 
-    presets = {"riffle": {}, "superhuman": {}}
+    presets = {"fini": {}, "superhuman": {}}
     for r in block(text, "presets"):
         ctx, key = r[0], norm(unquote(r[1]))
-        for name, cell in (("riffle", r[2]), ("superhuman", r[3])):
+        for name, cell in (("fini", r[2]), ("superhuman", r[3])):
             cs = cmds_in(cell)
             presets[name][(ctx, key)] = next(iter(cs)) if cs else None
 
@@ -444,7 +444,7 @@ def main():
     counts = {}
     send_reachable = []
     for plat in ("mac", "win"):
-        for preset in ("riffle", "superhuman"):
+        for preset in ("fini", "superhuman"):
             b = apply_preset(plat, preset)
             tag = "%s/%s" % (plat, preset)
             counts[tag] = sum(len(v) for v in b.values())
@@ -497,13 +497,13 @@ def main():
                         details.append("%s kept %s in %s -> %s" % (tag, k, ctx, cmd))
 
     # preset diff (Mail context, both platforms identical for unmodified keys)
-    rm, sm = apply_preset("mac", "riffle"), apply_preset("mac", "superhuman")
+    rm, sm = apply_preset("mac", "fini"), apply_preset("mac", "superhuman")
     diff = sorted(k for k in set(rm["Mail"]) | set(sm["Mail"]) if rm["Mail"].get(k) != sm["Mail"].get(k))
-    preset_keys = sorted({k for (_, k) in presets["riffle"]})
+    preset_keys = sorted({k for (_, k) in presets["fini"]})
     preset_ok = diff == preset_keys
 
     if "--fixture" in args:
-        out = {p: {c: {k: v[0] for k, v in sorted(m.items())} for c, m in sorted(apply_preset(p, "riffle").items())}
+        out = {p: {c: {k: v[0] for k, v in sorted(m.items())} for c, m in sorted(apply_preset(p, "fini").items())}
                for p in ("mac", "win")}
         print(json.dumps(out, indent=1, ensure_ascii=False))
         return 0

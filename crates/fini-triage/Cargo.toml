@@ -1,0 +1,15 @@
+[package]
+name = "fini-triage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Triage logic, view models and state machines for 03: unified inbox ordering and the Critical band, Screener, snooze, mute, the optimistic provider queue with retry and revert, undo and bulk actions. Plain Rust, no GPUI."
+
+[dependencies]
+fini-core = { path = "../fini-core" }
+fini-rules = { path = "../fini-rules" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

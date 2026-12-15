@@ -52,12 +52,12 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
   - Remaining misplacements by the rules are a separate defect, below.
 - Status: closed — **Two exit criteria depend on things the plan does not control or define.** Resolved:
   - Client consent is R10, with a kill criterion and pivots for both M1 and M2 (D115), and REQ-MAP-16 checks the row.
-  - "No data loss" is defined as the `riffle-diag reconcile` record. REQ-MAP-17 checks it with `jq` for zero message-count, label-set, draft-count and lost-outbox mismatches over five or more dates (D116).
+  - "No data loss" is defined as the `fini-diag reconcile` record. REQ-MAP-17 checks it with `jq` for zero message-count, label-set, draft-count and lost-outbox mismatches over five or more dates (D116).
 - Status: closed — **Two of the five regenerated moves are wrong.** Resolved (5e4cdafd), by fix (a):
   - The override table no longer has a REQ-KEY-02 row. `--propose` gives `REQ-KEY-02 M4 4-windows`, and the generated M4 table's KEY row is `REQ-KEY-02, REQ-KEY-17`.
   - `--macos-half` prints REQ-KEY-02, so its macOS case must have a `macos-half` line in `M1.md` before the dogfood (D118, REQ-MAP-15). The keymap is therefore tested in M1 and counted in M4.
   - REQ-MAP-04's exception list now reads "REQ-USR-17 and REQ-PLT-01 today". KEY-02 is gone from it.
-  - The "macOS-half evidence" prose says KEY-02's fixture test "lives in `riffle-app` and so does not run in the REQ-PLT-02 Windows job". This matches PLT-02's `--exclude riffle-app` and the 14 crate layout.
+  - The "macOS-half evidence" prose says KEY-02's fixture test "lives in `fini-app` and so does not run in the REQ-PLT-02 Windows job". This matches PLT-02's `--exclude fini-app` and the 14 crate layout.
   - REQ-APP-07 is still `M1 1-override` (D92).
   - Plain mode prints `RESULT=PASS` with `override_bad=0`.
 
@@ -67,11 +67,11 @@ On the scratch copy, check mode printed `PROPOSED REQ-APP-07 M1 rule=1-override`
     - Rule 5 and the provider heuristic both use `(^|[^A-Za-z])Graph([^A-Za-z]|$)`. Tested with awk, it matches "Microsoft Graph", "Graph." and "(Graph)", and does not match "Graphite", "GraphQL" or "graph".
   - **Still missing, REQ-KEY-02.** Its override reason is false as the spec stands.
     - The row says the Windows half "runs in the REQ-PLT-02 CI job".
-    - But REQ-PLT-02's acceptance runs `cargo test --workspace --exclude riffle-app`. The crate layout in 14-platform-architecture.md puts the keymap in `riffle-app` ("GPUI views, keymap, menus").
-    - So the test that "loads the `riffle` preset" never runs on Windows. Counted fully in M1 by override, KEY-02's "zero differences … on Windows" case is tested in no milestone.
+    - But REQ-PLT-02's acceptance runs `cargo test --workspace --exclude fini-app`. The crate layout in 14-platform-architecture.md puts the keymap in `fini-app` ("GPUI views, keymap, menus").
+    - So the test that "loads the `fini` preset" never runs on Windows. Counted fully in M1 by override, KEY-02's "zero differences … on Windows" case is tested in no milestone.
   - **Fix: either of these.**
     - (a) Drop the KEY-02 override. Rule 4 then places it in M4, and because its text does not begin "On Windows" it joins `--macos-half` automatically (D118). Also remove KEY-02 from REQ-MAP-04's exception list.
-    - (b) Move the binding table and preset loading into a non-UI crate (for example `riffle-core` or a new `riffle-keymap`), with a decisions row and the 14 layout updated, so the PLT-02 job really runs the test.
+    - (b) Move the binding table and preset loading into a non-UI crate (for example `fini-core` or a new `fini-keymap`), with a decisions row and the 14 layout updated, so the PLT-02 job really runs the test.
   - **REQ-APP-07 (accent sets, "Follow system accent") → M3 is a regex false positive.** Rule 5's `Graph` matches "Graphite" in its acceptance. The requirement has no provider content at all, and it is not in the google-half set. As placed, the accent settings are never tested before the M1 dogfood.
   - **REQ-KEY-02 (the default keymap equals 09's binding table) → M4 is wrong.** It went to M4 because its acceptance says "on macOS and on Windows". But the check is a fixture-comparison unit test, and REQ-PLT-02 (D106) runs the non-UI crates' tests on `windows-latest` from the first pull request. So the whole acceptance can pass in M1. As placed, the central keyboard requirement of a keyboard-first daily driver is not counted until M4.
   - **Missing:**

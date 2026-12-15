@@ -1,0 +1,1773 @@
+//! The main viewer, thread and compose windows (10). Drawing only: state
+//! and behaviour live in [`model::WindowModel`].
+
+pub mod a11y;
+pub mod model;
+
+use crate::app::{self, RunCommand};
+use crate::state::mailbox::View;
+use crate::state::layout::{Column, Mode, ReaderPosition, WindowKind, DIVIDER_HIT, READER_BODY_MAX};
+use crate::theme::{AccentRole, Theme, RADIUS_CARD, RADIUS_CHIP, RADIUS_INPUT, RADIUS_POPOVER, SPACING, TOOLBAR_HEIGHT};
+use accesskit::Role;
+use gpui::prelude::*;
+use gpui::{
+    div, px, uniform_list, AnyElement, AnyWindowHandle, Context, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    SharedString, Subscription, UniformListScrollHandle, Window, WindowAppearance,
+};
+use model::{Dialog, Overlay, Pane, Placement, WindowModel};
+
+pub struct MainView {
+    pub model: WindowModel,
+    pub origin: Option<AnyWindowHandle>,
+    focus: FocusHandle,
+    list_scroll: UniformListScrollHandle,
+    drag: Option<(Column, f32, f32)>,
+    _subs: Vec<Subscription>,
+}
+
+fn appearance_of(a: WindowAppearance) -> crate::theme::Appearance {
+    match a {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => crate::theme::Appearance::Dark,
+        _ => crate::theme::Appearance::Light,
+    }
+}
+
+impl MainView {
+    pub fn new(model: WindowModel, origin: Option<AnyWindowHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        model.shared.borrow_mut().system_appearance = appearance_of(window.appearance());
+        // Follow the system appearance within a frame (REQ-APP-02).
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| this.system_appearance_changed(window.appearance(), cx));
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| {
+            let s = window.viewport_size();
+            this.model.width = f32::from(s.width);
+            this.model.height = f32::from(s.height);
+            cx.notify();
+        });
+        let s = window.viewport_size();
+        let mut model = model;
+        model.width = f32::from(s.width);
+        model.height = f32::from(s.height);
+        MainView { model, origin, focus, list_scroll: UniformListScrollHandle::new(), drag: None, _subs: vec![appearance, bounds] }
+    }
+
+    /// The system appearance changed: recolour on the next frame (REQ-APP-02).
+    pub fn system_appearance_changed(&mut self, a: WindowAppearance, cx: &mut Context<Self>) {
+        self.model.shared.borrow_mut().system_appearance = appearance_of(a);
+        cx.notify();
+    }
+
+    /// The theme this window draws with.
+    pub fn current_theme(&self) -> Theme {
+        self.theme()
+    }
+
+    /// Called after every state change: run requests, retitle, refresh menus.
+    pub fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        app::handle_requests(self, window, cx);
+        if crate::compose::take_file_picker_request(&self.model) {
+            crate::views::compose::pick_files(window, cx);
+        }
+        window.set_window_title(&self.model.title());
+        self.list_scroll.scroll_to_item(self.model.cursor, gpui::ScrollStrategy::Top);
+        if self.model.chord.is_pending() {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(crate::keymap::chord::CHORD_HINT_AFTER).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+                cx.background_executor().timer(crate::keymap::chord::CHORD_TIMEOUT).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.model.chord.expire(std::time::Instant::now());
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        let m = &self.model;
+        app::refresh_menus(cx, m);
+        cx.notify();
+    }
+
+    pub fn run(&mut self, cmd: &str, arg: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.run_arg(cmd, arg);
+        self.after_change(window, cx);
+    }
+
+    fn theme(&self) -> Theme {
+        self.model.shared.borrow().theme()
+    }
+}
+
+/// The display name of a search result's sender ("Name <a@b>" → "Name").
+fn hit_sender(from: &str) -> String {
+    match from.split_once(" <") {
+        Some((name, _)) if !name.is_empty() => name.to_string(),
+        _ => from.trim_matches(['<', '>']).to_string(),
+    }
+}
+
+fn h(t: &Theme, name: &str) -> Hsla {
+    t.hsla(name)
+}
+
+/// A label with byte ranges drawn on the highlight tint (search matches).
+pub fn label_hl(t: &Theme, text: String, ranges: Vec<std::ops::Range<usize>>, token: &str, size: &str) -> gpui::Div {
+    if ranges.is_empty() {
+        return label(t, text, token, size);
+    }
+    let style = gpui::HighlightStyle { background_color: Some(h(t, "bg.warning.tint")), font_weight: Some(gpui::FontWeight::SEMIBOLD), ..Default::default() };
+    let f = t.font(size);
+    div()
+        .font_family(f.family)
+        .font_weight(gpui::FontWeight(f.weight as f32))
+        .text_size(px(f.size))
+        .line_height(px(f.line))
+        .text_color(h(t, token))
+        .child(gpui::StyledText::new(text).with_highlights(ranges.into_iter().map(|r| (r, style))))
+}
+
+/// Text at the design's sizes: line height is the size × 1.21, rounded, as Inter sets it.
+fn txt(t: &Theme, text: impl Into<SharedString>, size: f32, weight: f32, color: Hsla) -> gpui::Div {
+    div()
+        .font_family(t.font("font.ui").family)
+        .text_size(px(size))
+        .line_height(px((size * 1.21).round()))
+        .font_weight(gpui::FontWeight(weight))
+        .text_color(color)
+        .child(text.into())
+}
+
+fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
+    let f = t.font(size);
+    div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
+}
+
+impl Render for MainView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme();
+        window.set_window_title(&self.model.title());
+        self.model.refresh_derived();
+        let kind = self.model.kind;
+        let mut root = div()
+            .id("fini-root")
+            .role(Role::Window)
+            .aria_label(self.model.title())
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .relative()
+            .bg(h(&t, "bg.window"))
+            .font_family(t.font("font.ui").family)
+            .text_color(h(&t, "text.primary"))
+            .on_action(cx.listener(|this, a: &RunCommand, window, cx| this.run(&a.id, a.arg.as_deref(), window, cx)))
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                if let Some((col, start_x, start_w)) = this.drag {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.model.layout.set_width(col, start_w + f32::from(e.position.x) - start_x);
+                        cx.notify();
+                    } else {
+                        this.drag = None;
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None));
+        root = root.child(self.toolbar(&t, cx));
+        for (i, b) in self.model.banners().into_iter().enumerate() {
+            let tok = if b.critical { "banner.critical" } else { "banner.warning" };
+            let (_, bg) = crate::theme::tokens::COMPOSITES.iter().find(|c| c.0 == tok).map(|c| (c.1, c.2)).unwrap_or((&[], "bg.raised"));
+            let focused = self.model.focus == Pane::Banner;
+            root = root.child(
+                div()
+                    .id(("banner", i))
+                    .debug_selector(|| format!("banner-{i}"))
+                    .role(Role::Alert)
+                    .aria_label(b.text.clone())
+                    .px(px(SPACING[4]))
+                    .py(px(SPACING[2]))
+                    .bg(h(&t, bg))
+                    .when(focused, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .child(label(&t, b.text, if b.critical { "critical.text" } else { "warning.text" }, "font.ui"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.model.click_banner();
+                        this.after_change(window, cx);
+                    })),
+            );
+        }
+        let body = match kind {
+            WindowKind::Compose => self.compose_area(&t, cx).into_any_element(),
+            WindowKind::Thread => self.reader(&t, cx).into_any_element(),
+            _ => self.columns(&t, cx).into_any_element(),
+        };
+        root = root.child(div().flex_1().min_h_0().flex().child(body));
+        // A compose window has its own action bar in place of the footer (D144).
+        if self.model.layout.footer_visible && kind != WindowKind::Compose {
+            root = root.child(self.footer(&t));
+        }
+        if let Some(o) = self.overlay(&t, cx) {
+            root = root.child(o);
+        }
+        if let Some(o) = self.area_slot(crate::areas::Slot::Overlay, cx) {
+            root = root.child(o);
+        }
+        if let Some(d) = self.dialog(&t, cx) {
+            root = root.child(d);
+        }
+        if let Some(menu) = self.row_menu(&t, window, cx) {
+            root = root.child(menu);
+        }
+        if let Some(c) = &self.model.compose {
+            if c.placement == Placement::Card {
+                root = root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(t.hsla("bg.overlay.scrim"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(div().id("compose-card").debug_selector(|| "compose-card".into()).w(px(720.)).h(px(560.)).rounded(px(RADIUS_CARD)).bg(h(&t, "bg.raised")).child(self.compose_area(&t, cx))),
+                );
+            }
+        }
+        root
+    }
+}
+
+impl MainView {
+    /// The 44 pt band, as the inbox design frame draws it (REQ-WIN-01, REQ-WIN-02,
+    /// D129): traffic lights over the sidebar; the view title and its scope over
+    /// the list; then search, Compose and Agents at the right end.
+    fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let mode = m.mode();
+        let sidebar_w = m.layout.sidebar_drawn(m.width);
+        let traffic = if m.full_screen { 0.0 } else { 80.0 };
+        let ui = t.font("font.ui").family;
+        let mono = t.font("font.mono").family;
+        let text = |s: String, color: Hsla, weight: f32| div().font_family(ui).text_size(px(13.)).line_height(px(16.)).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
+        let mut bar = div()
+            .id("toolbar")
+            .debug_selector(|| "toolbar".into())
+            .role(Role::Toolbar)
+            .aria_label("Toolbar")
+            .h(px(TOOLBAR_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .pr(px(16.))
+            .bg(h(t, "bg.sidebar"))
+            .border_b_1()
+            .border_color(h(t, "border.subtle"));
+        if m.kind == WindowKind::Compose {
+            // The compose window's band (compose-new-message, D144): the title
+            // centred, the draft status at the right, no toolbar buttons.
+            let (title, status) = crate::views::compose::window_title(m).unwrap_or_else(|| ("New message".into(), None));
+            return bar
+                .relative()
+                .child(div().absolute().inset_0().flex().items_center().justify_center().child(div().debug_selector(|| "view-title".into()).child(text(title, h(t, "text.primary"), 600.0))))
+                .child(div().flex_1())
+                .when_some(status, |d, s| d.child(div().debug_selector(|| "draft-status".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(s)))
+                .into_any_element();
+        }
+        // The title starts over the list column: the sidebar (and its divider) or
+        // the traffic lights, whichever is wider.
+        let lead = if m.kind == WindowKind::Viewer && mode != Mode::IconRail && sidebar_w > crate::state::layout::ICON_RAIL { sidebar_w } else { sidebar_w.max(traffic) };
+        bar = bar.child(div().w(px(lead.max(traffic))).flex_none());
+        let mut title = div().id("list-segment").debug_selector(|| "list-segment".into()).flex_1().min_w_0().flex().items_center().gap(px(8.));
+        if let Some(crumb) = m.thread_breadcrumb() {
+            // A thread open full width: "Thread  Important › Harbour Legal" (D140).
+            title = title.child(div().debug_selector(|| "view-title".into()).child(text("Thread".into(), h(t, "text.primary"), 600.0)));
+            title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0)));
+        } else if m.kind == WindowKind::Viewer {
+            // A search's title is "Search"; its query stays in the search box (window-search-results).
+            let name = if self.raw_open() {
+                "Raw source".to_string()
+            } else if matches!(m.view, View::Search(_)) {
+                "Search".to_string()
+            } else {
+                m.view.title()
+            };
+            title = title.child(div().debug_selector(|| "view-title".into()).child(text(name, h(t, "text.primary"), 600.0)));
+            let tokens = m.filter_tokens();
+            if tokens.is_empty() {
+                title = title.child(text("All accounts".into(), h(t, "text.tertiary"), 400.0));
+            }
+            for (i, (tok, color)) in tokens.into_iter().enumerate() {
+                title = title.child(
+                    div()
+                        .id(("filter-token", i))
+                        .debug_selector(|| "filter-token".into())
+                        .role(Role::Button)
+                        .aria_label(format!("Account filter {tok}, clear"))
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACING[1]))
+                        .px(px(SPACING[1]))
+                        .rounded(px(RADIUS_CHIP))
+                        .bg(h(t, "bg.badge"))
+                        .child(div().size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))))
+                        .child(label(t, tok, "text.primary", "font.footer"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.click_filter_clear();
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+        }
+        bar = bar.child(title);
+        if m.kind == WindowKind::Viewer {
+            let empty = m.search.text.is_empty();
+            let search_text = if empty { "Search all accounts".to_string() } else { m.search.text.clone() };
+            bar = bar.child(
+                div()
+                    .id("search")
+                    .debug_selector(|| "search".into())
+                    .role(Role::SearchInput)
+                    .aria_label("Search mail")
+                    .w(px(320.))
+                    .h(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .rounded(px(7.))
+                    .bg(h(t, "bg.row.hover"))
+                    .when(m.focus == Pane::Search, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .child(crate::icons::icon("search", 14.0, h(t, "text.tertiary")))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(text(search_text, h(t, if empty { "text.tertiary" } else { "text.primary" }), 400.0)))
+                    .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child("/"))
+                    .on_click(cx.listener(|this, _, window, cx| this.run("fini.search", None, window, cx))),
+            );
+        }
+        let icon_button = |id: &'static str, icon: &'static str, aria: &'static str, cmd: &'static str, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_string())
+                .role(Role::Button)
+                .aria_label(aria)
+                .size(px(16.))
+                .rounded(px(4.))
+                .hover(|d| d.bg(h(t, "bg.row.hover")))
+                .child(crate::icons::icon(icon, 16.0, h(t, "text.secondary")))
+                .on_click(cx.listener(move |this, _, window, cx| this.run(cmd, None, window, cx)))
+        };
+        bar = bar.child(icon_button("compose", "square-pen", "Compose", "fini.compose", cx));
+        bar = bar.child(icon_button("agents", "bot", "Agent activity", "fini.window.agent_activity", cx));
+        if m.shared.borrow().mailbox.agents_paused {
+            bar = bar.child(div().id("agents-paused").debug_selector(|| "agents-paused".into()).role(Role::Status).aria_label("Agents paused").child(label(t, "Agents paused", "warning.text", "font.footer")));
+        }
+        bar.into_any_element()
+    }
+
+    fn divider(&self, t: &Theme, col: Column, cx: &mut Context<Self>) -> AnyElement {
+        let name = match col {
+            Column::Sidebar => "divider-sidebar",
+            _ => "divider-list",
+        };
+        // The divider takes no layout width: the design's columns meet edge to
+        // edge with a 1 pt line between them (D133). The 8 pt drag handle and
+        // the line sit over the boundary.
+        let handle = div()
+            .id(name)
+            .debug_selector(move || name.to_string())
+            .role(Role::Splitter)
+            .aria_label(if col == Column::Sidebar { "Sidebar divider" } else { "List divider" })
+            .absolute()
+            .top_0()
+            .left(px(-DIVIDER_HIT / 2.0))
+            .w(px(DIVIDER_HIT))
+            .h_full()
+            .cursor_col_resize()
+            .flex()
+            .justify_center()
+            .child(div().w(px(1.)).h_full().bg(h(t, if t.high_contrast { "text.secondary" } else { "border.subtle" })))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if e.click_count >= 2 {
+                        this.model.layout.reset(col);
+                        this.drag = None;
+                    } else {
+                        this.drag = Some((col, f32::from(e.position.x), this.model.layout.width(col)));
+                    }
+                    cx.notify();
+                }),
+            );
+        div().relative().w(px(0.)).flex_none().h_full().child(handle).into_any_element()
+    }
+
+    /// The raw source view is open: it takes the list and reader columns
+    /// (window-metadata-and-raw-source, D142).
+    fn raw_open(&self) -> bool {
+        crate::areas::area_ref::<crate::reader::ReaderArea>(&self.model).is_some_and(|a| a.state.borrow().raw.is_some())
+            // The design capture opens it before the reader has drawn.
+            || (crate::reader::shared().borrow().raw_on_open && self.model.focused_thread().is_some())
+    }
+
+    fn columns(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let mode = m.mode();
+        let mut row = div().size_full().flex();
+        let sw = m.layout.sidebar_drawn(m.width);
+        let raw = self.raw_open();
+        if mode == Mode::Stacked {
+            let pane = if m.stacked_open || raw { self.reader(t, cx) } else { self.list(t, cx) };
+            if sw > 0.0 {
+                let rail = m.layout.mode_ignoring_reader(m.width) == Mode::IconRail;
+                row = row.child(self.sidebar(t, sw, rail, cx));
+                if !rail {
+                    row = row.child(self.divider(t, Column::Sidebar, cx));
+                }
+            }
+            return row.child(div().debug_selector(|| "stacked".into()).flex_1().min_w_0().h_full().child(pane)).into_any_element();
+        }
+        if sw > 0.0 {
+            row = row.child(self.sidebar(t, sw, mode == Mode::IconRail, cx));
+            if mode == Mode::ThreePane {
+                row = row.child(self.divider(t, Column::Sidebar, cx));
+            }
+        }
+        if raw {
+            return row.child(div().debug_selector(|| "raw-full".into()).flex_1().min_w_0().h_full().child(self.reader(t, cx))).into_any_element();
+        }
+        match m.layout.reader {
+            ReaderPosition::Right => {
+                row = row
+                    .child(div().w(px(m.layout.list_width)).flex_none().h_full().child(self.list(t, cx)))
+                    .child(self.divider(t, Column::List, cx))
+                    .child(div().flex_1().min_w_0().h_full().child(self.reader(t, cx)));
+            }
+            ReaderPosition::Below => {
+                row = row.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(div().h(px(m.height * 0.45)).child(self.list(t, cx)))
+                        .child(div().h(px(1.)).bg(h(t, "border.subtle")))
+                        .child(div().flex_1().child(self.reader(t, cx))),
+                );
+            }
+            ReaderPosition::Off => row = row.child(div().flex_1().child(self.list(t, cx))),
+        }
+        row.into_any_element()
+    }
+
+    fn sidebar(&self, t: &Theme, w: f32, rail: bool, cx: &mut Context<Self>) -> AnyElement {
+        // Layout from the design frame (docs/design/tree/window-unified-inbox-light.json,
+        // "Sidebar"): 20/12 padding, sections 24 apart, rows 6/8 with 10 gap, radius 6.
+        let mut col = div()
+            .id("sidebar")
+            .debug_selector(|| if rail { "icon-rail".into() } else { "sidebar".into() })
+            .role(Role::Navigation)
+            .aria_label("Sidebar")
+            .w(px(w))
+            .flex_none()
+            .h_full()
+            .bg(h(t, "bg.sidebar"))
+            .flex()
+            .flex_col()
+            .px(px(if rail { 6.0 } else { 12.0 }))
+            .py(px(20.))
+            .overflow_hidden()
+            .when(self.model.focus == Pane::Sidebar, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
+        let counts = self.model.sidebar_count_labels();
+        let critical = self.model.sidebar_critical();
+        let entries = self.model.sidebar();
+        let ui = t.font("font.ui").family;
+        let mono = t.font("font.mono");
+        let text = |s: String, color: Hsla, size: f32, weight: f32| div().font_family(ui).text_size(px(size)).line_height(px((size * 1.21).round())).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
+        let heading = |s: &str| div().pb(px(10.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0)).into_any_element();
+        if !rail {
+            // Brand row: app name and what is left to triage in the inbox.
+            let left = counts.first().cloned().flatten().unwrap_or_else(|| "0".into());
+            col = col.child(
+                div()
+                    .debug_selector(|| "sidebar-brand".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .child(text("Fini".into(), h(t, "text.primary"), 15.0, 700.0))
+                    .child(text(format!("{left} left"), h(t, "text.tertiary"), 12.0, 400.0)),
+            );
+            col = col.child(div().h(px(24.)).flex_none());
+            col = col.child(heading("Views"));
+        }
+        let mut accounts_started = false;
+        for (i, (label_text, view)) in entries.into_iter().enumerate() {
+            // The Critical lane is the Inbox's band opened out: Inbox stays lit (D139).
+            let selected = view.as_ref() == Some(&self.model.view) || (self.model.view == View::Critical && view == Some(View::Inbox));
+            let account_id = if view.is_none() { self.model.sidebar_account(i) } else { None };
+            let account = account_id.is_some();
+            let heading_row = view.is_none() && !account;
+            let count = counts.get(i).cloned().flatten();
+            let crit = (view == Some(View::Inbox) && critical > 0).then_some(critical);
+            let aria = match (count.clone(), crit) {
+                (Some(n), Some(c)) => format!("{label_text}, {n} unread, {c} critical"),
+                (Some(n), None) => format!("{label_text}, {n} unread"),
+                _ => label_text.clone(),
+            };
+            if account && !accounts_started && !rail {
+                accounts_started = true;
+                // ACCOUNTS: "All accounts" clears the account filter.
+                let total = self.model.shared.borrow().mailbox.threads.iter().filter(|t| self.model.shared.borrow().mailbox.in_inbox(&t.id)).count();
+                col = col.child(div().h(px(24.))).child(heading("Accounts")).child(
+                    div()
+                        .id("sidebar-all-accounts")
+                        .debug_selector(|| "sidebar-all-accounts".into())
+                        .role(Role::Link)
+                        .aria_label("All accounts")
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(8.))
+                        .py(px(7.))
+                        .rounded(px(6.))
+                        .hover(|d| d.bg(h(t, "bg.row.hover")))
+                        .child(crate::icons::icon("layers", 15.0, h(t, "text.secondary")))
+                        .child(div().flex_1().child(text("All accounts".into(), h(t, "text.secondary"), 13.0, 400.0)))
+                        .child(text(total.to_string(), h(t, "text.tertiary"), 12.0, 400.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.filter.clear();
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            if heading_row {
+                if !rail {
+                    col = col.child(div().h(px(24.))).child(div().id(("sidebar-row", i)).debug_selector(move || format!("sidebar-row-{i}")).role(Role::Heading).aria_label(aria).child(heading(&label_text)));
+                }
+                continue;
+            }
+            let (icon, indent, short, key) = match &view {
+                Some(View::Inbox) => (Some("inbox"), 8.0, "Inbox".to_string(), Some("G I")),
+                Some(View::Important) => (Some("zap"), 22.0, "Important".into(), None),
+                Some(View::Other) => (Some("layers-2"), 22.0, "Other".into(), Some("G O")),
+                Some(View::Notifications) => (Some("bell"), 36.0, "Notifications".into(), Some("G N")),
+                Some(View::Marketing) => (Some("megaphone"), 36.0, "Marketing".into(), None),
+                Some(View::Screener) => (Some("user-check"), 8.0, "Screener".into(), Some("G K")),
+                Some(View::Starred) => (Some("star"), 8.0, "Starred".into(), Some("G S")),
+                Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into(), Some("G Z")),
+                Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into(), None),
+                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone(), None),
+                Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone(), None),
+                _ => (None, 8.0, label_text.clone(), None),
+            };
+            let fg = if selected { h(t, "text.primary") } else { h(t, "text.secondary") };
+            let mut row = div()
+                .id(("sidebar-row", i))
+                .debug_selector(move || format!("sidebar-row-{i}"))
+                .role(Role::Link)
+                .aria_label(aria)
+                .aria_selected(selected)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pl(px(if rail { 8.0 } else { indent }))
+                .pr(px(8.))
+                .py(px(if account { 7.0 } else { 6.0 }))
+                .mb(px(2.))
+                .rounded(px(6.))
+                .when(selected, |d| d.bg(if self.model.focus == Pane::Sidebar { t.row_selected(true) } else { h(t, "bg.row.hover") }))
+                .when(!selected, |d| d.hover(|d| d.bg(h(t, "bg.row.hover"))));
+            if let Some(a) = account_id.as_ref() {
+                let open = self.model.expanded_accounts.contains(a);
+                let color = self.model.shared.borrow().mailbox.account(a).map(|e| e.color).unwrap_or(0);
+                row = row.child(div().size(px(8.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))));
+                if !rail {
+                    row = row.child(
+                        div()
+                            .id(("sidebar-disclosure", i))
+                            .debug_selector(move || format!("sidebar-disclosure-{i}"))
+                            .role(Role::DisclosureTriangle)
+                            .aria_label(format!("Show folders of {label_text}"))
+                            .aria_expanded(open)
+                            .flex_1()
+                            .child(text(label_text.clone(), fg, 13.0, 400.0))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.model.click_disclosure(i);
+                                this.after_change(window, cx);
+                            })),
+                    );
+                }
+            } else {
+                if let Some(name) = icon {
+                    row = row.child(crate::icons::icon(name, 14.0, fg));
+                }
+                if !rail {
+                    row = row.child(div().flex_1().min_w_0().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 })));
+                }
+            }
+            if !rail {
+                if let Some(c) = crit {
+                    // The Critical chip (REQ-WIN-03, D129): the count on the Inbox row.
+                    row = row.child(
+                        div()
+                            .id("critical-chip")
+                            .debug_selector(|| "critical-chip".into())
+                            .role(Role::Button)
+                            .aria_label(format!("{c} Critical"))
+                            .px(px(5.))
+                            .rounded(px(RADIUS_CHIP))
+                            .bg(h(t, "bg.critical.tint"))
+                            .child(div().debug_selector(move || format!("sidebar-critical-{i}")).child(text(c.to_string(), h(t, "critical.text"), 12.0, 400.0)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.model.click_critical_chip();
+                                this.after_change(window, cx);
+                            })),
+                    );
+                }
+                if let Some(n) = count {
+                    let color = if selected { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
+                    row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0)));
+                }
+                if let Some(k) = key {
+                    row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).line_height(px(16.)).text_color(h(t, "text.tertiary")).child(k));
+                }
+            }
+            row = row.on_click(cx.listener(move |this, _, window, cx| {
+                this.model.click_sidebar(i);
+                this.after_change(window, cx);
+            }));
+            col = col.child(row);
+        }
+        if !rail {
+            col = col.child(self.agents_card(t, cx));
+        }
+        col.into_any_element()
+    }
+
+    /// AGENTS: one card per agent, from the inbox design frame (D135). Absent
+    /// when no agent is connected or waiting for review.
+    fn agents_card(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let agents = self.model.shared.borrow().mailbox.agents.clone();
+        if agents.is_empty() {
+            return div().into_any_element();
+        }
+        let mut sec = div()
+            .debug_selector(|| "sidebar-agents".into())
+            .flex()
+            .flex_col()
+            .pt(px(24.))
+            .child(div().pb(px(10.)).child(txt(t, "AGENTS", 11.0, 600.0, h(t, "text.tertiary"))));
+        for (k, a) in agents.into_iter().enumerate() {
+            let mut card = div()
+                .id(("agent-card", k))
+                .debug_selector(move || format!("agent-card-{k}"))
+                .role(Role::Group)
+                .aria_label(format!("{}: {}", a.name, a.summary))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                // The design strokes inside the card: pad 1 pt less.
+                .p(px(9.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(h(t, "border.subtle"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().size(px(7.)).rounded_full().bg(h(t, if a.live { "success.text" } else { "text.tertiary" })))
+                        .child(txt(t, a.name.clone(), 12.0, 600.0, h(t, "text.primary"))),
+                )
+                .child(div().font_family(t.font("font.ui").family).text_size(px(12.)).line_height(px(17.)).text_color(h(t, "text.secondary")).child(a.summary.clone()));
+            if a.to_review > 0 {
+                let n = a.to_review;
+                card = card.child(
+                    div()
+                        .id(("agent-review", k))
+                        .debug_selector(move || format!("agent-review-{k}"))
+                        .role(Role::Link)
+                        .aria_label(format!("Review {n} agent action{}", if n == 1 { "" } else { "s" }))
+                        .cursor_pointer()
+                        .child(txt(t, format!("Review {n} agent action{} →", if n == 1 { "" } else { "s" }), 12.0, 400.0, t.accent_hsla(AccentRole::Link)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.run("fini.window.agent_activity");
+                            this.after_change(window, cx);
+                        })),
+                );
+            }
+            sec = sec.child(card);
+        }
+        sec.into_any_element()
+    }
+
+    /// The first area that draws `slot`, if any.
+    fn area_slot(&self, slot: crate::areas::Slot, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.model.areas.iter().find_map(|a| a.render(slot, &self.model, cx))
+    }
+
+    fn list(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::List, cx) {
+            return e;
+        }
+        let m = &self.model;
+        if let (Some(lines), Some(card)) = (m.empty_state(), m.empty_card()) {
+            return self.empty_card(t, lines, card, cx);
+        }
+        let rows = m.rows();
+        let n = rows.len();
+        let row_h = t.metrics().list_row_height;
+        let focused_list = m.focus == Pane::List;
+        let list = uniform_list(
+            "thread-rows",
+            n,
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let t = this.theme();
+                let rows = this.model.rows();
+                // Search results the mailbox never synced draw from the provider's row.
+                let hits = crate::search::view_hits(&mut this.model);
+                range
+                    .filter_map(|i| rows.get(i).cloned().map(|r| (i, r)))
+                    .map(|(i, r)| this.row(&t, i, &r, hits.get(&r.thread), row_h, focused_list, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.list_scroll)
+        .flex_1()
+        .min_h_0();
+        let band: Vec<_> = rows.iter().filter(|r| r.critical_band).cloned().collect();
+        // The Screener's cursor row grows its decision chips, so its rows are
+        // not uniform; a new-senders list is short enough to lay out whole.
+        let list = if m.view == View::Screener {
+            let mut col = div().id("screener-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.));
+            for (i, r) in rows.iter().enumerate() {
+                col = col.child(self.row(t, i, r, None, row_h, focused_list, cx));
+            }
+            col.into_any_element()
+        } else {
+            list.into_any_element()
+        };
+        div()
+            .id("thread-list")
+            .debug_selector(|| "list".into())
+            .role(Role::List)
+            .aria_label(format!("{} threads", n))
+            .size_full()
+            .flex()
+            .flex_col()
+            .when_some(self.list_tabs(t, cx), |d, e| d.child(e))
+            .when_some(crate::areas::area_ref::<crate::search::SearchArea>(m).and_then(|a| crate::views::search::list_header(a, m, cx)), |d, e| d.child(e))
+            .child(
+                div()
+                    .debug_selector(|| "list-rows".into())
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .flex()
+                    .flex_col()
+                    .when(!band.is_empty(), |d| d.child(self.critical_band(t, &band, cx)))
+                    .child(list),
+            )
+            .child(self.list_footer(t))
+            .into_any_element()
+    }
+
+    /// The tabs over a list: Important / Other / Agent drafts over an inbox
+    /// view (design frame, D133); New senders / Allowed / Blocked over the
+    /// Screener (window-screener frame, D138). A tab with no view is inert.
+    fn list_tabs(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = &self.model;
+        let s = m.shared.borrow();
+        let mb = &s.mailbox;
+        let (active, tabs): (usize, Vec<(Option<View>, &str, usize)>) = match m.view {
+            View::Inbox | View::Important | View::Other | View::AgentDrafts => {
+                let active = match m.view {
+                    View::Inbox | View::Important => 0,
+                    View::AgentDrafts => 2,
+                    _ => 1,
+                };
+                let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
+                (active, tabs.into_iter().map(|(v, n)| (Some(v.clone()), n, mb.count(&v, &m.filter))).collect())
+            }
+            View::Notifications | View::Marketing => {
+                let (important, quiet) = mb.notification_split(&m.filter);
+                let active = match (&m.view, m.notif_quiet) {
+                    (View::Marketing, _) => 2,
+                    (_, true) => 1,
+                    _ => 0,
+                };
+                (
+                    active,
+                    vec![
+                        (Some(View::Notifications), "Important", important),
+                        (Some(View::Notifications), "Unimportant", quiet),
+                        (Some(View::Marketing), "Marketing", mb.count(&View::Marketing, &m.filter)),
+                    ],
+                )
+            }
+            View::Critical => (
+                0,
+                vec![
+                    (Some(View::Critical), "Critical", mb.count(&View::Critical, &m.filter)),
+                    (None, "Waiting on you", mb.critical_waiting),
+                    (None, "Done today", mb.critical_done_today),
+                ],
+            ),
+            View::Screener | View::ScreenedOut => (
+                if m.view == View::Screener { 0 } else { 2 },
+                vec![
+                    (Some(View::Screener), "New senders", mb.count(&View::Screener, &m.filter)),
+                    (None, "Allowed", mb.allowed_senders(&m.filter)),
+                    (Some(View::ScreenedOut), "Blocked", mb.count(&View::ScreenedOut, &m.filter)),
+                ],
+            ),
+            _ => return None,
+        };
+        let mut row = div().flex().items_end().gap(px(20.)).px(px(20.)).pt(px(16.));
+        for (k, (v, name, count)) in tabs.into_iter().enumerate() {
+            let on = k == active;
+            let label_color = if on { h(t, "text.primary") } else { h(t, "text.secondary") };
+            let count_color = if on { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
+            row = row.child(
+                div()
+                    .id(("list-tab", k))
+                    .debug_selector(move || format!("list-tab-{k}"))
+                    .role(Role::Tab)
+                    .aria_label(format!("{name}, {count}"))
+                    .aria_selected(on)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(txt(t, name, 13.0, if on { 600.0 } else { 400.0 }, label_color))
+                            .when(count > 0, |d| d.child(txt(t, count.to_string(), 12.0, if on { 600.0 } else { 400.0 }, count_color))),
+                    )
+                    .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
+                    .when_some(v, |d, v| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            let notifications = v == View::Notifications;
+                            this.model.go(v.clone());
+                            if notifications {
+                                this.model.notif_quiet = k == 1;
+                            }
+                            this.after_change(window, cx);
+                        }))
+                    }),
+            );
+        }
+        drop(s);
+        let mono = t.font("font.mono").family;
+        Some(
+            div()
+                .debug_selector(|| "list-header".into())
+                .h(px(46.))
+                .flex_none()
+                .flex()
+                .justify_between()
+                .items_end()
+                .pr(px(20.))
+                .border_b_1()
+                .border_color(h(t, "border.subtle"))
+                .child(row)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .pb(px(12.))
+                        .child(crate::icons::icon("search", 14.0, h(t, "text.tertiary")))
+                        .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child("/")),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The Critical band (03): a tinted card listing the Critical threads.
+    fn critical_band(&self, t: &Theme, band: &[crate::state::mailbox::Row], cx: &mut Context<Self>) -> AnyElement {
+        let s = self.model.shared.borrow();
+        let mb = &s.mailbox;
+        let mut card = div()
+            .id("critical-band")
+            .debug_selector(|| "critical-band".into())
+            .role(Role::Group)
+            .aria_label(format!("Critical, {}", band.len()))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(8.))
+            .bg(h(t, "bg.critical.tint"))
+            .border_l(px(3.))
+            .border_color(h(t, "critical.bar"))
+            .cursor_pointer()
+            // The band opens out into the Critical lane (D139).
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.model.go(View::Critical);
+                this.after_change(window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(crate::icons::icon("triangle-alert", 13.0, t.accent_hsla(AccentRole::Link)))
+                    .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link))),
+            );
+        for (k, r) in band.iter().enumerate() {
+            let unscreened = mb.awaiting_screen(&r.thread);
+            let sender = mb.latest(&r.thread).map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
+            let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
+            let color = mb.account(&r.account).map(|a| a.color).unwrap_or(0);
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().size(px(7.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, 400.0, h(t, "text.primary"))))
+                    .when(unscreened, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("band-new-sender-{k}"))
+                                .flex_none()
+                                .px(px(6.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(h(t, "critical.bar"))
+                                .child(txt(t, "New sender", 11.0, 500.0, h(t, "critical.text"))),
+                        )
+                    }),
+            );
+        }
+        card.into_any_element()
+    }
+
+    /// The empty list as the frame window-empty-loading-offline-states draws
+    /// it (D149): centred eyebrow, icon, title, sentence and buttons, with
+    /// 03's sync lines (REQ-WIN-19) quiet underneath.
+    fn empty_card(&self, t: &Theme, lines: Vec<String>, card: crate::views::main::model::EmptyCard, cx: &mut Context<Self>) -> AnyElement {
+        use crate::views::main::model::EmptyKind;
+        let (icon, color) = match card.kind {
+            EmptyKind::Clear => ("circle-check", h(t, "success.text")),
+            EmptyKind::Loading => ("loader", h(t, "text.secondary")),
+            EmptyKind::Offline => ("wifi-off", h(t, "warning.text")),
+            EmptyKind::AuthExpired => ("key-round", h(t, "critical.text")),
+        };
+        let mono = t.font("font.mono").family;
+        let mut buttons = div().flex().gap(px(8.)).justify_center().pt(px(6.));
+        for (k, (text, key, cmd, arg)) in card.actions.into_iter().enumerate() {
+            let primary = k == 0 && card.kind == EmptyKind::AuthExpired;
+            let (bg, fg) = if primary { (t.accent_hsla(AccentRole::DefaultButton), h(t, "accent.on")) } else { (h(t, "bg.row.hover"), h(t, "text.primary")) };
+            buttons = buttons.child(
+                div()
+                    .id(("empty-action", k))
+                    .debug_selector(move || format!("empty-action-{k}"))
+                    .role(Role::Button)
+                    .aria_label(text.clone())
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(px(5.))
+                    .bg(bg)
+                    .child(txt(t, text, 12.0, 600.0, fg))
+                    .when(!key.is_empty(), |d| d.child(div().font_family(mono.clone()).text_size(px(10.)).text_color(fg.opacity(0.6)).child(key)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run(&cmd, arg.as_deref(), window, cx);
+                    })),
+            );
+        }
+        let footer = card.footer.join(" · ");
+        div()
+            .id("empty-state")
+            .debug_selector(|| "empty-state".into())
+            .role(Role::Group)
+            .aria_label(lines.join(", "))
+            .size_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(32.))
+            .child(
+                div()
+                    .debug_selector(|| "empty-card".into())
+                    .max_w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(txt(t, card.eyebrow, 11.0, 600.0, h(t, "text.secondary")))
+                    .child(crate::icons::icon(icon, 30.0, color))
+                    .child(txt(t, card.title, 17.0, 600.0, h(t, "text.primary")))
+                    .child(div().text_center().child(txt(t, card.body, 13.0, 400.0, h(t, "text.secondary")).line_height(px(20.))))
+                    .child(buttons)
+                    .when(!footer.is_empty(), |d| d.child(div().pt(px(14.)).text_center().child(txt(t, footer, 11.0, 400.0, h(t, "text.tertiary"))))),
+            )
+            .into_any_element()
+    }
+
+    /// The line under the list: the inbox split and the count in view.
+    fn list_footer(&self, t: &Theme) -> AnyElement {
+        let m = &self.model;
+        let s = m.shared.borrow();
+        let imp = s.mailbox.count(&View::Important, &m.filter);
+        let other = s.mailbox.count(&View::Other, &m.filter);
+        let search = crate::areas::area_ref::<crate::search::SearchArea>(m).and_then(|a| {
+            let q = a.query_of(&m.view)?;
+            let kinds: Vec<_> = a.merges.get(&q).map(|mg| mg.accounts.keys().filter_map(|id| s.mailbox.account(id).map(|x| x.account.provider)).collect()).unwrap_or_default();
+            Some(crate::search::footer_line(a, &q, &kinds))
+        });
+        div()
+            .debug_selector(|| "list-footer".into())
+            .flex_none()
+            .px(px(20.))
+            .pt(px(11.))
+            .pb(px(12.))
+            .border_t_1()
+            .border_color(h(t, "border.subtle"))
+            .child(txt(t, search.unwrap_or_else(|| format!("{imp} important · {other} other")), 12.0, 400.0, h(t, "text.tertiary")))
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn row(&self, t: &Theme, i: usize, r: &crate::state::mailbox::Row, hit: Option<&crate::search::source::Hit>, row_h: f32, focused_list: bool, cx: &mut Context<Self>) -> AnyElement {
+        let m = &self.model;
+        let s = m.shared.borrow();
+        let mb = &s.mailbox;
+        let msg = mb.latest(&r.thread);
+        // A provider-only search result (older mail never synced): its row data.
+        let remote = hit.filter(|_| mb.thread(&r.thread).is_none());
+        let sender = match remote {
+            Some(h) => hit_sender(&h.from),
+            None => msg.map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default(),
+        };
+        let subject = match remote {
+            Some(h) => h.subject.clone(),
+            None => mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default(),
+        };
+        let snippet = match remote {
+            Some(h) => h.snippet.clone(),
+            None => msg.map(|m| m.snippet.clone()).unwrap_or_default(),
+        };
+        let date = match remote {
+            Some(h) => Some(h.date_ms),
+            None => msg.map(|m| m.date_ms),
+        };
+        let time = date.map(|d| crate::timefmt::list_time(d, s.clock_ms(), s.tz_offset_min)).unwrap_or_default();
+        let acc = mb.account(&r.account);
+        let short = acc.map(|a| a.short_label.clone()).unwrap_or_default();
+        let email = acc.map(|a| a.account.email.clone()).unwrap_or_default();
+        let color = acc.map(|a| a.color).unwrap_or(0);
+        let unread = mb.is_unread(&r.thread);
+        let starred = mb.is_starred(&r.thread);
+        let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&fini_core::label::Label::Draft));
+        let aria = match remote {
+            Some(_) => format!("{sender}, {subject}, {snippet}"),
+            None => a11y::row_label(mb, &r.thread),
+        };
+        let done_key = s.keymap.bindings_for("fini.done").into_iter().next().map(|b| b.keys.display(s.keymap.platform));
+        // The Screener draws "Name <address>", the lane the sender would land
+        // in, and on the cursor row the four decisions (window-screener, D138).
+        // A critical row above the Screener's list is the band's, not a new sender's.
+        let screener = m.view == View::Screener && remote.is_none() && !r.critical_band;
+        let sender = match (screener, msg) {
+            (true, Some(msg)) => match &msg.from.name {
+                Some(n) if !n.eq_ignore_ascii_case(&msg.from.email) => format!("{n} <{}>", msg.from.email),
+                _ => msg.from.email.clone(),
+            },
+            _ => sender,
+        };
+        let lane = screener.then(|| match mb.display_class(&r.thread) {
+            fini_core::MailClass::Notification => "Notification",
+            fini_core::MailClass::Marketing => "Marketing",
+            _ => "New",
+        });
+        // The reason chip: red "! Contract" on critical mail, a neutral chip
+        // ("Failed", "Needs you") elsewhere (window-*-lane, D139).
+        let tag = if remote.is_some() || screener {
+            None
+        } else {
+            mb.tags.get(&r.thread).cloned().or_else(|| (m.view == View::Notifications && !r.critical_band && mb.is_important(&r.thread)).then(|| "Needs you".to_string()))
+        };
+        let critical_tag = tag.is_some() && mb.display_class(&r.thread) == fini_core::MailClass::Critical;
+        let decisions: Vec<(usize, Option<String>, &'static str, &'static str)> = if screener && i == m.cursor {
+            [
+                ("fini.screener.allow", "Allow → Inbox"),
+                ("fini.screener.allow_notifications", "Allow → Notifications"),
+                ("fini.screener.allow_marketing", "Allow → Marketing"),
+                ("fini.screener.block", "Block"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(k, (cmd, text))| {
+                let key = s.keymap.bindings_for(cmd).into_iter().find(|b| b.context == "Screener").map(|b| b.keys.display(s.keymap.platform));
+                (k, key, cmd, text)
+            })
+            .collect()
+        } else {
+            vec![]
+        };
+        drop(s);
+        let (hl_subject, hl_snippet) = m.row_highlights(i);
+        let cursor = i == m.cursor;
+        let selected = cursor || m.selection.contains(&r.thread);
+        let bg = if selected { Some(t.row_selected(focused_list)) } else { None };
+        let snippet_lines = t.metrics().snippet_lines;
+        let mono = t.font("font.mono").family;
+        // Unread is carried by weight and colour, as the design draws it (D133).
+        let (sender_weight, sender_color) = if unread { (600.0, h(t, "text.primary")) } else { (500.0, h(t, "text.sender.read")) };
+        let line1 = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color)))
+            .when_some(lane, |d, lane| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("row-lane-{i}"))
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(h(t, "bg.row.hover"))
+                        .child(txt(t, lane, 11.0, 400.0, h(t, "text.secondary"))),
+                )
+            })
+            .when_some(tag, |d, tag| {
+                let (text, fg, bg) = if critical_tag { (format!("! {tag}"), h(t, "critical.text"), h(t, "bg.critical.tint")) } else { (tag, h(t, "text.secondary"), h(t, "bg.row.hover")) };
+                d.child(div().debug_selector(move || format!("row-tag-{i}")).flex_none().px(px(6.)).rounded(px(4.)).bg(bg).child(txt(t, text, 11.0, 400.0, fg)))
+            })
+            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
+            .child(div().flex_1())
+            .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
+            .child(div().debug_selector(move || format!("row-time-{i}")).child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary"))));
+        let mut main = div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(line1);
+        if snippet_lines > 0 {
+            main = main
+                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
+                // The snippet stops about two thirds across, as in the inbox
+                // frames, leaving the space under the time empty (D148).
+                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").max_w(gpui::relative(0.68)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-snippet-{i}")));
+        }
+        if !decisions.is_empty() {
+            let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
+            for (k, key, cmd, text) in decisions {
+                chips = chips.child(
+                    div()
+                        .id(("screener-action", k))
+                        .debug_selector(move || format!("screener-action-{k}"))
+                        .role(Role::Button)
+                        .aria_label(text)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(9.))
+                        .py(px(4.))
+                        .rounded(px(5.))
+                        .bg(h(t, "bg.sidebar"))
+                        .border_1()
+                        .border_color(h(t, "border.subtle"))
+                        .when_some(key, |d, k| d.child(div().font_family(mono).text_size(px(10.)).text_color(h(t, "text.tertiary")).child(k)))
+                        .child(txt(t, text, 12.0, 400.0, h(t, "text.primary")))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.model.cursor = i;
+                            this.run(cmd, None, window, cx);
+                        })),
+                );
+            }
+            main = main.child(chips);
+        }
+        div()
+            .id(("row", i))
+            .debug_selector(move || format!("row-{i}"))
+            .role(Role::ListItem)
+            .aria_label(aria)
+            .aria_selected(selected)
+            .w_full()
+            .when(m.view != View::Screener, |d| d.h(px(row_h)))
+            .flex_none()
+            .p(px(12.))
+            .flex()
+            .gap(px(12.))
+            .items_start()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when_some(bg, |d, bg| d.bg(bg).border_color(h(t, "border.subtle")))
+            .hover(|d| d.bg(h(t, "bg.row.hover")))
+            .child(
+                div()
+                    .w(px(10.))
+                    .h(px(16.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // The dot is the account marker (D133); its tooltip names the account.
+                    .child(
+                        div()
+                            .id(("acct", i))
+                            .debug_selector(move || format!("row-dot-{i}"))
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(crate::theme::to_hsla(t.account_color(color)))
+                            .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into()),
+                    ),
+            )
+            .child(main)
+            .when(cursor && snippet_lines > 0 && !screener, |d| {
+                d.when_some(done_key, |d, k| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .px(px(7.))
+                            .py(px(3.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(h(t, "border.subtle"))
+                            .font_family(mono)
+                            .text_size(px(11.))
+                            .line_height(px(13.))
+                            .text_color(h(t, "text.tertiary"))
+                            .child(format!("{k} done")),
+                    )
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    if e.click_count >= 2 {
+                        this.model.click_row(i, false);
+                        this.run("fini.open_in_window", None, window, cx);
+                    } else {
+                        this.model.click_row(i, e.modifiers.platform);
+                        this.after_change(window, cx);
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    this.model.open_row_menu(i, (f32::from(e.position.x), f32::from(e.position.y)));
+                    this.after_change(window, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    fn reader(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Reader, cx) {
+            return e;
+        }
+        let m = &self.model;
+        let focused = m.focus == Pane::Reader;
+        let mut col = div()
+            .id("reader")
+            .debug_selector(|| "reader".into())
+            .role(Role::Document)
+            .aria_label("Reader")
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(px(t.metrics().reader_padding_x))
+            .when(focused, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)));
+        if let Some(tid) = m.focused_thread() {
+            let s = m.shared.borrow();
+            let subject = s.mailbox.thread(&tid).map(|t| t.subject.clone()).unwrap_or_default();
+            let body = s.mailbox.latest(&tid).map(|m| m.snippet.clone()).unwrap_or_default();
+            drop(s);
+            let size = m.zoom.reader_body(t);
+            col = col
+                .child(label(t, subject, "text.primary", "font.reader.subject"))
+                .child(div().id("reader-body").debug_selector(|| "reader-body".into()).max_w(px(READER_BODY_MAX)).text_size(px(size)).child(body));
+        }
+        if let Some(c) = &m.compose {
+            if c.placement == Placement::Inline {
+                col = col.child(self.compose_area(t, cx));
+            }
+        }
+        col.into_any_element()
+    }
+
+    fn compose_area(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(e) = self.area_slot(crate::areas::Slot::Compose, cx) {
+            return e;
+        }
+        let Some(c) = &self.model.compose else { return div().into_any_element() };
+        let d = &c.draft;
+        let mut col = div()
+            .id("composer")
+            .debug_selector(|| "composer".into())
+            .role(Role::Form)
+            .aria_label("Compose message")
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[2]))
+            .p(px(SPACING[4]))
+            .child(div().id("compose-to").role(Role::TextInput).aria_label("To").child(label(t, format!("To: {}", d.recipients.text), "text.primary", "font.ui")))
+            .child(div().id("compose-body").role(Role::MultilineTextInput).aria_label("Message body").min_h(px(120.)).child(label(t, d.body.text.clone(), "text.primary", "font.reader.body")));
+        if d.autocomplete_open {
+            col = col.child(div().id("autocomplete").role(Role::ListBox).aria_label("Suggestions").bg(h(t, "bg.raised")).rounded(px(RADIUS_POPOVER)).child(label(t, "Suggestions", "text.secondary", "font.footer")));
+        }
+        if let Some(q) = &d.quote {
+            col = col.child(
+                div()
+                    .id("quote")
+                    .role(Role::Button)
+                    .aria_label(if q.expanded { "Quoted text, expanded" } else { "Quoted text, collapsed" })
+                    .child(label(t, if q.expanded { q.text.clone() } else { "•••".into() }, "text.secondary", "font.ui")),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn footer(&self, t: &Theme) -> AnyElement {
+        let m = &self.model;
+        // The design frame's shortcut bar (D135): keycap + label pairs 18 apart,
+        // then the sync status with its dot at the right.
+        let mono = t.font("font.mono").family;
+        let mut left = div().flex().items_center().gap(px(18.)).min_w_0().overflow_hidden();
+        match m.chord_hint(std::time::Instant::now()) {
+            Some(c) => left = left.child(label(t, c, "text.secondary", "font.footer")),
+            None => {
+                for (k, (keys, name)) in m.footer_hint_pairs().into_iter().enumerate() {
+                    left = left.child(
+                        div()
+                            .debug_selector(move || format!("footer-hint-{k}"))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                // The design strokes inside the keycap: pad 1 pt less.
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(h(t, "bg.row.hover"))
+                                    .border_1()
+                                    .border_color(h(t, "border.subtle"))
+                                    .child(div().font_family(mono).text_size(px(11.)).line_height(px(15.)).text_color(h(t, "text.primary")).child(keys)),
+                            )
+                            .child(txt(t, name, 12.0, 400.0, h(t, "text.secondary"))),
+                    );
+                }
+            }
+        }
+        let hint = m.hint.clone();
+        let healthy = m.shared.borrow().mailbox.online;
+        div()
+            .id("footer")
+            .debug_selector(|| "footer".into())
+            .role(Role::Status)
+            .aria_label("Shortcut hints and sync status")
+            .h(px(t.metrics().footer_height))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .px(px(20.))
+            .bg(h(t, "bg.sidebar"))
+            .border_t_1()
+            .border_color(h(t, "border.subtle"))
+            .child(left)
+            .child(div().flex_1())
+            .when_some(hint, |d, s| d.child(label(t, s, "warning.text", "font.footer")))
+            .child(
+                div()
+                    .debug_selector(|| "footer-status".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(div().size(px(7.)).rounded_full().bg(h(t, if healthy { "success.text" } else { "warning.text" })))
+                    .child(txt(t, m.footer_status(), 12.0, 400.0, h(t, "text.tertiary"))),
+            )
+            .into_any_element()
+    }
+
+    /// The message-row context menu as the frame Context Menus — Message
+    /// Row draws it (D150): a raised rounded panel of 26 pt rows, key hints
+    /// in mono at the right, the highlight in the accent fill, hairlines
+    /// between groups, Spam and Trash in the danger colour; ▸ items open a
+    /// submenu beside their row. A click outside closes it.
+    fn row_menu(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.model.row_menu.as_ref()?;
+        const W: f32 = 260.;
+        const ROW: f32 = 26.;
+        const SEP: f32 = 9.;
+        let mono = t.font("font.mono").family;
+        let vp = window.viewport_size();
+        let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
+        // Padding 5 + 5 and a 1 pt border each side.
+        let height: f32 = 12. + menu.items.iter().map(|i| if i.is_some() { ROW } else { SEP }).sum::<f32>();
+        let x = menu.at.0.min(vw - W - 8.).max(8.);
+        let y = menu.at.1.min(vh - height - 8.).max(8.);
+        let accent = t.accent_hsla(AccentRole::DefaultButton);
+        let panel = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Menu)
+                .absolute()
+                .w(px(W))
+                .p(px(5.))
+                .rounded(px(8.))
+                .bg(h(t, "bg.raised"))
+                .border_1()
+                .border_color(h(t, "border.subtle"))
+                .shadow_lg()
+                .flex()
+                .flex_col()
+        };
+        let row = |id: (&'static str, usize), title: String, hint: Option<String>, chevron: bool, lit: bool, danger: bool| {
+            let fg = if lit { h(t, "accent.on") } else if danger { h(t, "critical.text") } else { h(t, "text.primary") };
+            let key = format!("{}-{}", id.0, id.1);
+            div()
+                .id(id)
+                .debug_selector(move || key.clone())
+                .role(Role::MenuItem)
+                .aria_label(title.clone())
+                .h(px(ROW))
+                .px(px(10.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .cursor_pointer()
+                .when(lit, |d| d.bg(accent))
+                .child(div().flex_1().child(txt(t, title, 13.0, 400.0, fg)))
+                .when_some(hint, |d, k| d.child(div().font_family(mono.clone()).text_size(px(10.)).text_color(if lit { fg } else { h(t, "text.tertiary") }).child(k)))
+                .when(chevron, |d| d.child(crate::icons::icon("chevron-right", 11.0, if lit { fg } else { h(t, "text.tertiary") })))
+        };
+        let sep = || div().h(px(SEP)).flex().items_center().child(div().h(px(1.)).w_full().bg(h(t, "border.subtle")));
+        let mut list = panel("row-menu").aria_label("Message actions").left(px(x)).top(px(y));
+        let mut sub_top = None;
+        let mut offset = 5.;
+        for (i, it) in menu.items.iter().enumerate() {
+            let Some(it) = it else {
+                list = list.child(sep());
+                offset += SEP;
+                continue;
+            };
+            let lit = menu.highlight == Some(i) || menu.submenu == Some(i);
+            if menu.submenu == Some(i) {
+                sub_top = Some(y + offset - 5.);
+            }
+            let danger = matches!(it.command.as_deref(), Some("fini.spam" | "fini.trash"));
+            list = list.child(
+                row(("row-menu-item", i), it.title.clone(), it.hint.clone(), !it.submenu.is_empty(), lit, danger)
+                    .on_hover(cx.listener(move |this, on: &bool, _, cx| {
+                        if let Some(m) = this.model.row_menu.as_mut() {
+                            if *on {
+                                m.highlight = Some(i);
+                                let has_sub = m.items.get(i).and_then(|x| x.as_ref()).is_some_and(|x| !x.submenu.is_empty());
+                                m.submenu = has_sub.then_some(i);
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.model.choose_row_menu(i, None);
+                        this.after_change(window, cx);
+                    })),
+            );
+            offset += ROW;
+        }
+        let mut layer = div()
+            .id("row-menu-layer")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.model.row_menu = None;
+                    this.after_change(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| {
+                    this.model.row_menu = None;
+                    this.after_change(window, cx);
+                }),
+            )
+            .child(list);
+        if let (Some(si), Some(top)) = (menu.submenu, sub_top) {
+            if let Some(Some(parent)) = menu.items.get(si) {
+                let sx = if x + 2. * W + 4. <= vw { x + W - 4. } else { x - W + 4. };
+                let mut sub = panel("row-submenu").aria_label(parent.title.clone()).left(px(sx)).top(px(top));
+                for (k, s) in parent.submenu.iter().enumerate() {
+                    sub = sub.child(
+                        row(("row-submenu-item", k), s.title.clone(), s.hint.clone(), false, false, false)
+                            .hover(|d| d.bg(accent))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.model.choose_row_menu(si, Some(k));
+                                this.after_change(window, cx);
+                            })),
+                    );
+                }
+                layer = layer.child(sub);
+            }
+        }
+        Some(layer.into_any_element())
+    }
+
+    fn overlay(&self, t: &Theme, _cx: &mut Context<Self>) -> Option<AnyElement> {
+        let o = self.model.overlay.as_ref()?;
+        let mono = t.font("font.mono").family;
+        // A keycap: mono text on the row-hover fill, stroked (the frames').
+        let cap = |keys: String, framed: bool| {
+            div()
+                .flex_none()
+                .px(px(5.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .when(framed, |d| d.bg(h(t, "bg.row.hover")).border_1().border_color(h(t, "border.subtle")))
+                .child(div().font_family(mono).text_size(px(10.)).line_height(px(14.)).text_color(h(t, if framed { "text.primary" } else { "text.secondary" })).child(keys))
+        };
+        let hint = |k: &str, what: &str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.secondary")).child(k.to_string()))
+                .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(what.to_string()))
+        };
+        let (sheet, top) = match o {
+            Overlay::Palette(p) => {
+                // The command-palette frame (D143): query row with the
+                // command glyph, icon + title + group + keycap rows, hints.
+                let mut sheet = div()
+                    .id("overlay")
+                    .debug_selector(|| "palette".into())
+                    .role(Role::Dialog)
+                    .aria_label("Command palette")
+                    .w(px(600.))
+                    .rounded(px(RADIUS_POPOVER))
+                    .bg(h(t, "bg.raised"))
+                    .border_1()
+                    .border_color(h(t, "border.subtle"))
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col();
+                sheet = sheet.child(
+                    div()
+                        .id("palette-query")
+                        .debug_selector(|| "palette-query".into())
+                        .role(Role::SearchInput)
+                        .aria_label("Command")
+                        .h(px(46.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(16.))
+                        .border_b_1()
+                        .border_color(h(t, "border.subtle"))
+                        .child(crate::icons::icon("command", 15., h(t, "text.secondary")))
+                        .child(txt(t, p.query.text.clone(), 15.0, 400.0, h(t, "text.primary")).flex_1())
+                        // The captured selection (REQ-KEY-09), quiet at the right.
+                        .when_some(p.header(), |d, hd| d.child(div().debug_selector(|| "palette-header".into()).child(txt(t, hd, 11.0, 400.0, h(t, "text.tertiary"))))),
+                );
+                let mut list = div().debug_selector(|| "palette-rows".into()).flex_none().flex().flex_col().p(px(6.));
+                for (i, r) in p.results.iter().take(12).enumerate() {
+                    let e = &p.entries[r.index];
+                    let text = match &e.shortcut {
+                        Some(s) => format!("{}  {s}", e.title),
+                        None => e.title.clone(),
+                    };
+                    let (group, glyph) = model::palette_group(&e.kind);
+                    let dim = r.dimmed.is_some();
+                    let fg = h(t, if dim { "text.tertiary" } else { "text.primary" });
+                    list = list.child(
+                        div()
+                            .id(("palette-row", i))
+                            .role(Role::ListBoxOption)
+                            .aria_label(text)
+                            .aria_selected(i == p.cursor)
+                            .h(px(34.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .px(px(10.))
+                            .rounded(px(6.))
+                            .when(i == p.cursor, |d| d.bg(h(t, "bg.row.hover")))
+                            .child(crate::icons::icon(glyph, 14., h(t, if dim { "text.tertiary" } else { "text.secondary" })))
+                            .child(txt(t, e.title.clone(), 13.0, 400.0, fg).flex_1().min_w_0().overflow_hidden().whitespace_nowrap())
+                            .child(div().debug_selector(move || format!("palette-group-{i}")).child(txt(t, group, 11.0, 400.0, h(t, "text.tertiary"))))
+                            .when_some(e.shortcut.clone(), |d, s| d.child(div().debug_selector(move || format!("palette-keys-{i}")).child(cap(s, false)))),
+                    );
+                }
+                sheet = sheet.child(list).child(
+                    div()
+                        .debug_selector(|| "palette-hints".into())
+                        .h(px(30.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .px(px(14.))
+                        .border_t_1()
+                        .border_color(h(t, "border.subtle"))
+                        .child(hint("↑↓", "navigate"))
+                        .child(hint("⏎", "run"))
+                        .child(hint("Esc", "close")),
+                );
+                (sheet, 150.)
+            }
+            Overlay::Shortcuts(so) => {
+                // The keyboard-shortcuts frame (D143): a wide sheet, title and
+                // close hint, REQ-KEY-14's sections flowed into four columns.
+                let close = if so.filter.text.is_empty() {
+                    "? or Esc to close · edit in Settings › Keyboard".to_string()
+                } else {
+                    format!("filter “{}” · Esc to close", so.filter.text)
+                };
+                let mut cols = div().id("overlay-columns").flex().items_start().gap(px(28.)).overflow_y_scroll().max_h(px(640.));
+                let mut si = 0usize;
+                for (ci, col) in model::overlay_columns(self.model.overlay_sections(), 4).into_iter().enumerate() {
+                    let mut c = div().debug_selector(move || format!("overlay-column-{ci}")).flex_1().min_w_0().flex().flex_col();
+                    for (n, sec) in col.into_iter().enumerate() {
+                        let k = si;
+                        si += 1;
+                        c = c.child(
+                            div()
+                                .id(("overlay-heading", k))
+                                .role(Role::Heading)
+                                .aria_label(sec.title.clone())
+                                .when(n > 0, |d| d.mt(px(14.)))
+                                .pb(px(6.))
+                                .child(txt(t, sec.title.to_uppercase(), 11.0, 600.0, h(t, "text.tertiary"))),
+                        );
+                        // One row per command, its bindings joined as the
+                        // frame's "J / K" (every binding still listed).
+                        let mut merged: Vec<(String, String, Vec<String>)> = vec![];
+                        for r in sec.rows {
+                            let keys = r.keys.replace(" then ", " ");
+                            match merged.iter_mut().find(|m| m.0 == r.command) {
+                                Some(m) if !m.2.contains(&keys) => m.2.push(keys),
+                                Some(_) => {}
+                                None => merged.push((r.command, r.title, vec![keys])),
+                            }
+                        }
+                        for (_, title, keys) in merged.into_iter().take(40) {
+                            let keys = model::join_keys(&keys);
+                            let r_title = title;
+                            c = c.child(
+                                div()
+                                    .h(px(29.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(txt(t, r_title, 13.0, 400.0, h(t, "text.primary")).flex_1().min_w_0().overflow_hidden().whitespace_nowrap())
+                                    .child(cap(keys, true)),
+                            );
+                        }
+                    }
+                    cols = cols.child(c);
+                }
+                let sheet = div()
+                    .id("overlay")
+                    .debug_selector(|| "shortcut-overlay".into())
+                    .role(Role::Dialog)
+                    .aria_label("Keyboard shortcuts")
+                    .w(px(1100.))
+                    .max_w(gpui::relative(0.9))
+                    .rounded(px(14.))
+                    .bg(h(t, "bg.raised"))
+                    .border_1()
+                    .border_color(h(t, "border.subtle"))
+                    .shadow_lg()
+                    .px(px(28.))
+                    .pt(px(26.))
+                    .pb(px(24.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(txt(t, "Keyboard shortcuts", 18.0, 600.0, h(t, "text.primary")).flex_1())
+                            .child(div().debug_selector(|| "overlay-hint".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(close)),
+                    )
+                    .child(cols);
+                (sheet, 110.)
+            }
+        };
+        Some(div().absolute().inset_0().bg(t.hsla("bg.overlay.scrim")).flex().justify_center().pt(px(top)).items_start().child(sheet).into_any_element())
+    }
+
+    fn dialog(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.model.dialog.as_ref()?;
+        let enabled = d.confirm_enabled();
+        let mut sheet = div()
+            .id("dialog")
+            .debug_selector(|| "dialog".into())
+            .role(Role::AlertDialog)
+            .aria_label(d.title())
+            .w(px(420.))
+            .p(px(SPACING[4]))
+            .rounded(px(RADIUS_CARD))
+            .bg(h(t, "bg.raised"))
+            .flex()
+            .flex_col()
+            .gap(px(SPACING[3]))
+            .child(label(t, d.title(), "text.primary", "font.ui"));
+        if let Some(cb) = d.checkbox() {
+            sheet = sheet.child(div().id("dialog-checkbox").role(Role::CheckBox).aria_label(cb.clone()).child(label(t, cb, "text.primary", "font.ui")).on_click(cx.listener(|this, _, _, cx| {
+                this.model.dialog_toggle_checkbox();
+                cx.notify();
+            })));
+        }
+        if let Dialog::Revoke { typed, .. } = d {
+            sheet = sheet.child(div().id("dialog-input").role(Role::TextInput).aria_label("Account address").child(label(t, typed.clone(), "text.primary", "font.ui")));
+        }
+        let destructive = matches!(d, Dialog::Revoke { .. } | Dialog::EmptyTrash { .. } | Dialog::EmptySpam { .. });
+        sheet = sheet.child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(SPACING[2]))
+                .child(div().id("dialog-cancel").role(Role::Button).aria_label("Cancel").child(label(t, "Cancel", "text.primary", "font.ui")).on_click(cx.listener(|this, _, window, cx| {
+                    this.model.dialog_cancel();
+                    this.after_change(window, cx);
+                })))
+                .child(
+                    div()
+                        .id("dialog-confirm")
+                        .role(Role::Button)
+                        .aria_label(if destructive { "Remove" } else { "OK" })
+                        .when(!enabled, |d| d.aria_description("disabled"))
+                        .px(px(SPACING[2]))
+                        .rounded(px(RADIUS_INPUT))
+                        .bg(if destructive { h(t, "danger.fill") } else { t.accent_hsla(AccentRole::DefaultButton) })
+                        .child(label(t, if destructive { "Remove" } else { "OK" }, if destructive { "danger.on" } else { "accent.on" }, "font.ui"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.model.dialog_confirm();
+                            this.after_change(window, cx);
+                        })),
+                ),
+        );
+        Some(div().absolute().inset_0().bg(t.hsla("bg.overlay.scrim")).flex().items_center().justify_center().child(sheet).into_any_element())
+    }
+}

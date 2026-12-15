@@ -7,10 +7,10 @@ Signing and notarisation need Patrick's Developer ID Application certificate, hi
 ## Steps
 
 1. Build and sign the release bundle with the release script (`scripts/release.sh` once the packaging worker adds it), using the Developer ID identity.
-2. `spctl -a -vv Riffle.app` reports `accepted` and `source=Notarized Developer ID`.
-3. Run `codesign -dv --verbose=4` on each of `Riffle.app`, `Riffle.app/Contents/MacOS/riffle` and `Riffle.app/Contents/Library/LoginItems/RiffleSendHelper.app`. Each shows `flags=0x10000(runtime)` and the same `TeamIdentifier`.
-4. `ls Riffle.app/Contents/embedded.provisionprofile` exists.
+2. `spctl -a -vv Fini.app` reports `accepted` and `source=Notarized Developer ID`.
+3. Run `codesign -dv --verbose=4` on each of `Fini.app`, `Fini.app/Contents/MacOS/fini` and `Fini.app/Contents/Library/LoginItems/FiniSendHelper.app`. Each shows `flags=0x10000(runtime)` and the same `TeamIdentifier`.
+4. `ls Fini.app/Contents/embedded.provisionprofile` exists.
 
 ### Tests covering the testable part
 
-`cargo test -p riffle-sendd plt_27_helper_entitlements_declare_riffles_shared_access_group` checks the helper's entitlements file that the signing step uses.
+`cargo test -p fini-sendd plt_27_helper_entitlements_declare_finis_shared_access_group` checks the helper's entitlements file that the signing step uses.

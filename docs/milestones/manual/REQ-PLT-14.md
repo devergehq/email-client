@@ -6,13 +6,13 @@ Sparkle is a framework embedded in the signed bundle. The Acceptance line needs 
 
 ## Steps
 
-1. `defaults read /Applications/Riffle.app/Contents/Info SUFeedURL` prints `https://github.com/devergehq/riffle/releases/latest/download/appcast.xml`.
-2. Start Little Snitch or `sudo tcpdump -i any -n 'tcp port 443'`, then choose Riffle → Check for Updates… and let a download finish. The only hosts contacted are github.com, objects.githubusercontent.com and release-assets.githubusercontent.com.
+1. `defaults read /Applications/Fini.app/Contents/Info SUFeedURL` prints `https://github.com/devergehq/fini/releases/latest/download/appcast.xml`.
+2. Start Little Snitch or `sudo tcpdump -i any -n 'tcp port 443'`, then choose Fini → Check for Updates… and let a download finish. The only hosts contacted are github.com, objects.githubusercontent.com and release-assets.githubusercontent.com.
 3. Point a test build at a test appcast with a higher version: the update prompt appears.
 4. Corrupt one byte of that archive's `sparkle:edSignature`: Sparkle rejects the update, and the old version keeps running.
 
 ### Tests covering the testable part
 
-Logic tests run in `cargo test -p riffle-platform`:
+Logic tests run in `cargo test -p fini-platform`:
 - `plt_14_never_installs_with_unsaved_compose_or_pending_outbox`
 - `plt_14_updater_contacts_only_allowed_https_hosts`

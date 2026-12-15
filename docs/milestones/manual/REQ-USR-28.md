@@ -6,7 +6,7 @@ The acceptance times the palette's first drawn frame with a focused input (50 ms
 
 ## Steps
 
-1. With the release build and the ~50,000-message cache, open Riffle on the unified inbox. Turn on Network Link Conditioner with a 100 ms delay profile (Xcode › Additional Tools), or use a connection you have measured at about 100 ms round trip.
+1. With the release build and the ~50,000-message cache, open Fini on the unified inbox. Turn on Network Link Conditioner with a 100 ms delay profile (Xcode › Additional Tools), or use a connection you have measured at about 100 ms round trip.
 2. Start a QuickTime screen recording of the window.
 3. Palette, ten times: press ⌘K, type "a", press Escape.
 4. Search, five times: press /, type a sender's name you have mail from (for example a colleague's first name), press Return, wait until results stop changing, press Escape twice.
@@ -17,4 +17,4 @@ The acceptance times the palette's first drawn frame with a focused input (50 ms
 
 ### Tests covering the testable part
 
-`cargo test -p riffle-app usr_28_palette_within_50ms_and_local_search_within_200ms_on_50k_cache` opens the palette and types into it within 50 ms, and finds a sender's threads in local search within 200 ms, at p95 of 20 and on the cold first run, over a three-account, 50,000-message mailbox. This file covers the drawn frames and the server leg.
+`cargo test -p fini-app usr_28_palette_within_50ms_and_local_search_within_200ms_on_50k_cache` opens the palette and types into it within 50 ms, and finds a sender's threads in local search within 200 ms, at p95 of 20 and on the cold first run, over a three-account, 50,000-message mailbox. This file covers the drawn frames and the server leg.

@@ -1,0 +1,172 @@
+//! Mirror the triage model into the shell's `Mailbox`, which every shell
+//! view (reader, menus, palette, sidebar, footer) reads. The shell's list
+//! fixture is replaced by this: after a mirror, `Mailbox::rows` lists the
+//! synced, classified threads (REQ-USR-01, REQ-USR-02).
+
+use super::engine::Hub;
+use crate::state::mailbox::{AccountEntry, Health, Mailbox};
+use fini_core::mail::Thread;
+use fini_sync::SyncState;
+use fini_triage::Triage;
+
+/// The shell's health for a sync state (10 "States", REQ-USR-14).
+pub fn shell_health(s: &SyncState) -> Health {
+    match s {
+        SyncState::Ok | SyncState::Syncing => Health::Ok,
+        SyncState::FullResync { pages_done, messages_fetched } => Health::FirstSync { done: *messages_fetched, total: *messages_fetched + *pages_done },
+        SyncState::NeedsReauth { .. } => Health::AuthExpired,
+        SyncState::BlockedByAdmin { .. } | SyncState::ClientInvalid { .. } => Health::ProviderError { status: 403, retry_in: 0 },
+        SyncState::Error { reason } => Health::ProviderError { status: reason.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0), retry_in: 0 },
+        SyncState::Offline => Health::Paused,
+    }
+}
+
+/// Rebuild the mailbox's accounts, threads and messages from the hub.
+pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
+    let t = hub.triage.lock().unwrap();
+    let status = hub.status.lock().unwrap().clone();
+    for id in hub.removed.lock().unwrap().iter() {
+        mb.accounts.retain(|a| a.id() != id);
+        let _ = mb.registry.remove(id);
+    }
+    mirror_triage(&t, mb);
+    for a in &mut mb.accounts {
+        if let Some(s) = status.get(a.id()) {
+            a.health = shell_health(&s.state);
+        }
+    }
+    mb.online = status.is_empty() || status.values().any(|s| s.state != SyncState::Offline);
+}
+
+/// A row's reason chip from what classed it (D139): a critical detector's
+/// kind ("Contract", "Money due", "Security") or a notification pack's
+/// ("Failed", "Invoice", "Digest", "Alert"). None when nothing named it.
+pub fn row_tag(c: &fini_rules::pipeline::Classification) -> Option<&'static str> {
+    use fini_rules::pipeline::Stage;
+    let name = match c.stage {
+        Stage::CriticalDetector if !c.auth_warning => c.detector.as_deref()?,
+        Stage::NotificationPack => c.reason.split_once("pack: ")?.1,
+        _ => return None,
+    }
+    .to_lowercase();
+    // Whole words by prefix ("fail" matches "failed"; "ato" is not "notification").
+    let tokens: Vec<&str> = name.split(|c: char| !c.is_alphanumeric() && c != '-').filter(|t| !t.is_empty()).collect();
+    let any = |words: &[&str]| words.iter().any(|w| tokens.iter().any(|t| t.starts_with(w)));
+    Some(if any(&["sign-in", "password", "security", "login", "verification", "2fa", "suspicious"]) {
+        "Security"
+    } else if any(&["sign", "agreement", "envelope", "contract"]) {
+        "Contract"
+    } else if c.stage == Stage::CriticalDetector && any(&["payment", "overdue", "due", "invoice", "tax", "bas", "lodge", "debt", "billing", "ato", "mygov"]) {
+        "Money due"
+    } else if any(&["fail", "error"]) {
+        "Failed"
+    } else if any(&["invoice", "receipt", "billing", "payment"]) {
+        "Invoice"
+    } else if any(&["digest", "weekly", "summary"]) {
+        "Digest"
+    } else if any(&["alert", "issue", "incident"]) {
+        "Alert"
+    } else if c.stage == Stage::CriticalDetector {
+        "Critical"
+    } else {
+        return None;
+    })
+}
+
+/// The triage half of [`mirror`] (no sync status).
+pub fn mirror_triage(t: &Triage, mb: &mut Mailbox) {
+    for info in t.inbox.accounts.values() {
+        let id = &info.account.id;
+        if mb.registry.get(id).is_none() {
+            mb.registry.add(id.clone(), info.account.provider, info.account.email.clone(), info.short_name.clone());
+        }
+        let last_sync = info.last_sync_ms.map(|_| "now".to_string());
+        match mb.account_mut(id) {
+            Some(e) => {
+                e.account = info.account.clone();
+                e.short_label = info.short_name.clone();
+                if last_sync.is_some() {
+                    e.last_sync = last_sync;
+                }
+                e.health = match info.health {
+                    fini_triage::AccountHealth::AuthNeeded => Health::AuthExpired,
+                    _ => e.health.clone(),
+                };
+            }
+            None => mb.accounts.push(AccountEntry {
+                account: info.account.clone(),
+                short_label: info.short_name.clone(),
+                color: 0,
+                health: Health::Ok,
+                last_sync,
+                labels: vec![],
+                trash: 0,
+                spam: 0,
+            }),
+        }
+    }
+    mb.screener_allowed = t.inbox.accounts.values().map(|i| (i.account.id.clone(), t.screener.allowed_count(&i.account.id))).collect();
+    mb.threads.clear();
+    mb.messages.clear();
+    mb.possibly_critical.clear();
+    mb.tags.clear();
+    for k in t.inbox.thread_keys() {
+        let Some(st) = t.inbox.thread(k) else { continue };
+        let msgs = t.inbox.thread_messages(k);
+        let Some(latest) = msgs.iter().max_by_key(|m| m.date_ms) else { continue };
+        mb.threads.push(Thread {
+            id: k.thread.clone(),
+            account_id: k.account.clone(),
+            subject: latest.subject.clone(),
+            messages: st.messages.clone(),
+            class_override: st.class_override,
+            last_date_ms: t.inbox.sort_time(k),
+        });
+        for m in msgs {
+            mb.messages.insert(m.id.clone(), m.clone());
+        }
+        if t.inbox.possibly_critical(k) {
+            mb.possibly_critical.insert(k.thread.clone());
+        }
+        // The newest message a detector or pack named gives the row its chip.
+        let mut metas = t.inbox.meta_for_thread(k);
+        metas.sort_by_key(|(m, _)| std::cmp::Reverse(m.date_ms));
+        if let Some(tag) = metas.iter().find_map(|(_, meta)| row_tag(&meta.classification)) {
+            mb.tags.insert(k.thread.clone(), tag.to_string());
+        }
+    }
+    // The shell keeps no undo of its own while triage owns the loop.
+    mb.redo.clear();
+    mb.reindex();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_tag;
+    use fini_core::class::MailClass;
+    use fini_rules::pipeline::{Classification, Stage};
+
+    fn c(stage: Stage, detector: Option<&str>, reason: &str) -> Classification {
+        Classification { class: MailClass::Critical, stage, reason: reason.into(), detector: detector.map(Into::into), overridden: None, auth_warning: false, actions: vec![], matched_rules: vec![] }
+    }
+
+    /// The lane frames' chips come from the shipped detector and pack names (D139).
+    #[test]
+    fn row_tags_from_detector_and_pack_names() {
+        let d = |n: &str| row_tag(&c(Stage::CriticalDetector, Some(n), ""));
+        assert_eq!(d("DocuSign envelope to sign"), Some("Contract"));
+        assert_eq!(d("Google sign-in and security alert"), Some("Security"));
+        assert_eq!(d("ATO notice"), Some("Money due"));
+        assert_eq!(d("Stripe payment or account problem"), Some("Money due"));
+        let p = |n: &str| row_tag(&c(Stage::NotificationPack, None, &format!("Vercel pack: {n}")));
+        assert_eq!(p("Vercel deployment failed"), Some("Failed"));
+        assert_eq!(p("Slack digest or notice"), Some("Digest"));
+        assert_eq!(p("Invoice or statement sent through Xero"), Some("Invoice"));
+        assert_eq!(p("Google Calendar invitation"), None);
+        // A lookalike that failed authentication earns no critical chip.
+        let mut w = c(Stage::CriticalDetector, Some("GitHub security alert"), "");
+        w.auth_warning = true;
+        assert_eq!(row_tag(&w), None);
+        assert_eq!(row_tag(&c(Stage::Default, None, "")), None);
+    }
+}

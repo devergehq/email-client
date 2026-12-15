@@ -6,9 +6,9 @@ Worker: build-mime-render (session 52827da1), 2026-12-11.
 ## Status: provisional decision, the evidence is incomplete
 
 **Provisional choice: Blitz** (`blitz-dom`/`blitz-html`/`blitz-paint` 0.3.0-beta.7, rasterised on the CPU by
-`anyrender_vello_cpu` 0.20). **Option C** (`riffle_render::simplified`) is the built-in fallback.
-The implementation is in `riffle-render` behind the `HtmlEngine` / `RenderedBody` traits
-(`crates/riffle-render/src/render.rs`). Swapping engines does not change the reader pipeline
+`anyrender_vello_cpu` 0.20). **Option C** (`fini_render::simplified`) is the built-in fallback.
+The implementation is in `fini-render` behind the `HtmlEngine` / `RenderedBody` traits
+(`crates/fini-render/src/render.rs`). Swapping engines does not change the reader pipeline
 (`reader.rs`).
 
 This is **not** a completed spike under the decision rule. Two inputs need Patrick, and a worker
@@ -31,10 +31,10 @@ Rust 1.100.1.
 |---|---|---|---|
 | Builds in the workspace | Builds and links beside GPUI 0.3 (`cargo build --workspace`). | — | ok |
 | Fidelity | Not scored; needs the corpus and a scorer. | ≥ 34/40 | **open (hard)** |
-| Overlay | By construction: the body is a bitmap drawn as a GPUI image, with no native view above or below GPUI. | palette whole, no flash | pass by design, needs a 120 Hz recording in riffle-app |
-| Keys | By construction: there is no web view to take first responder, so keys always reach GPUI. | 5 keys, first press | pass by design, needs a riffle-app UI test (REQ-RDR-06) |
-| Text selection | Not implemented. Blitz gives hit-testing (`RenderedBody::link_at`) but Riffle has to build selection over the layout. | works, ⌘C copies | **open (hard)**, work item for the reader view |
-| Accessibility | `RenderedBody::text()` returns the body in document order (test `rdr_28_body_text_in_document_order`). Exposing it to VoiceOver is GPUI/riffle-app work. | text in reading order | **open (hard)**, the logic is there |
+| Overlay | By construction: the body is a bitmap drawn as a GPUI image, with no native view above or below GPUI. | palette whole, no flash | pass by design, needs a 120 Hz recording in fini-app |
+| Keys | By construction: there is no web view to take first responder, so keys always reach GPUI. | 5 keys, first press | pass by design, needs a fini-app UI test (REQ-RDR-06) |
+| Text selection | Not implemented. Blitz gives hit-testing (`RenderedBody::link_at`) but Fini has to build selection over the layout. | works, ⌘C copies | **open (hard)**, work item for the reader view |
+| Accessibility | `RenderedBody::text()` returns the body in document order (test `rdr_28_body_text_in_document_order`). Exposing it to VoiceOver is GPUI/fini-app work. | text in reading order | **open (hard)**, the logic is there |
 | Thread scroll | Not measured; needs the reader view. A bitmap card cannot draw outside its GPUI bounds. | no pixel outside pane | pass by design, unmeasured |
 | Script isolation | N/A for Blitz: it has no JS engine, and the sanitiser strips scripts anyway (`rdr_04`). | — | n/a |
 | Open time | 246 KB, 2000-row invoice table, release build: layout 277 ms, full paint 280 ms; viewport paint (800×1200) about 3 ms. Small messages: under 20 ms. | ≤ 150 ms p95 for ≤ 1 MB | **likely miss (waivable)** |
@@ -54,10 +54,10 @@ REQ-RDR-09 still applies to the shipped build and is **not** claimed in M1.md.
 
 ## Pipeline as built (identical for any engine)
 
-1. `riffle_mime::ParsedMessage` gives the HTML and inline parts.
+1. `fini_mime::ParsedMessage` gives the HTML and inline parts.
 2. `sanitize::sanitize`: an rcdom walk followed by an ammonia allow-list.
    - Strips scripts, frames, forms, embeds, event attributes, `javascript:`, SVG `data:` and `<base>`/`<meta>`.
-   - Rewrites every remote URL to `riffle-blocked:N` and every `cid:` to `riffle-cid:`.
+   - Rewrites every remote URL to `fini-blocked:N` and every `cid:` to `fini-cid:`.
    - Collects every REQ-SEC-08 resource with its declared size and hidden flag.
    - Marks the quote roots.
 3. `remote::decide`: the allow list plus the tracker rule. Allowed resources are fetched by `fetch::HttpFetcher` (ureq: no cookies, no Referer, generic UA) and handed to the engine as bytes through `net::LocalNet`, which refuses any other URL.
@@ -74,8 +74,8 @@ and re-decide. REQ-RDR-30 and REQ-RDR-31 apply only if WebView is chosen.
 ## What remains for REQ-RDR-05
 
 - [ ] Patrick exports the 20-message corpus as `.eml` (list in 04).
-- [ ] Render each message through `riffle-render` and screenshot it beside Apple Mail; blind-score 0–2.
+- [ ] Render each message through `fini-render` and screenshot it beside Apple Mail; blind-score 0–2.
 - [ ] Measure open-time p95 and memory on an M1 with the corpus.
 - [ ] Text selection over the Blitz layout in the reader view.
-- [ ] VoiceOver exposure of `RenderedBody::text()` in riffle-app.
+- [ ] VoiceOver exposure of `RenderedBody::text()` in fini-app.
 - [ ] Record the final decision and screenshots here.

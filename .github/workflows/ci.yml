@@ -1,7 +1,7 @@
-# Riffle CI (14-platform-architecture). Required checks on `master`: macos, linux-stub.
-# Riffle is macOS-only for now (D131): no Windows job. The Windows type-check
+# Fini CI (14-platform-architecture). Required checks on `master`: macos, linux-stub.
+# Fini is macOS-only for now (D131): no Windows job. The Windows type-check
 # (REQ-PLT-02) runs locally only; its test skips when CI is set (D132).
-# Never-send graph (REQ-PLT-24) and dependency rules run inside `cargo test` (riffle-mcp
+# Never-send graph (REQ-PLT-24) and dependency rules run inside `cargo test` (fini-mcp
 # tests/never_send.rs), so every job that runs the tests enforces them.
 name: ci
 
@@ -55,7 +55,7 @@ jobs:
         if: failure()
         run: cargo test --workspace --no-fail-fast
 
-  # REQ-PLT-03: riffle-mcp's tests run against the stub PlatformServices on Linux.
+  # REQ-PLT-03: fini-mcp's tests run against the stub PlatformServices on Linux.
   linux-stub:
     runs-on: ubuntu-latest
     steps:
@@ -69,5 +69,5 @@ jobs:
           cache-on-failure: false
       - name: Fetch every platform's dependencies (the never-send test runs cargo tree offline)
         run: cargo fetch
-      - name: Test riffle-mcp and riffle-platform on the stub platform
-        run: cargo test -p riffle-mcp -p riffle-platform
+      - name: Test fini-mcp and fini-platform on the stub platform
+        run: cargo test -p fini-mcp -p fini-platform

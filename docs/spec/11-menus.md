@@ -4,16 +4,16 @@ Status: revised after review 1, 2026-12-10. Prefix `MNU`. Related: `09-keyboard-
 
 ## Context
 
-A native Mac app is judged first by its menu bar. Apple Mail sets the conventions Mac users' fingers already know: ⌘R Reply, ⇧⌘R Reply All, ⇧⌘N Get New Mail, ⌥⌘U Raw Source. Mimestream is the reference for keeping those conventions in a Gmail client. Superhuman and Gmail add single-key triage (`E`, `S`, `J/K`, `G I`), which VISION.md makes Riffle's primary input.
+A native Mac app is judged first by its menu bar. Apple Mail sets the conventions Mac users' fingers already know: ⌘R Reply, ⇧⌘R Reply All, ⇧⌘N Get New Mail, ⌥⌘U Raw Source. Mimestream is the reference for keeping those conventions in a Gmail client. Superhuman and Gmail add single-key triage (`E`, `S`, `J/K`, `G I`), which VISION.md makes Fini's primary input.
 
-Riffle's menus do two jobs:
+Fini's menus do two jobs:
 
 1. **Discoverability.** Every command is in a menu, with its shortcut shown, so the menu bar plus Help › Search teaches the app.
-2. **One command registry.** Each menu item is a GPUI `Action` named by its 09 command (`riffle.done`), the same action the keymap, command palette, footer hints and context menus invoke. A command cannot exist in one surface and not the others.
+2. **One command registry.** Each menu item is a GPUI `Action` named by its 09 command (`fini.done`), the same action the keymap, command palette, footer hints and context menus invoke. A command cannot exist in one surface and not the others.
 
 ### Where the shortcuts come from
 
-**This file assigns no keys.** Every ⌘ shortcut and every single key or chord below is copied from 09's binding table (`riffle` preset) for the named command, and every Windows shortcut is that table's Windows column. Where an item is a system one with no Riffle command (Cut, Copy, Paste), the shortcut is the standard one 09's conflict tables keep. Menus read the live keymap at run time (REQ-MNU-05), so a user override or the `superhuman` preset changes what the menus show.
+**This file assigns no keys.** Every ⌘ shortcut and every single key or chord below is copied from 09's binding table (`fini` preset) for the named command, and every Windows shortcut is that table's Windows column. Where an item is a system one with no Fini command (Cut, Copy, Paste), the shortcut is the standard one 09's conflict tables keep. Menus read the live keymap at run time (REQ-MNU-05), so a user override or the `superhuman` preset changes what the menus show.
 
 A command marked † is **not in 09's binding table** because 09 gives it no key. It has a name so the palette and menus can carry it, and it shows no shortcut. The few that 09 should still register are listed under Cross-file dependencies.
 
@@ -21,7 +21,7 @@ A command marked † is **not in 09's binding table** because 09 gives it no key
 
 - **Command** is the 09 command name (or `system` for an AppKit-provided item).
 - **⌘ shortcut** is the modifier shortcut 09 gives the command. It is registered as the NSMenuItem key equivalent and works even while a text field has focus. When 09 gives a command two modifier bindings, the menu shows the first in 09's table order and the second still works.
-- **Key** is the single key or chord 09 gives the command (default `riffle` preset). It is never registered as a key equivalent (Decisions), works only in 09's non-text contexts (`Mail` and below), and is drawn in the menu item only when the item has no ⌘ shortcut.
+- **Key** is the single key or chord 09 gives the command (default `fini` preset). It is never registered as a key equivalent (Decisions), works only in 09's non-text contexts (`Mail` and below), and is drawn in the menu item only when the item has no ⌘ shortcut.
 
 A blank cell means 09 has no binding. Every command can still be reached from the command palette. "Enabled when" uses these condition terms:
 
@@ -35,104 +35,104 @@ A blank cell means 09 has no binding. Every command can still be reached from th
 
 Compose-only items (Send, Attach, the Format menu) are disabled outside compose rather than hidden, so the menu's shape stays stable (Apple HIG). Items for features not yet shipped (Snooze, Snoozed, Send Later, Redirect) are **hidden**, not disabled, until the feature ships.
 
-## App menu (Riffle)
+## App menu (Fini)
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| About Riffle | `riffle.about` † | | | always |
-| Check for Updates… | `riffle.check_updates` † | | | always |
+| About Fini | `fini.about` † | | | always |
+| Check for Updates… | `fini.check_updates` † | | | always |
 | — | | | | |
-| Settings… | `riffle.settings` | ⌘, | | always |
-| Accounts… | `riffle.settings.accounts` † | | | always; opens Settings › Accounts |
-| Make Riffle the Default Mail App | `riffle.make_default_mail_app` † | | | Riffle is not the default `mailto:` handler |
+| Settings… | `fini.settings` | ⌘, | | always |
+| Accounts… | `fini.settings.accounts` † | | | always; opens Settings › Accounts |
+| Make Fini the Default Mail App | `fini.make_default_mail_app` † | | | Fini is not the default `mailto:` handler |
 | — | | | | |
 | Pause Agents / Resume Agents | `agents.toggle_pause` | ⇧⌘. | | MCP server enabled; 08's global pause (REQ-AGT-35) |
 | — | | | | |
 | Services ▸ | `system` | | | system |
 | — | | | | |
-| Hide Riffle | `app.hide` | ⌘H | | always |
+| Hide Fini | `app.hide` | ⌘H | | always |
 | Hide Others | `app.hide_others` | ⌥⌘H | | always |
 | Show All | `system` | | | always |
 | — | | | | |
-| Quit Riffle | `app.quit` | ⌘Q | | always; if the outbox has unsent or held mail, 09's D76 quit choice applies |
+| Quit Fini | `app.quit` | ⌘Q | | always; if the outbox has unsent or held mail, 09's D76 quit choice applies |
 | Quit and Keep Windows | `app.quit_keep_windows` | ⌥⌘Q | | always (an ordinary item below Quit; see Limitations) |
 
 ## File
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| New Message | `riffle.compose` | ⌘N | `C` | at least one account |
-| New Viewer Window | `riffle.window.new_viewer` | ⌥⌘N | | always |
-| Open Thread in New Window | `riffle.open_in_window` | | `⌥⏎` | *single*, list focus (also by double-clicking a row) |
-| Open in Window (pop out draft) | `riffle.compose.pop_out` | ⇧⌘O | | *compose*, inline composer |
+| New Message | `fini.compose` | ⌘N | `C` | at least one account |
+| New Viewer Window | `fini.window.new_viewer` | ⌥⌘N | | always |
+| Open Thread in New Window | `fini.open_in_window` | | `⌥⏎` | *single*, list focus (also by double-clicking a row) |
+| Open in Window (pop out draft) | `fini.compose.pop_out` | ⇧⌘O | | *compose*, inline composer |
 | — | | | | |
 | Close Window | `window.close` | ⌘W | | a window is key (a compose window keeps its draft) |
 | Close All | `window.close_all` | ⌥⌘W | | 2+ windows open |
-| Save Draft | `riffle.compose.save` | ⌘S | | *compose* |
-| Discard Draft | `riffle.compose.discard` | ⇧⌘⌫ | | *compose* |
+| Save Draft | `fini.compose.save` | ⌘S | | *compose* |
+| Discard Draft | `fini.compose.discard` | ⇧⌘⌫ | | *compose* |
 | — | | | | |
-| Attach Files… | `riffle.compose.attach` | ⇧⌘A | | *compose* |
-| Save Attachments… | `riffle.attachment.save_all` | ⌥⇧⌘S | | *reader*, and the message has attachments |
-| Quick Look Attachments | `riffle.attachment.quick_look_all` | ⌘Y | | *reader*, and the message has attachments |
+| Attach Files… | `fini.compose.attach` | ⇧⌘A | | *compose* |
+| Save Attachments… | `fini.attachment.save_all` | ⌥⇧⌘S | | *reader*, and the message has attachments |
+| Quick Look Attachments | `fini.attachment.quick_look_all` | ⌘Y | | *reader*, and the message has attachments |
 | — | | | | |
-| Save As… (.eml or PDF) | `riffle.save_as` | ⇧⌘S | | *single* |
+| Save As… (.eml or PDF) | `fini.save_as` | ⇧⌘S | | *single* |
 | — | | | | |
-| Add Account… | `riffle.account.add` † | | | always |
+| Add Account… | `fini.account.add` † | | | always |
 | — | | | | |
 | Page Setup… | `system` | ⇧⌘P | | *reader* (09's Kept list keeps `cmd-shift-p` for this item; no Windows key) |
-| Print… | `riffle.print` | ⌘P | | *reader* |
+| Print… | `fini.print` | ⌘P | | *reader* |
 
 ## Edit
 
-The Edit menu lists only what Riffle implements. GPUI has no native text view (14), so AppKit's text-system submenus are not free; the spelling items below are Riffle's own, through `riffle-platform`.
+The Edit menu lists only what Fini implements. GPUI has no native text view (14), so AppKit's text-system submenus are not free; the spelling items below are Fini's own, through `fini-platform`.
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Undo *\<action\>* | `riffle.undo` (list, reader) / `text.undo` (text fields) | ⌘Z | `U` | the one undo stack is not empty (triage, a send in its hold, a discarded draft), or text undo is available in a text field (D77); the title names the action, for example "Undo Done" |
-| Redo | `riffle.redo` / `text.redo` | ⇧⌘Z | | an undone action exists |
+| Undo *\<action\>* | `fini.undo` (list, reader) / `text.undo` (text fields) | ⌘Z | `U` | the one undo stack is not empty (triage, a send in its hold, a discarded draft), or text undo is available in a text field (D77); the title names the action, for example "Undo Done" |
+| Redo | `fini.redo` / `text.redo` | ⇧⌘Z | | an undone action exists |
 | — | | | | |
 | Cut | `system` | ⌘X | | text selection in an editable field |
-| Copy | `system` (text) / `riffle.copy_thread` (list) | ⌘C | | text selection, or *selection* (copies subject, sender and link) |
+| Copy | `system` (text) / `fini.copy_thread` (list) | ⌘C | | text selection, or *selection* (copies subject, sender and link) |
 | Paste | `system` | ⌘V | | an editable field has focus |
 | Paste and Match Style | `text.paste_plain` | ⌥⇧⌘V | | *compose* text |
-| Delete | text delete in a field; `riffle.trash` in the list | | `⌫` | text selection, or *selection*. No key equivalent: a bare `⌫` key equivalent would fire while typing, so in the list it is 09's `List` binding only |
-| Select All | `riffle.select_all` (list) / text select-all (fields) | ⌘A | | always |
+| Delete | text delete in a field; `fini.trash` in the list | | `⌫` | text selection, or *selection*. No key equivalent: a bare `⌫` key equivalent would fire while typing, so in the list it is 09's `List` binding only |
+| Select All | `fini.select_all` (list) / text select-all (fields) | ⌘A | | always |
 | — | | | | |
-| Find ▸ Search Mail… | `riffle.search` | ⌥⌘F | `/` | always (local cache or *online*) |
-| Find ▸ Find in Message… | `riffle.find` / `text.find` in compose | ⌘F | | *reader* or *compose* |
-| Find ▸ Find Next | `riffle.find_next` | ⌘G | | an active find |
-| Find ▸ Find Previous | `riffle.find_previous` | ⇧⌘G | | an active find |
+| Find ▸ Search Mail… | `fini.search` | ⌥⌘F | `/` | always (local cache or *online*) |
+| Find ▸ Find in Message… | `fini.find` / `text.find` in compose | ⌘F | | *reader* or *compose* |
+| Find ▸ Find Next | `fini.find_next` | ⌘G | | an active find |
+| Find ▸ Find Previous | `fini.find_previous` | ⇧⌘G | | an active find |
 | — | | | | |
 | Spelling ▸ Show Spelling and Grammar | `spelling.panel` | ⇧⌘; | | *compose* text |
 | Spelling ▸ Check Document Now | `spelling.next` | ⌘; | | *compose* text |
-| Spelling ▸ Check Spelling While Typing | `riffle.compose.spellcheck_toggle` † | | | *compose*; check-marked, mirrors Settings `compose.spellcheck` |
+| Spelling ▸ Check Spelling While Typing | `fini.compose.spellcheck_toggle` † | | | *compose*; check-marked, mirrors Settings `compose.spellcheck` |
 
-**What each spelling item runs on.** All three go through `riffle-platform`'s spell-check trait: `NSSpellChecker` on macOS (14's planned mechanism) and `ISpellChecker` on Windows. Check Spelling While Typing draws a dotted underline under each misspelt word in the compose body and subject, with suggestions in the word's context menu. Check Document Now selects the next misspelt word. Show Spelling and Grammar opens the system spelling panel (`NSSpellChecker.spellingPanel`) driven by the same trait; grammar checking is not offered (REQ-MNU-20).
+**What each spelling item runs on.** All three go through `fini-platform`'s spell-check trait: `NSSpellChecker` on macOS (14's planned mechanism) and `ISpellChecker` on Windows. Check Spelling While Typing draws a dotted underline under each misspelt word in the compose body and subject, with suggestions in the word's context menu. Check Document Now selects the next misspelt word. Show Spelling and Grammar opens the system spelling panel (`NSSpellChecker.spellingPanel`) driven by the same trait; grammar checking is not offered (REQ-MNU-20).
 
-**What is removed, and why.** Check Grammar, Substitutions, Transformations, Speech, AutoFill, Use Selection for Find and Jump to Selection need AppKit's text system, and Riffle does not implement them in v1. AppKit adds "Start Dictation…" and "Emoji & Symbols" to any menu titled Edit; `riffle-platform` suppresses both at launch by setting the `NSDisabledDictationMenuItem` and `NSDisabledCharacterPaletteMenuItem` user defaults to `true`. The system emoji viewer still works in compose (its shortcut is reserved for the system in 09), because GPUI text inputs accept text from it through `NSTextInputClient`.
+**What is removed, and why.** Check Grammar, Substitutions, Transformations, Speech, AutoFill, Use Selection for Find and Jump to Selection need AppKit's text system, and Fini does not implement them in v1. AppKit adds "Start Dictation…" and "Emoji & Symbols" to any menu titled Edit; `fini-platform` suppresses both at launch by setting the `NSDisabledDictationMenuItem` and `NSDisabledCharacterPaletteMenuItem` user defaults to `true`. The system emoji viewer still works in compose (its shortcut is reserved for the system in 09), because GPUI text inputs accept text from it through `NSTextInputClient`.
 
 ## View
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Show Sidebar / Hide Sidebar | `riffle.view.sidebar` | ⌃⌘S | | main window |
-| Reader ▸ Right / Below / Off | `riffle.view.reader_position` † | | | main window; radio items |
-| Show Shortcut Bar / Hide Shortcut Bar | `riffle.view.shortcut_bar` | ⌥⌘/ | | main window |
+| Show Sidebar / Hide Sidebar | `fini.view.sidebar` | ⌃⌘S | | main window |
+| Reader ▸ Right / Below / Off | `fini.view.reader_position` † | | | main window; radio items |
+| Show Shortcut Bar / Hide Shortcut Bar | `fini.view.shortcut_bar` | ⌥⌘/ | | main window |
 | — | | | | |
-| Density ▸ Compact / Comfortable / Roomy | `riffle.view.density` † | | | always; radio items |
-| Appearance ▸ System / Light / Dark | `riffle.view.theme` † | | | always; radio items |
+| Density ▸ Compact / Comfortable / Roomy | `fini.view.density` † | | | always; radio items |
+| Appearance ▸ System / Light / Dark | `fini.view.theme` † | | | always; radio items |
 | — | | | | |
-| Show Metadata Panel | `riffle.view.metadata` | ⌥⌘I | `H` | *reader* |
-| All Headers | `riffle.view.all_headers` | ⇧⌘H | | *reader* |
-| Raw Source | `riffle.view.raw_source` | ⌥⌘U | | *reader* |
-| Load Remote Content | `riffle.view.load_images` | ⇧⌘I | | *reader*, and the message has blocked remote content |
-| Show Original Colours / Adapt Colours | `riffle.view.original_colours` | ⌥⇧⌘D | | *reader*, dark mode, HTML message (13) |
-| Expand All Messages | `riffle.expand_all` | | `;` | *reader*, thread of 2+ messages |
-| Collapse All Messages | `riffle.collapse_all` | | `:` | *reader*, thread of 2+ messages |
+| Show Metadata Panel | `fini.view.metadata` | ⌥⌘I | `H` | *reader* |
+| All Headers | `fini.view.all_headers` | ⇧⌘H | | *reader* |
+| Raw Source | `fini.view.raw_source` | ⌥⌘U | | *reader* |
+| Load Remote Content | `fini.view.load_images` | ⇧⌘I | | *reader*, and the message has blocked remote content |
+| Show Original Colours / Adapt Colours | `fini.view.original_colours` | ⌥⇧⌘D | | *reader*, dark mode, HTML message (13) |
+| Expand All Messages | `fini.expand_all` | | `;` | *reader*, thread of 2+ messages |
+| Collapse All Messages | `fini.collapse_all` | | `:` | *reader*, thread of 2+ messages |
 | — | | | | |
-| Make Text Bigger | `riffle.view.zoom_in` | ⌘= | | *reader* or *compose* (13: reader and compose content only) |
-| Make Text Smaller | `riffle.view.zoom_out` | ⌘− | | *reader* or *compose* |
-| Actual Size | `riffle.view.zoom_reset` | ⌥⌘0 | | zoom is not 100 % |
+| Make Text Bigger | `fini.view.zoom_in` | ⌘= | | *reader* or *compose* (13: reader and compose content only) |
+| Make Text Smaller | `fini.view.zoom_out` | ⌘− | | *reader* or *compose* |
+| Actual Size | `fini.view.zoom_reset` | ⌥⌘0 | | zoom is not 100 % |
 | — | | | | |
 | Enter Full Screen / Exit Full Screen | `window.full_screen` | ⌃⌘F | | a main or thread window is key |
 
@@ -142,121 +142,121 @@ The views are 03's, with 03's names (D36), and the chords are 09's (D73). There 
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Command Palette… | `riffle.palette` | ⌘K | | always |
+| Command Palette… | `fini.palette` | ⌘K | | always |
 | — | | | | |
-| Inbox | `riffle.go_to.inbox` | | `G I` | always |
-| Other | `riffle.go_to.other` | | `G O` | always; repeating cycles Other › Notifications › Marketing (03) |
-| Notifications | `riffle.go_to.notifications` | | `G N` | always |
-| Marketing | `riffle.go_to.marketing` | | `G P` | always |
-| Screener | `riffle.go_to.screener` | | `G Y` | the Screener is on for at least one account (SET) |
-| Possibly Critical | `riffle.go_to.possibly_critical` | | `W` | at least one possibly-critical item (03, REQ-TRI-39) |
-| Starred | `riffle.go_to.starred` | | `G S` | always |
-| Snoozed | `riffle.go_to.snoozed` | | `G Z` | hidden until snooze ships |
-| Muted | `riffle.go_to.muted` | | `G M` | always |
-| Screened Out | `riffle.go_to.screened_out` † | | | always |
+| Inbox | `fini.go_to.inbox` | | `G I` | always |
+| Other | `fini.go_to.other` | | `G O` | always; repeating cycles Other › Notifications › Marketing (03) |
+| Notifications | `fini.go_to.notifications` | | `G N` | always |
+| Marketing | `fini.go_to.marketing` | | `G P` | always |
+| Screener | `fini.go_to.screener` | | `G Y` | the Screener is on for at least one account (SET) |
+| Possibly Critical | `fini.go_to.possibly_critical` | | `W` | at least one possibly-critical item (03, REQ-TRI-39) |
+| Starred | `fini.go_to.starred` | | `G S` | always |
+| Snoozed | `fini.go_to.snoozed` | | `G Z` | hidden until snooze ships |
+| Muted | `fini.go_to.muted` | | `G M` | always |
+| Screened Out | `fini.go_to.screened_out` † | | | always |
 | — | | | | |
-| Drafts | `riffle.go_to.drafts` | | `G D` | always |
-| Sent | `riffle.go_to.sent` | | `G T` | always |
-| Outbox | `riffle.go_to.outbox` | | `G Q` | always |
-| Done — All Mail | `riffle.go_to.all_mail` | | `G E` | always |
-| Agent Drafts | `riffle.go_to.agent_drafts` | | `G A` | MCP server enabled |
-| Attachments | `riffle.go_to.attachments` | | `G F` | always |
-| Go to Label or View… | `riffle.go_to.label` | | `G L` | always (no ⌘ shortcut: `⇧⌘L` is Send Later in compose) |
+| Drafts | `fini.go_to.drafts` | | `G D` | always |
+| Sent | `fini.go_to.sent` | | `G T` | always |
+| Outbox | `fini.go_to.outbox` | | `G Q` | always |
+| Done — All Mail | `fini.go_to.all_mail` | | `G E` | always |
+| Agent Drafts | `fini.go_to.agent_drafts` | | `G A` | MCP server enabled |
+| Attachments | `fini.go_to.attachments` | | `G F` | always |
+| Go to Label or View… | `fini.go_to.label` | | `G L` | always (no ⌘ shortcut: `⇧⌘L` is Send Later in compose) |
 | — | | | | |
-| All Accounts | `riffle.account.all` | ⌘0 | | always |
-| Account ▸ *each account, in position order* | `riffle.account.n` | ⌘1 … ⌘9 | | the account exists; filters the current view to that account (D23, D74) |
-| Next Account | `riffle.account.next` | ⌥⌘→ | | 2+ accounts |
-| Previous Account | `riffle.account.previous` | ⌥⌘← | | 2+ accounts |
+| All Accounts | `fini.account.all` | ⌘0 | | always |
+| Account ▸ *each account, in position order* | `fini.account.n` | ⌘1 … ⌘9 | | the account exists; filters the current view to that account (D23, D74) |
+| Next Account | `fini.account.next` | ⌥⌘→ | | 2+ accounts |
+| Previous Account | `fini.account.previous` | ⌥⌘← | | 2+ accounts |
 | — | | | | |
-| Back | `riffle.history.back` | ⌘[ | | navigation history exists |
-| Forward | `riffle.history.forward` | ⌘] | | forward history exists |
+| Back | `fini.history.back` | ⌘[ | | navigation history exists |
+| Forward | `fini.history.forward` | ⌘] | | forward history exists |
 | — | | | | |
-| Next Thread | `riffle.next` | | `J` | list has more threads |
-| Previous Thread | `riffle.previous` | | `K` | not at the top |
-| Next Message in Thread | `riffle.next_message` | | `N` | *reader*, not the last message |
-| Previous Message in Thread | `riffle.previous_message` | | `P` | *reader*, not the first message |
-| Open Thread | `riffle.open` | | `⏎` | *single*, list focus |
-| Back to List | `riffle.back` | | `Esc` | *reader* focus |
-| Next Split | `riffle.next_split` | | `Tab` | list focus, in Inbox or Other |
-| Previous Split | `riffle.previous_split` | | `⇧Tab` | list focus, in Inbox or Other |
-| Focus Next Pane | `riffle.focus_next_pane` | ⌃Tab | | main window |
-| Focus Previous Pane | `riffle.focus_previous_pane` | ⌃⇧Tab | | main window |
-| First Thread | `riffle.first` | ⌘↑ | | list focus |
-| Last Thread | `riffle.last` | ⌘↓ | | list focus |
+| Next Thread | `fini.next` | | `J` | list has more threads |
+| Previous Thread | `fini.previous` | | `K` | not at the top |
+| Next Message in Thread | `fini.next_message` | | `N` | *reader*, not the last message |
+| Previous Message in Thread | `fini.previous_message` | | `P` | *reader*, not the first message |
+| Open Thread | `fini.open` | | `⏎` | *single*, list focus |
+| Back to List | `fini.back` | | `Esc` | *reader* focus |
+| Next Split | `fini.next_split` | | `Tab` | list focus, in Inbox or Other |
+| Previous Split | `fini.previous_split` | | `⇧Tab` | list focus, in Inbox or Other |
+| Focus Next Pane | `fini.focus_next_pane` | ⌃Tab | | main window |
+| Focus Previous Pane | `fini.focus_previous_pane` | ⌃⇧Tab | | main window |
+| First Thread | `fini.first` | ⌘↑ | | list focus |
+| Last Thread | `fini.last` | ⌘↓ | | list focus |
 
 ## Mailbox
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Sync All Accounts | `riffle.sync_now` | ⇧⌘N | | *online* |
-| Sync Account ▸ *each account* | `riffle.sync_account` † | | | that account is online and authorised |
-| Go Offline / Go Online | `riffle.toggle_offline` † | | | always |
+| Sync All Accounts | `fini.sync_now` | ⇧⌘N | | *online* |
+| Sync Account ▸ *each account* | `fini.sync_account` † | | | that account is online and authorised |
+| Go Offline / Go Online | `fini.toggle_offline` † | | | always |
 | — | | | | |
-| Mark All as Read in View | `riffle.mark_all_read` † | | | the view has unread threads; confirms above the bulk threshold |
-| Mark All in View Done… | `riffle.done_all_in_view` † | | | an inbox view with threads. Always confirms with a count, and **excludes the Critical band**: the dialog has an "Also mark the N Critical threads done" checkbox, off by default (REQ-TRI-27) |
+| Mark All as Read in View | `fini.mark_all_read` † | | | the view has unread threads; confirms above the bulk threshold |
+| Mark All in View Done… | `fini.done_all_in_view` † | | | an inbox view with threads. Always confirms with a count, and **excludes the Critical band**: the dialog has an "Also mark the N Critical threads done" checkbox, off by default (REQ-TRI-27) |
 | — | | | | |
-| New Saved Search… | `riffle.search.save` † | | | a search is active |
-| Edit Saved Searches… | `riffle.search.edit_saved` † | | | 1+ saved searches |
-| Rules… | `riffle.rules` † | | | always; opens Settings › Inbox & Triage › Rules |
+| New Saved Search… | `fini.search.save` † | | | a search is active |
+| Edit Saved Searches… | `fini.search.edit_saved` † | | | 1+ saved searches |
+| Rules… | `fini.rules` † | | | always; opens Settings › Inbox & Triage › Rules |
 | — | | | | |
-| Empty Trash ▸ *each account* | `riffle.empty_trash` † | | | that account's Trash is not empty; confirms |
-| Empty Spam ▸ *each account* | `riffle.empty_spam` † | | | that account's Spam is not empty; confirms |
+| Empty Trash ▸ *each account* | `fini.empty_trash` † | | | that account's Trash is not empty; confirms |
+| Empty Spam ▸ *each account* | `fini.empty_spam` † | | | that account's Spam is not empty; confirms |
 | — | | | | |
-| Account ▸ Re-authenticate… | `riffle.reauth_account` | | `⇧R` | the selected account, or the account whose banner is showing; always enabled (highlighted when auth has expired) |
-| Account ▸ Full Resync… | `riffle.account.resync` † | | | the selected account, *online* |
-| Account ▸ Pause Sync / Resume Sync | `riffle.account.toggle_sync` † | | | the selected account |
-| Account ▸ Revoke Access and Remove… | `riffle.account.remove` † | | | the selected account; destructive, confirms with the account address |
+| Account ▸ Re-authenticate… | `fini.reauth_account` | | `⇧R` | the selected account, or the account whose banner is showing; always enabled (highlighted when auth has expired) |
+| Account ▸ Full Resync… | `fini.account.resync` † | | | the selected account, *online* |
+| Account ▸ Pause Sync / Resume Sync | `fini.account.toggle_sync` † | | | the selected account |
+| Account ▸ Revoke Access and Remove… | `fini.account.remove` † | | | the selected account; destructive, confirms with the account address |
 | — | | | | |
-| Sync Status… | `riffle.sync_status` † | | | always; opens per-account sync details (Gmail history ID or Graph delta age, errors) |
+| Sync Status… | `fini.sync_status` † | | | always; opens per-account sync details (Gmail history ID or Graph delta age, errors) |
 
 ## Message
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Send | `riffle.send` | ⌘⏎ | | *compose*, a recipient and an account selected; never available to MCP. 09's Apple Mail alternate `⇧⌘D` also sends |
-| Send and Done | `riffle.send_and_done` | ⇧⌘⏎ | | as Send, and the draft is a reply |
-| Send Later… | `riffle.send_later` | ⇧⌘L | | hidden until send-later ships (09 marks it Later); *compose* only |
+| Send | `fini.send` | ⌘⏎ | | *compose*, a recipient and an account selected; never available to MCP. 09's Apple Mail alternate `⇧⌘D` also sends |
+| Send and Done | `fini.send_and_done` | ⇧⌘⏎ | | as Send, and the draft is a reply |
+| Send Later… | `fini.send_later` | ⇧⌘L | | hidden until send-later ships (09 marks it Later); *compose* only |
 | — | | | | |
-| Reply | `riffle.reply` | ⌘R | `R` | *single* |
-| Reply All | `riffle.reply_all` | ⇧⌘R | `A` | *single*, and the message has 2+ recipients |
-| Forward | `riffle.forward` | ⇧⌘F | `F` | *single* |
-| Forward as Attachment | `riffle.forward_as_attachment` † | | | *single* |
-| Redirect… | `riffle.redirect` † | | | hidden until CMP supports redirect |
+| Reply | `fini.reply` | ⌘R | `R` | *single* |
+| Reply All | `fini.reply_all` | ⇧⌘R | `A` | *single*, and the message has 2+ recipients |
+| Forward | `fini.forward` | ⇧⌘F | `F` | *single* |
+| Forward as Attachment | `fini.forward_as_attachment` † | | | *single* |
+| Redirect… | `fini.redirect` † | | | hidden until CMP supports redirect |
 | — | | | | |
-| Choose From Address… | `riffle.compose.from` | ⇧⌘M | | *compose* |
-| Show Cc Field | `riffle.compose.cc` | ⇧⌘C | | *compose* |
-| Show Bcc Field | `riffle.compose.bcc` | ⇧⌘B | | *compose* |
+| Choose From Address… | `fini.compose.from` | ⇧⌘M | | *compose* |
+| Show Cc Field | `fini.compose.cc` | ⇧⌘C | | *compose* |
+| Show Bcc Field | `fini.compose.bcc` | ⇧⌘B | | *compose* |
 | — | | | | |
-| Done | `riffle.done` | | `E` | *selection* in an inbox view |
-| Move to Inbox | `riffle.undone` | | `⇧E` | *selection* not in the inbox |
-| Star / Unstar | `riffle.star` | ⌥⌘S | `S` | *selection* |
-| Mark as Read / Mark as Unread | `riffle.toggle_read` | ⇧⌘U | `⇧U` | *selection* |
-| Mute Thread / Unmute Thread | `riffle.mute` | | `⇧M` | *selection* |
-| Snooze… | `riffle.snooze` | | `Z` | hidden until snooze ships |
+| Done | `fini.done` | | `E` | *selection* in an inbox view |
+| Move to Inbox | `fini.undone` | | `⇧E` | *selection* not in the inbox |
+| Star / Unstar | `fini.star` | ⌥⌘S | `S` | *selection* |
+| Mark as Read / Mark as Unread | `fini.toggle_read` | ⇧⌘U | `⇧U` | *selection* |
+| Mute Thread / Unmute Thread | `fini.mute` | | `⇧M` | *selection* |
+| Snooze… | `fini.snooze` | | `Z` | hidden until snooze ships |
 | — | | | | |
-| Label… | `riffle.label` | | `L` | *selection* |
-| Move to… | `riffle.move` | | `V` | *selection* |
-| Classify ▸ Critical | `riffle.classify.critical` | | `⇧C 1` | *selection* (03's Reclassify…) |
-| Classify ▸ Important | `riffle.classify.important` | | `⇧C 2` | *selection* |
-| Classify ▸ Notifications | `riffle.classify.notification` | | `⇧C 3` | *selection* |
-| Classify ▸ Marketing | `riffle.classify.marketing` | | `⇧C 4` | *selection* |
-| Classify ▸ Always for This Sender | `riffle.classify.sender` | | `⇧C S` | *single*; applies the thread's class to the sender's or List-Id's future mail (REQ-TRI-15) |
-| Screener ▸ Allow Sender… | `riffle.screener.allow` | | `Y` | *selection* from a sender waiting in the Screener; asks which class the sender's mail goes to: Important (default), Notifications or Marketing (03) |
-| Screener ▸ Screen Out Sender | `riffle.screener.block` | | `N` | *selection* from a sender waiting in the Screener |
-| Mark as Spam | `riffle.spam` | ⇧⌘J | `!` | *selection* |
-| Move to Trash | `riffle.trash` | ⌘⌫ | `#` | *selection* |
+| Label… | `fini.label` | | `L` | *selection* |
+| Move to… | `fini.move` | | `V` | *selection* |
+| Classify ▸ Critical | `fini.classify.critical` | | `⇧C 1` | *selection* (03's Reclassify…) |
+| Classify ▸ Important | `fini.classify.important` | | `⇧C 2` | *selection* |
+| Classify ▸ Notifications | `fini.classify.notification` | | `⇧C 3` | *selection* |
+| Classify ▸ Marketing | `fini.classify.marketing` | | `⇧C 4` | *selection* |
+| Classify ▸ Always for This Sender | `fini.classify.sender` | | `⇧C S` | *single*; applies the thread's class to the sender's or List-Id's future mail (REQ-TRI-15) |
+| Screener ▸ Allow Sender… | `fini.screener.allow` | | `Y` | *selection* from a sender waiting in the Screener; asks which class the sender's mail goes to: Important (default), Notifications or Marketing (03) |
+| Screener ▸ Screen Out Sender | `fini.screener.block` | | `N` | *selection* from a sender waiting in the Screener |
+| Mark as Spam | `fini.spam` | ⇧⌘J | `!` | *selection* |
+| Move to Trash | `fini.trash` | ⌘⌫ | `#` | *selection* |
 | — | | | | |
-| Unsubscribe… | `riffle.unsubscribe` † | | | *single*, and the message has a `List-Unsubscribe` header |
-| Create Rule from Message… | `riffle.rule_from_message` † | | | *single* |
+| Unsubscribe… | `fini.unsubscribe` † | | | *single*, and the message has a `List-Unsubscribe` header |
+| Create Rule from Message… | `fini.rule_from_message` † | | | *single* |
 | — | | | | |
-| Approve Agent Draft (open in compose) | `riffle.agent_draft.approve` | | `⏎` | an agent draft is selected in Agent Drafts; opens it as a provider draft for human review and send |
-| Edit Agent Draft | `riffle.agent_draft.edit` | | `I` | an agent draft is selected; edits it in place, and it stays in the queue |
-| Discard Agent Draft | `riffle.agent_draft.discard` | | `⌫` / `#` | an agent draft is selected; reports `discarded` (D81) |
-| Reject Agent Draft with Reason… | `riffle.agent_draft.reject` | | `⇧⌫` | an agent draft is selected; asks for a reason (optional text field), then reports the outcome `rejected` with that reason to the authoring agent (D81) |
+| Approve Agent Draft (open in compose) | `fini.agent_draft.approve` | | `⏎` | an agent draft is selected in Agent Drafts; opens it as a provider draft for human review and send |
+| Edit Agent Draft | `fini.agent_draft.edit` | | `I` | an agent draft is selected; edits it in place, and it stays in the queue |
+| Discard Agent Draft | `fini.agent_draft.discard` | | `⌫` / `#` | an agent draft is selected; reports `discarded` (D81) |
+| Reject Agent Draft with Reason… | `fini.agent_draft.reject` | | `⇧⌫` | an agent draft is selected; asks for a reason (optional text field), then reports the outcome `rejected` with that reason to the authoring agent (D81) |
 | — | | | | |
-| Copy Message-ID | `riffle.copy_message_id` | ⌥⇧⌘C | | *single* |
-| Copy Link to Message (Gmail web) | `riffle.copy_gmail_link` | ⌥⌘L | | *single*, Gmail account |
-| Open in Gmail | `riffle.open_in_gmail` | ⌥⌘G | | *single*, Gmail account |
+| Copy Message-ID | `fini.copy_message_id` | ⌥⇧⌘C | | *single* |
+| Copy Link to Message (Gmail web) | `fini.copy_gmail_link` | ⌥⌘L | | *single*, Gmail account |
+| Open in Gmail | `fini.open_in_gmail` | ⌥⌘G | | *single*, Gmail account |
 
 The Done row has no ⌘ shortcut. ⌘⏎ is Send in compose, and binding it to Done elsewhere would make a mis-focused keystroke archive a thread instead of sending a reply. 09 binds Done to `E` only; ⌘E keeps its Cocoa meaning.
 
@@ -266,15 +266,15 @@ Shown between Message and Window, as in Apple Mail (D90). Compose writes Markdow
 
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
-| Bold | `riffle.compose.bold` | ⌘B | | *compose* body |
-| Italic | `riffle.compose.italic` | ⌘I | | *compose* body |
-| Insert Link… | `riffle.compose.link` | ⇧⌘K | | *compose* body |
+| Bold | `fini.compose.bold` | ⌘B | | *compose* body |
+| Italic | `fini.compose.italic` | ⌘I | | *compose* body |
+| Insert Link… | `fini.compose.link` | ⇧⌘K | | *compose* body |
 | — | | | | |
-| Quote Level ▸ Increase | `riffle.compose.quote_increase` † | | | *compose* body; adds `> ` to the selected lines |
-| Quote Level ▸ Decrease | `riffle.compose.quote_decrease` † | | | *compose* body, selected lines start with `>` |
+| Quote Level ▸ Increase | `fini.compose.quote_increase` † | | | *compose* body; adds `> ` to the selected lines |
+| Quote Level ▸ Decrease | `fini.compose.quote_decrease` † | | | *compose* body, selected lines start with `>` |
 | — | | | | |
-| Plain Text Only | `riffle.compose.plain_text` | ⇧⌘T | | *compose*; check-marked when on (REQ-CMP-18) |
-| Show HTML Preview | `riffle.compose.preview` | ⌥⌘P | | *compose* (REQ-CMP-18) |
+| Plain Text Only | `fini.compose.plain_text` | ⇧⌘T | | *compose*; check-marked when on (REQ-CMP-18) |
+| Show HTML Preview | `fini.compose.preview` | ⌥⌘P | | *compose* (REQ-CMP-18) |
 
 ## Window
 
@@ -285,10 +285,10 @@ Shown between Message and Window, as in Apple Mail (D90). Compose writes Markdow
 | Zoom | `system` | | | a window is key |
 | Fill / Centre / Move & Resize ▸ (system, macOS 15) | `system` | system | | a window is key |
 | — | | | | |
-| Message Viewer | `riffle.window.viewer` † | | | always; focuses the frontmost viewer, or opens one (no ⌘0: that is All Accounts) |
-| Agent Activity | `riffle.window.agent_activity` | ⌥⌘A | | always |
-| Agent Drafts Review | `riffle.go_to.agent_drafts` | | `G A` | MCP server enabled |
-| Sync Activity | `riffle.window.sync_activity` | ⌥⌘Y | | always |
+| Message Viewer | `fini.window.viewer` † | | | always; focuses the frontmost viewer, or opens one (no ⌘0: that is All Accounts) |
+| Agent Activity | `fini.window.agent_activity` | ⌥⌘A | | always |
+| Agent Drafts Review | `fini.go_to.agent_drafts` | | `G A` | MCP server enabled |
+| Sync Activity | `fini.window.sync_activity` | ⌥⌘Y | | always |
 | — | | | | |
 | Bring All to Front | `system` | | | always |
 | *open windows list* | `system` | | | |
@@ -298,14 +298,14 @@ Shown between Message and Window, as in Apple Mail (D90). Compose writes Markdow
 | Item | Command | ⌘ shortcut | Key | Enabled when |
 |---|---|---|---|---|
 | Search (system field) | `system` | ⇧⌘/ | | always (09 conflict table: kept) |
-| Riffle Help | `riffle.help` † | | | always |
-| Keyboard Shortcuts | `riffle.shortcuts` | ⌘/ | `?` | always; opens the Keyboard Shortcuts Overlay |
-| Connect an Agent (MCP Guide) | `riffle.help.mcp` † | | | always |
-| What's New in Riffle | `riffle.help.whats_new` † | | | always |
-| Use Riffle with Your Phone | `riffle.help.phone` † | | | always; explains pairing with the Gmail mobile app, Riffle's mobile companion (REQ-USR-20, D125) |
+| Fini Help | `fini.help` † | | | always |
+| Keyboard Shortcuts | `fini.shortcuts` | ⌘/ | `?` | always; opens the Keyboard Shortcuts Overlay |
+| Connect an Agent (MCP Guide) | `fini.help.mcp` † | | | always |
+| What's New in Fini | `fini.help.whats_new` † | | | always |
+| Use Fini with Your Phone | `fini.help.phone` † | | | always; explains pairing with the Gmail mobile app, Fini's mobile companion (REQ-USR-20, D125) |
 | — | | | | |
-| Report an Issue… | `riffle.report_issue` † | | | always; pre-fills app version and OS, never mail content |
-| Export Diagnostics… | `riffle.export_diagnostics` † | | | always; logs with addresses and subjects redacted (SEC) |
+| Report an Issue… | `fini.report_issue` † | | | always; pre-fills app version and OS, never mail content |
+| Export Diagnostics… | `fini.export_diagnostics` † | | | always; logs with addresses and subjects redacted (SEC) |
 
 ## Dock menu
 
@@ -313,13 +313,13 @@ Set with GPUI `cx.set_dock_menu`. The system adds the open-windows list and Opti
 
 | Item | Command | Enabled when |
 |---|---|---|
-| New Message | `riffle.compose` | at least one account |
-| New Viewer Window | `riffle.window.new_viewer` | always |
-| Sync All Accounts | `riffle.sync_now` | *online* |
-| Go Offline / Go Online | `riffle.toggle_offline` † | always |
+| New Message | `fini.compose` | at least one account |
+| New Viewer Window | `fini.window.new_viewer` | always |
+| Sync All Accounts | `fini.sync_now` | *online* |
+| Go Offline / Go Online | `fini.toggle_offline` † | always |
 | Pause Agents / Resume Agents | `agents.toggle_pause` | MCP server enabled |
 | — | | |
-| *one line per account needing attention*, for example "Acme: sign-in expired" (click re-authenticates) | `riffle.reauth_account` | shown only when an account is in an error or auth-expired state |
+| *one line per account needing attention*, for example "Acme: sign-in expired" (click re-authenticates) | `fini.reauth_account` | shown only when an account is in an error or auth-expired state |
 
 The Dock badge (count source set in SET › General) and the menu agree: an account that needs re-auth appears in the Dock menu as well as in the sidebar.
 
@@ -333,36 +333,36 @@ The order follows the design frame Context Menus — Message Row (D150): open fi
 
 | Item | Command | Key | Notes |
 |---|---|---|---|
-| Open | `riffle.open` | `⏎` | *single* only |
-| Open in New Window | `riffle.open_in_window` | `⌥⏎` | *single* only |
+| Open | `fini.open` | `⏎` | *single* only |
+| Open in New Window | `fini.open_in_window` | `⌥⏎` | *single* only |
 | — | | | |
-| Done | `riffle.done` | `E` | label reads "Done (n)" for multi-selection |
-| Star / Unstar | `riffle.star` | `S` | |
-| Mark as Read / Unread | `riffle.toggle_read` | `⇧U` | |
-| Mute | `riffle.mute` | `⇧M` | |
-| Move to ▸ (recent five, then "Other…") | `riffle.move` | `V` | |
-| Label ▸ (recent five labels, then "Other…") | `riffle.label` | `L` | |
+| Done | `fini.done` | `E` | label reads "Done (n)" for multi-selection |
+| Star / Unstar | `fini.star` | `S` | |
+| Mark as Read / Unread | `fini.toggle_read` | `⇧U` | |
+| Mute | `fini.mute` | `⇧M` | |
+| Move to ▸ (recent five, then "Other…") | `fini.move` | `V` | |
+| Label ▸ (recent five labels, then "Other…") | `fini.label` | `L` | |
 | — | | | |
-| Reply / Reply All / Forward | `riffle.reply` / `reply_all` / `forward` | `R` / `A` / `F` | *single* only |
+| Reply / Reply All / Forward | `fini.reply` / `reply_all` / `forward` | `R` / `A` / `F` | *single* only |
 | — | | | |
-| Classify ▸ Critical / Important / Notifications / Marketing | `riffle.classify.*` | `⇧C 1` … `⇧C 4` | |
-| From *sender* ▸ Show All from Sender, Allow Sender…, Screen Out Sender, Create Rule… | `riffle.search` (prefilled), `riffle.screener.allow`, `riffle.screener.block`, `riffle.rule_from_message` † | —, `Y`, `N`, — | Allow and Screen Out only when the sender waits in the Screener |
-| Show Metadata | `riffle.view.metadata` | `H` | *single* |
-| Copy Message Link | `riffle.copy_gmail_link` | `⌥⌘L` | *single* |
-| Copy Message-ID | `riffle.copy_message_id` | | *single* |
-| Copy Sender Address | `riffle.copy_sender` † | | |
+| Classify ▸ Critical / Important / Notifications / Marketing | `fini.classify.*` | `⇧C 1` … `⇧C 4` | |
+| From *sender* ▸ Show All from Sender, Allow Sender…, Screen Out Sender, Create Rule… | `fini.search` (prefilled), `fini.screener.allow`, `fini.screener.block`, `fini.rule_from_message` † | —, `Y`, `N`, — | Allow and Screen Out only when the sender waits in the Screener |
+| Show Metadata | `fini.view.metadata` | `H` | *single* |
+| Copy Message Link | `fini.copy_gmail_link` | `⌥⌘L` | *single* |
+| Copy Message-ID | `fini.copy_message_id` | | *single* |
+| Copy Sender Address | `fini.copy_sender` † | | |
 | — | | | |
-| Mark as Spam | `riffle.spam` | `!` | |
-| Move to Trash | `riffle.trash` | `#` | destructive, last |
+| Mark as Spam | `fini.spam` | `!` | |
+| Move to Trash | `fini.trash` | `#` | destructive, last |
 
 ### Agent draft row (Agent Drafts)
 
 | Item | Command | Key | Notes |
 |---|---|---|---|
-| Approve (open in compose) | `riffle.agent_draft.approve` | `⏎` | opens the draft for human review and send |
-| Edit | `riffle.agent_draft.edit` | `I` | edits in place; stays in the queue |
-| Reject with Reason… | `riffle.agent_draft.reject` | `⇧⌫` | asks for an optional reason; reports `rejected` (D81) |
-| Discard | `riffle.agent_draft.discard` | `⌫` / `#` | reports `discarded` |
+| Approve (open in compose) | `fini.agent_draft.approve` | `⏎` | opens the draft for human review and send |
+| Edit | `fini.agent_draft.edit` | `I` | edits in place; stays in the queue |
+| Reject with Reason… | `fini.agent_draft.reject` | `⇧⌫` | asks for an optional reason; reports `rejected` (D81) |
+| Discard | `fini.agent_draft.discard` | `⌫` / `#` | reports `discarded` |
 
 ### Attachment (reader chip or attachment library)
 
@@ -386,7 +386,7 @@ The order follows the design frame Context Menus — Message Row (D150): open fi
 
 | Item | Notes |
 |---|---|
-| Show Only This Account | the same as ⌘1–⌘9 (`riffle.account.n` at the account's position) |
+| Show Only This Account | the same as ⌘1–⌘9 (`fini.account.n` at the account's position) |
 | Sync Now | |
 | Pause Sync / Resume Sync | |
 | — | |
@@ -419,15 +419,15 @@ These items change their title or check state at run time:
 | Edit › Spelling ▸ Check Spelling While Typing, Format › Plain Text Only | check | the setting or the draft |
 | Go › Account ▸, Mailbox › Sync Account ▸, Empty Trash ▸, Empty Spam ▸, Dock account lines | items | accounts added, removed, reordered or changing health |
 
-How: GPUI builds NSMenu from `cx.set_menus`, and its `MenuItem` carries a name and an action but no checked state. Riffle therefore:
+How: GPUI builds NSMenu from `cx.set_menus`, and its `MenuItem` carries a name and an action but no checked state. Fini therefore:
 
 1. **Rebuilds** the menus with `cx.set_menus` whenever any driver in the table changes, coalesced to at most one rebuild per frame. Titles are part of each rebuild. Menus are small, so this is cheap.
-2. **Draws checks** through `riffle-platform`: right after each rebuild it walks `NSApp.mainMenu`, finds the items whose action is a radio or check command, and sets `NSMenuItem.state` to on or off. On Windows, where GPUI draws the `≡` menu itself, Riffle's menu renderer draws the check mark.
+2. **Draws checks** through `fini-platform`: right after each rebuild it walks `NSApp.mainMenu`, finds the items whose action is a radio or check command, and sets `NSMenuItem.state` to on or off. On Windows, where GPUI draws the `≡` menu itself, Fini's menu renderer draws the check mark.
 3. **Falls back** if the walk cannot find an item (for example after a GPUI change): the radio item's title carries a leading "✓ ", so the state is still visible. A test (REQ-MNU-18) fails if the fallback is ever used in CI.
 
 ## Windows mapping
 
-Windows has no global menu bar. Zed's Windows build sets the pattern Riffle follows.
+Windows has no global menu bar. Zed's Windows build sets the pattern Fini follows.
 
 - **Menu button.** A `≡` button at the left of the 44 pt titlebar band opens the same menu tree as a drop-down: File, Edit, View, Go, Mailbox, Message, Format, Window and Help, with the App menu's items folded in. Pressing and releasing `Alt` alone opens it, and each top-level menu has an underlined access key (`Alt+F` File, `Alt+E` Edit, `Alt+V` View, `Alt+G` Go, `Alt+B` Mailbox, `Alt+M` Message, `Alt+O` Format, `Alt+W` Window, `Alt+H` Help). 09 reserves every `Alt+letter` for menu access keys, so none of these clashes with a binding. `F10` is not used: 09 lists it as never bound.
 - **Modifier translation.** No Windows default uses `Ctrl+Win` or `Ctrl+Alt`; every `⌃⌘` and `⌥⌘` binding has an explicit Windows key in KEY's table. The rule for the rest is 09's: `Cmd` → `Ctrl`, `Opt` → `Alt`, `Shift` → `Shift`; single keys and chords are unchanged.
@@ -448,7 +448,7 @@ Windows has no global menu bar. Zed's Windows build sets the pattern Riffle foll
 | ⌘[ / ⌘] Back / Forward | Alt+← / Alt+→ | browser convention |
 | ⌘↑ / ⌘↓ First / Last Thread | Ctrl+Home / Ctrl+End | Windows convention |
 | ⌘H Hide, ⌥⌘H Hide Others, ⌘M Minimize | not present / system | no Windows equivalent |
-| ⇧⌘P Page Setup… | none | Kept macOS system shortcut only; `Ctrl+Shift+P` is `riffle.compose.preview` |
+| ⇧⌘P Page Setup… | none | Kept macOS system shortcut only; `Ctrl+Shift+P` is `fini.compose.preview` |
 
 - **Item moves:**
   - About moves to Help.
@@ -481,26 +481,26 @@ Every ⌘ shortcut, single key and chord in this file is a binding in 09's table
 | Menu model | Every menu item is a GPUI `Action` shared with palette, keymap and footer | Separately defined NSMenu items (they drift from the keymap, and a rebound key would show stale in menus) |
 | Single keys in menus | Drawn only when the item has no ⌘ shortcut; never registered as key equivalents; dispatched by GPUI keymap contexts | Registered as NSMenuItem key equivalents (AppKit would fire them while typing, so typing "e" in a reply would archive the thread) |
 | Done and ⌘⏎ | No ⌘ shortcut for Done; ⌘⏎ is Send only | ⌘⏎ for Done outside compose (one misplaced focus sends or archives the wrong thing) |
-| Menu set and order | Riffle, File, Edit, View, Go, Mailbox, Message, Format, Window, Help: Apple Mail's order with Go added after View (D90) | The brief's nine menus with no Format (compose formatting commands would have no menu); Format after Mailbox with Mailbox after Message (Format would not sit next to Message, where Apple Mail puts it) |
-| Edit menu text features | Only what Riffle implements: Check Spelling While Typing; AppKit's auto-added Dictation and Emoji items suppressed | Listing AppKit's Spelling, Substitutions, Transformations, Speech and AutoFill submenus (GPUI has no NSTextView, so they would be dead items) |
+| Menu set and order | Fini, File, Edit, View, Go, Mailbox, Message, Format, Window, Help: Apple Mail's order with Go added after View (D90) | The brief's nine menus with no Format (compose formatting commands would have no menu); Format after Mailbox with Mailbox after Message (Format would not sit next to Message, where Apple Mail puts it) |
+| Edit menu text features | Only what Fini implements: Check Spelling While Typing; AppKit's auto-added Dictation and Emoji items suppressed | Listing AppKit's Spelling, Substitutions, Transformations, Speech and AutoFill submenus (GPUI has no NSTextView, so they would be dead items) |
 | Views in Go | 03's views and names (D36) | Critical and Feed views (03 rejects a Critical tab; Feed is 03's Marketing) |
 | Go shortcuts | `⌘0` all accounts, `⌘1`–`⌘9` accounts; views by `G` chords (D23, D74) | `⌘1`–`⌘9` for views (Apple Mail's favourites), because D23 fixed accounts on them; `⌃1`–`⌃9`, because they switch Spaces |
 | Shortcut overlay grouping | REQ-KEY-14's categories (09) | Grouped by the menus (09 owns the overlay) |
 | Unshipped features | Hidden | Disabled with "coming soon" (the menu promises what is not there, against *calm*) |
 | Windows menus | `≡` drop-down plus command palette, every shortcut from 09's Windows column | Classic Win32 menu bar (looks dated next to a custom titlebar); a separate 11 exception table (it contradicted 09) |
-| Dynamic state | Rebuild per change plus check marks set through `riffle-platform` | Static titles ("Toggle Sidebar"), which lose the Mac convention of naming the next action |
+| Dynamic state | Rebuild per change plus check marks set through `fini-platform` | Static titles ("Toggle Sidebar"), which lose the Mac convention of naming the next action |
 
 ## Limitations and how they are overcome
 
-- **GPUI menus are a thin wrapper over NSMenu with no checked state.** Titles and items that depend on state need rebuilding, and radio items need checks. Overcome: see Dynamic menu state (rebuild per change, checks set through `riffle-platform`, a visible fallback).
+- **GPUI menus are a thin wrapper over NSMenu with no checked state.** Titles and items that depend on state need rebuilding, and radio items need checks. Overcome: see Dynamic menu state (rebuild per change, checks set through `fini-platform`, a visible fallback).
 - **No alternate (⌥) items.** NSMenuItem's `isAlternate` is not exposed by GPUI. Overcome: Close All, Minimize All and Quit and Keep Windows are ordinary items listed below their primary item, with 09's shortcuts.
-- **No AppKit text system.** Spelling, substitutions and the rest of AppKit's text submenus are not free in GPUI. Overcome: only spelling is offered, through `riffle-platform`'s `NSSpellChecker` / `ISpellChecker` trait, and AppKit's auto-added items are suppressed.
+- **No AppKit text system.** Spelling, substitutions and the rest of AppKit's text submenus are not free in GPUI. Overcome: only spelling is offered, through `fini-platform`'s `NSSpellChecker` / `ISpellChecker` trait, and AppKit's auto-added items are suppressed.
 - **A shortcut collision with another app** (a global hotkey from a utility) cannot be detected for every user. Overcome: 09 keeps a checked list of macOS-reserved combinations, Settings › Keyboard flags user bindings that hit them, and every action remains reachable from the palette.
 - **Chords (`G I`) cannot be drawn by NSMenu as key equivalents.** Overcome: the chord is drawn as hint text on the item when it has no ⌘ shortcut, and chords appear in the footer, the palette and the Keyboard Shortcuts Overlay.
 
 ## Requirements
 
-- **REQ-MNU-01** The macOS menu bar contains exactly these top-level menus in order: Riffle, File, Edit, View, Go, Mailbox, Message, Format, Window, Help.
+- **REQ-MNU-01** The macOS menu bar contains exactly these top-level menus in order: Fini, File, Edit, View, Go, Mailbox, Message, Format, Window, Help.
   Acceptance: Reading `NSApp.mainMenu` through the accessibility API returns those ten titles in that order.
 - **REQ-MNU-02** Every menu item in this file's tables is present and bound to the named command, and its ⌘ shortcut is exactly the modifier binding 09's active keymap resolves for that command (or 09's "Kept" system shortcut); an item whose command has no modifier binding in 09 shows none.
   Acceptance: An integration test enumerates the menu tree and, for every item, compares its key equivalent with the keymap's resolved binding for its command; it finds zero differences, and every item's command appears in the palette with the same shortcut.
@@ -538,7 +538,7 @@ Every ⌘ shortcut, single key and chord in this file is a binding in 09's table
   Acceptance: After View › Reader › Below, reopening View › Reader shows the check on Below and not on Right; after pressing `S` on an unstarred thread, Edit shows "Undo Star" and Message shows "Unstar"; in CI the "✓ " title fallback is never used.
 - **REQ-MNU-19** Single-key and chord bindings are never registered as NSMenuItem key equivalents; a menu item whose command has only a single-key binding draws that key as a hint, and the hint follows the live keymap.
   Acceptance: Rebinding Done from `E` to `D` in `keymap.json` makes Message › Done draw "D" within 1 s, and reading the item through the accessibility API shows an empty key equivalent.
-- **REQ-MNU-20** Edit › Spelling (Show Spelling and Grammar, Check Document Now, Check Spelling While Typing) runs through `riffle-platform`'s spell-check trait, and the Edit menu contains no AppKit text-system submenu Riffle does not implement.
+- **REQ-MNU-20** Edit › Spelling (Show Spelling and Grammar, Check Document Now, Check Spelling While Typing) runs through `fini-platform`'s spell-check trait, and the Edit menu contains no AppKit text-system submenu Fini does not implement.
   Acceptance: With the item checked, typing "teh" in a compose body draws a dotted underline under it and its context menu offers "the"; reading the Edit menu shows no Substitutions, Transformations, Speech, AutoFill, Start Dictation or Emoji & Symbols item.
 - **REQ-MNU-21** Mark All in View Done excludes the Critical band unless the user ticks "Also mark the N Critical threads done" in its confirmation.
   Acceptance: In Inbox with 3 critical and 10 important threads, confirming with the box unticked clears the 10 and leaves the 3; ticking it clears all 13.
@@ -553,19 +553,19 @@ Every ⌘ shortcut, single key and chord in this file is a binding in 09's table
 
 | Command | Menu |
 |---|---|
-| `riffle.go_to.screened_out` | Go › Screened Out. 03 lists Screened Out as a view; REQ-TRI-44's list does not include it, so no chord is required, but 09 may add one |
-| `riffle.view.reader_position`, `riffle.view.density`, `riffle.view.theme` | View (radio submenus) |
-| `riffle.compose.spellcheck_toggle`, `riffle.compose.quote_increase`, `riffle.compose.quote_decrease` | Edit › Spelling, Format › Quote Level |
-| `riffle.window.viewer` | Window › Message Viewer |
-| `riffle.forward_as_attachment`, `riffle.redirect`, `riffle.unsubscribe`, `riffle.rule_from_message`, `riffle.copy_sender` | Message, message row |
-| `riffle.about`, `riffle.check_updates`, `riffle.settings.accounts`, `riffle.make_default_mail_app`, `riffle.account.add`, `riffle.sync_account`, `riffle.toggle_offline`, `riffle.mark_all_read`, `riffle.done_all_in_view`, `riffle.search.save`, `riffle.search.edit_saved`, `riffle.rules`, `riffle.empty_trash`, `riffle.empty_spam`, `riffle.account.resync`, `riffle.account.toggle_sync`, `riffle.account.remove`, `riffle.sync_status`, `riffle.help`, `riffle.help.mcp`, `riffle.help.whats_new`, `riffle.help.phone`, `riffle.report_issue`, `riffle.export_diagnostics` | App, File, Mailbox, Help |
+| `fini.go_to.screened_out` | Go › Screened Out. 03 lists Screened Out as a view; REQ-TRI-44's list does not include it, so no chord is required, but 09 may add one |
+| `fini.view.reader_position`, `fini.view.density`, `fini.view.theme` | View (radio submenus) |
+| `fini.compose.spellcheck_toggle`, `fini.compose.quote_increase`, `fini.compose.quote_decrease` | Edit › Spelling, Format › Quote Level |
+| `fini.window.viewer` | Window › Message Viewer |
+| `fini.forward_as_attachment`, `fini.redirect`, `fini.unsubscribe`, `fini.rule_from_message`, `fini.copy_sender` | Message, message row |
+| `fini.about`, `fini.check_updates`, `fini.settings.accounts`, `fini.make_default_mail_app`, `fini.account.add`, `fini.sync_account`, `fini.toggle_offline`, `fini.mark_all_read`, `fini.done_all_in_view`, `fini.search.save`, `fini.search.edit_saved`, `fini.rules`, `fini.empty_trash`, `fini.empty_spam`, `fini.account.resync`, `fini.account.toggle_sync`, `fini.account.remove`, `fini.sync_status`, `fini.help`, `fini.help.mcp`, `fini.help.whats_new`, `fini.help.phone`, `fini.report_issue`, `fini.export_diagnostics` | App, File, Mailbox, Help |
 
 **For other files.**
 
 | File | What 11 needs |
 |---|---|
 | 14 | REQ-PLT-04's Acceptance expects rebinding Done to `D` to change the menu item's key equivalent to `D`. Under 11's rule single keys are never key equivalents; change it to assert the drawn hint changes and no key equivalent is registered (as REQ-MNU-19), or to use a ⌘ binding such as Reply → `⌥⌘R`. |
-| 14 | The `riffle-platform` spell-check trait (`NSSpellChecker`, `ISpellChecker`, the spelling panel), the menu check-state walk, and suppression of AppKit's Dictation and Emoji Edit items. |
+| 14 | The `fini-platform` spell-check trait (`NSSpellChecker`, `ISpellChecker`, the spelling panel), the menu check-state walk, and suppression of AppKit's Dictation and Emoji Edit items. |
 | 02 | REQ-PRV-27 uses `G 1`–`G 9`; 09's "Changes other files must make" gives the exact edit to `Cmd-1`–`Cmd-9`. |
 
 ## References

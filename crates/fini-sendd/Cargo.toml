@@ -1,0 +1,36 @@
+[package]
+name = "fini-sendd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Gmail send-later helper (D33, D85): the executable of FiniSendHelper.app. Links fini-send, never fini-mcp."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "fini-sendd"
+path = "src/main.rs"
+
+[dependencies]
+fini-core = { path = "../fini-core" }
+fini-send = { path = "../fini-send" }
+fini-platform = { path = "../fini-platform" }
+fini-store = { path = "../fini-store" }
+# Access-token refresh only (fini-gmail has no send code, D32); never reachable from fini-mcp.
+fini-gmail = { path = "../fini-gmail" }
+tokio = { version = "1", features = ["rt", "sync", "time", "net"] }
+tracing = "0.1"
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+fini-gmail = { path = "../fini-gmail", features = ["test-support"] }
+fini-core = { path = "../fini-core", features = ["test-support"] }
+fini-send = { path = "../fini-send", features = ["test-support"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "macros"] }

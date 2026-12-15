@@ -8,17 +8,17 @@ View and class names in this file are 03's: Inbox (the Critical band, then Impor
 
 Patrick said Superhuman had "good settings". In practice that means few settings, each with a sensible default, and nothing you must configure before the app is useful. Mimestream is the model for how a Gmail client's settings look on a Mac: a fixed-width window, a toolbar of panes with icons, and changes that apply instantly with no Save button.
 
-Riffle adds two things a developer wants:
+Fini adds two things a developer wants:
 
 - **A settings file.** Every control is backed by a key in `settings.json` (Allele's pattern), so settings can be versioned, diffed and edited by an agent or by hand.
 - **Visibly safe defaults** for agents and privacy: MCP off, remote images blocked, client workspaces excluded from agents.
 
 ### The window
 
-- Opened by `riffle.settings` (`Cmd-,` in 09; Riffle › Settings…). It is a single window: opening it again focuses the existing one.
+- Opened by `fini.settings` (`Cmd-,` in 09; Fini › Settings…). It is a single window: opening it again focuses the existing one.
 - 680 pt fixed width, with the height fitted to the pane. A toolbar row holds the ten pane icons with labels. The last pane is remembered.
 - A search field at the top of the window (focused when Settings opens) filters controls across all panes and highlights matches, as macOS System Settings does.
-- Changes apply immediately and are written to `~/Library/Application Support/Riffle/settings.json` (Windows: `%APPDATA%\Riffle\settings.json`).
+- Changes apply immediately and are written to `~/Library/Application Support/Fini/settings.json` (Windows: `%APPDATA%\Fini\settings.json`).
 - A **Restore Defaults** button at the bottom of each pane resets that pane only.
 - The look follows the design frame settings-signatures-and-compose (D146). The title row has the pane name centred and the search at the right. Below it are icon tabs, then hairline rows with segmented, pop-up and switch controls. Restore Defaults is a quiet text button.
 - The other panes follow their frames (D147). Radio choices are pop-ups, and long tables (views, per-account checklists, keywords) collapse to one line that opens them. The shortcut table spans the pane, and account details use the same rows and switches.
@@ -49,13 +49,13 @@ Settings keys use dotted paths (`inbox.done_action`). Each table below lists the
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Default mail app | Info + Button "Make Default" | Info shows the current handler | `mailto:` registration; Button hidden when Riffle is already the default |
+| Default mail app | Info + Button "Make Default" | Info shows the current handler | `mailto:` registration; Button hidden when Fini is already the default |
 | Open at login | Toggle | off | `general.open_at_login` (SMAppService on macOS, Run key on Windows) |
 | Keep running when the last window closes | Toggle | on | `general.keep_running`; sync and MCP keep working; Dock icon stays (D25) |
-| Show in menu bar | Toggle | on while Keep running is on; off and disabled otherwise | `general.menu_bar_extra`; the menu bar extra of REQ-PLT-09 (counts, agent activity, Pause agents, Open Riffle, Quit) |
+| Show in menu bar | Toggle | on while Keep running is on; off and disabled otherwise | `general.menu_bar_extra`; the menu bar extra of REQ-PLT-09 (counts, agent activity, Pause agents, Open Fini, Quit) |
 | Restore windows at launch | Toggle | on | `general.restore_windows` |
 | Dock badge shows | Popup: Critical only / Critical + Important unread / All inbox unread / Nothing | Critical + Important unread | `general.badge` |
-| Check for new mail | Popup: Every 30 s / 60 s / 2 min / 5 min / Manually | Every 30 s | `general.sync_interval_secs` = 30. Gmail `history.list` and Graph `delta` are polled at this interval **whether the window is shown, hidden or closed**; Riffle never slows down when hidden, because that is when a Critical banner matters. Help text under 2 min, 5 min and Manually: "Critical notifications can be delayed by up to this interval." |
+| Check for new mail | Popup: Every 30 s / 60 s / 2 min / 5 min / Manually | Every 30 s | `general.sync_interval_secs` = 30. Gmail `history.list` and Graph `delta` are polled at this interval **whether the window is shown, hidden or closed**; Fini never slows down when hidden, because that is when a Critical banner matters. Help text under 2 min, 5 min and Manually: "Critical notifications can be delayed by up to this interval." |
 | Keep message bodies offline for | Popup: 30 days / 90 days / 1 year / All mail | 90 days | `general.body_cache_days` = 90 |
 | Download attachments automatically up to | Popup: Never / 5 MB / 10 MB / 25 MB / Always | 10 MB | `general.attachment_autodownload_mb` = 10 |
 | Attachment cache size | Popup: 1 GB / 2 GB / 5 GB / 10 GB / 20 GB / No limit | 5 GB | `general.attachment_cache_gb` = 5; least-recently-used eviction, pinned files never evicted (REQ-ATT-03) |
@@ -66,7 +66,7 @@ Settings keys use dotted paths (`inbox.done_action`). Each table below lists the
 
 ### 2. Accounts
 
-The left column is a Table of accounts (colour dot, short label, address, status) in **account position** order. Dragging a row changes the position (`accounts[]` array order), which sets the sidebar order, the account switcher order, the `riffle.account.n` shortcuts (`Cmd-1`…`Cmd-9` in 09), and the default From for a new message (position 1) (REQ-PRV-26, REQ-PRV-27). The **+** button opens the `Onboarding — Add Account` provider picker; the **−** button triggers Revoke Access and Remove. The right column edits the selected account.
+The left column is a Table of accounts (colour dot, short label, address, status) in **account position** order. Dragging a row changes the position (`accounts[]` array order), which sets the sidebar order, the account switcher order, the `fini.account.n` shortcuts (`Cmd-1`…`Cmd-9` in 09), and the default From for a new message (position 1) (REQ-PRV-26, REQ-PRV-27). The **+** button opens the `Onboarding — Add Account` provider picker; the **−** button triggers Revoke Access and Remove. The right column edits the selected account.
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
@@ -91,7 +91,7 @@ The left column is a Table of accounts (colour dot, short label, address, status
 |---|---|---|---|
 | Views in the sidebar | Table of checkboxes, in 03's order (not reorderable, because 03 fixes the order): Inbox, Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed (when shipped), Muted, Screened Out. Inbox cannot be unticked | all on | `inbox.views`; 12 lists 03's views and defines none (D36) |
 | View at launch | Popup (ticked views) | Inbox | `inbox.launch_view` = `inbox` (REQ-TRI-01) |
-| Done does | Radio: "Archive (remove from Inbox)" / "Add the riffle/done label, keep in Inbox" | Archive | `inbox.done_action` = `archive` (VISION decision, awaiting Patrick's confirmation; see `decisions.md`) |
+| Done does | Radio: "Archive (remove from Inbox)" / "Add the fini/done label, keep in Inbox" | Archive | `inbox.done_action` = `archive` (VISION decision, awaiting Patrick's confirmation; see `decisions.md`) |
 | After Done, show | Popup: Next older thread / Next newer thread / Back to list | Next older thread | `inbox.after_done` |
 | Undo history | Stepper 50–500 | 50 actions | `inbox.undo_depth`; the minimum is REQ-TRI-25's 50 |
 | Undo toast stays for | Popup: 5 s / 8 s / 10 s | 5 s | `inbox.undo_toast_secs`; the minimum is REQ-TRI-26's five seconds |
@@ -113,9 +113,9 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
 | Enable MCP server | Toggle (top-level switch) | **off** | `mcp.enabled` |
-| Local socket and stdio | Info | "Unix socket `~/Library/Application Support/Riffle/mcp.sock`, mode 0600 · stdio (launched by the client)" | 15's always-available local transports while the server is on |
-| Loopback HTTP | Toggle | **off** | `mcp.http.enabled` (REQ-AGT-04, 15). Binds `127.0.0.1` only. Help text next to it: "Cloud-hosted agents such as ChatGPT cannot connect to Riffle in v1. Run your agent locally over stdio or the socket." |
-| HTTP port | Text (1024–65535) | empty until first enabled; Riffle then picks a free port and keeps it | `mcp.http.port`; shown only while Loopback HTTP is on |
+| Local socket and stdio | Info | "Unix socket `~/Library/Application Support/Fini/mcp.sock`, mode 0600 · stdio (launched by the client)" | 15's always-available local transports while the server is on |
+| Loopback HTTP | Toggle | **off** | `mcp.http.enabled` (REQ-AGT-04, 15). Binds `127.0.0.1` only. Help text next to it: "Cloud-hosted agents such as ChatGPT cannot connect to Fini in v1. Run your agent locally over stdio or the socket." |
+| HTTP port | Text (1024–65535) | empty until first enabled; Fini then picks a free port and keeps it | `mcp.http.port`; shown only while Loopback HTTP is on |
 
 **Clients** (REQ-AGT-05, REQ-AGT-06)
 
@@ -161,14 +161,14 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Shortcut preset | Popup: Riffle / Superhuman | Riffle | `keyboard.preset` = `riffle` \| `superhuman` (09's key name and its two presets, D20) |
+| Shortcut preset | Popup: Fini / Superhuman | Fini | `keyboard.preset` = `fini` \| `superhuman` (09's key name and its two presets, D20) |
 | Single-key shortcuts | Toggle | on | `keyboard.single_keys`; off leaves only ⌘ shortcuts |
 | Chord timeout (`G` then `I`) | Slider 1000–2500 ms, 100 ms steps | 1500 ms | `keyboard.chord_timeout_ms` (09's 1,500 ms chord window for `G` and `Shift-C`; 09 D6 rejects 1000 ms as the default, and the range keeps 1000 ms as the shortest choice) |
-| Show shortcut bar | Toggle | on | `view.footer` (mirrors View › Show Shortcut Bar, command `riffle.view.shortcut_bar`, key per 09) |
+| Show shortcut bar | Toggle | on | `view.footer` (mirrors View › Show Shortcut Bar, command `fini.view.shortcut_bar`, key per 09) |
 | Show shortcuts in tooltips | Toggle | on | `keyboard.tooltips` |
 | Shortcuts | Table with search: command, binding, conflict marker; click a binding to record a new one | the preset's map | saved to `keymap.json` as overrides only |
 | Conflicts | Info row per conflict | none | warns on duplicates and macOS-reserved combinations (KEY list) |
-| Global shortcut for New Message | Recorder | none | `keyboard.global_compose`; works when Riffle is in the background |
+| Global shortcut for New Message | Recorder | none | `keyboard.global_compose`; works when Fini is in the background |
 | Open keymap.json | Button | | opens it in the external editor |
 | Restore Preset Shortcuts | Button | | clears the overrides |
 
@@ -177,7 +177,7 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
 | Theme | Segmented: System / Light / Dark | System | `appearance.theme` |
-| Accent colour | Swatches: Riffle Blue, Indigo, Purple, Pink, Teal, Green, Sky, Graphite (13's eight sets) + "Follow system" | Riffle Blue | `appearance.accent` |
+| Accent colour | Swatches: Fini Blue, Indigo, Purple, Pink, Teal, Green, Sky, Graphite (13's eight sets) + "Follow system" | Fini Blue | `appearance.accent` |
 | Density | Segmented: Compact / Comfortable / Roomy | Comfortable | `appearance.density` |
 | Text size | Slider 11–18 pt | 13 pt | `appearance.font_size`; scales type and row heights together (13) |
 | Reader font | Popup: System / Serif (New York) | System | `appearance.reader_font` |
@@ -190,7 +190,7 @@ Built from 08's model (clients made by a human, 08's nine scope names, per-clien
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
 | Compose format | Segmented: Markdown / Plain text | Markdown | `compose.format` (VISION: Markdown converted to HTML) |
-| Signatures | Table: one row per send-as address, Source popup (Gmail signature / Riffle signature / None), editor for Riffle signatures | Gmail signature for every alias | `compose.signatures[]`; Gmail signatures are fetched from `users.settings.sendAs` and refreshed on each sync |
+| Signatures | Table: one row per send-as address, Source popup (Gmail signature / Fini signature / None), editor for Fini signatures | Gmail signature for every alias | `compose.signatures[]`; Gmail signatures are fetched from `users.settings.sendAs` and refreshed on each sync |
 | Signature position in replies | Segmented: Above quoted text / Below quoted text | Above quoted text | `compose.signature_position` |
 | Undo send delay | Popup: Off / 5 s / 10 s / 20 s / 30 s | 10 s | `compose.undo_send_secs` = 10 |
 | Default reply | Segmented: Reply / Reply All | Reply | `compose.default_reply` |
@@ -209,7 +209,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Allow notifications | Info (OS permission state: Allowed / Denied / Not asked) + "Open System Settings" Button | Not asked until the first account is added | `notify.enabled` = true. **When the prompt appears:** once, right after the first account finishes connecting, because Critical banners are on by default. A short sheet explains "Riffle notifies you of Critical mail" and then triggers the OS prompt. It is never shown at first launch with no accounts |
+| Allow notifications | Info (OS permission state: Allowed / Denied / Not asked) + "Open System Settings" Button | Not asked until the first account is added | `notify.enabled` = true. **When the prompt appears:** once, right after the first account finishes connecting, because Critical banners are on by default. A short sheet explains "Fini notifies you of Critical mail" and then triggers the OS prompt. It is never shown at first launch with no accounts |
 | Critical | Popup: Banner + sound / Banner / Badge only / None | Banner + sound | `notify.critical`; marked Time Sensitive when the entitlement is present |
 | Important | Popup: same options | Banner | `notify.important` (D37) |
 | Notifications | Popup: same options | None | `notify.notifications` |
@@ -228,19 +228,19 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
 | Remote content in messages | Radio: Block / Always load | Block | `privacy.remote_content` |
-| Also load for people I have written to | Toggle per account | off | `accounts[].remote_content_sent_to`; 04's per-account allow. "People I have written to" means addresses in that account's Sent mail; Riffle has no contacts source and requests no contacts scope |
+| Also load for people I have written to | Toggle per account | off | `accounts[].remote_content_sent_to`; 04's per-account allow. "People I have written to" means addresses in that account's Sent mail; Fini has no contacts source and requests no contacts scope |
 | Remote content exceptions | Table: type (Sender / Domain), value, account, date added, remove button (−) | empty | `privacy.remote_content_exceptions[]`; filled by the reader banner's "Always from this sender / domain" (REQ-RDR-11), and each row is revocable here (REQ-SEC-09) |
 | Block tracking pixels | Toggle | on (locked on while remote content is blocked) | `privacy.block_trackers` |
 | Show authentication warnings (SPF, DKIM, DMARC failures) | Toggle | on | `privacy.auth_warnings` |
 | Warn about lookalike sender domains | Toggle | on | `privacy.lookalike_warnings` |
 | Show the real address when link text differs | Toggle | on | `privacy.link_reveal` |
 | Confirm before opening mismatched links | Toggle | on | `privacy.link_confirm` |
-| Ask when a message requests a read receipt | Toggle | off | `privacy.read_receipt_prompt` (REQ-SEC-11). Off: the request is ignored. On: an inline prompt offers to send one. Riffle never sends a receipt automatically |
+| Ask when a message requests a read receipt | Toggle | off | `privacy.read_receipt_prompt` (REQ-SEC-11). Off: the request is ignored. On: an inline prompt offers to send one. Fini never sends a receipt automatically |
 | Encrypt local mail cache | Info | "On: key stored in Keychain" | always on (SEC); shown for assurance, not configurable |
-| Lock Riffle after inactivity | Popup: Never / 5 min / 15 min / 1 hour | Never | `privacy.lock_after` |
+| Lock Fini after inactivity | Popup: Never / 5 min / 15 min / 1 hour | Never | `privacy.lock_after` |
 | Unlock with Touch ID | Toggle | off; enabled when Lock is set | `privacy.touch_id` |
 | Send crash reports | Toggle | **off** | `privacy.crash_reports` = false (REQ-SEC-27: opt-in); reports never include subjects, addresses, bodies or tokens |
-| Usage analytics | Info | "Riffle collects no usage analytics." | no setting, because nothing is collected |
+| Usage analytics | Info | "Fini collects no usage analytics." | no setting, because nothing is collected |
 | Clear local cache… | Button | | deletes cached bodies and attachments; accounts stay signed in |
 | Export my data… | Button | | settings, rules, keymap, audit log and agent drafts as a zip |
 
@@ -248,7 +248,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Data folder | Path (Info + "Show in Finder") | `~/Library/Application Support/Riffle` | moving it requires a relaunch |
+| Data folder | Path (Info + "Show in Finder") | `~/Library/Application Support/Fini` | moving it requires a relaunch |
 | Settings file | Info + "Open in Editor" Button | `settings.json` path | edits are picked up live |
 | Log level | Popup: Error / Warning / Info / Debug | Info | `advanced.log_level`; Debug auto-reverts after 24 h |
 | Open Logs Folder | Button | | |
@@ -270,8 +270,8 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 | Apply model | Instant apply, no Save button | OK/Cancel (not a Mac convention for settings) |
 | Storage | `settings.json`, readable and watched for edits | Opaque `NSUserDefaults` plist (not diffable, awkward for agents to read, and different on Windows) |
 | MCP default | Off, read-only scope once on | On by default (an agent surface must be an explicit choice); write scopes on by default (violates least privilege) |
-| Remote images | Blocked by default | Load by default (tracking pixels; Apple Mail's Privacy Protection proxies images, but Riffle has no server to proxy through) |
-| Signatures | Gmail signatures by default | Riffle-only signatures (this is exactly the Apple Mail complaint in GOAL-BRIEF) |
+| Remote images | Blocked by default | Load by default (tracking pixels; Apple Mail's Privacy Protection proxies images, but Fini has no server to proxy through) |
+| Signatures | Gmail signatures by default | Fini-only signatures (this is exactly the Apple Mail complaint in GOAL-BRIEF) |
 | Undo send | 10 s | 5 s (too short to catch a mistake); 30 s (delays every send) |
 | Number of settings | Only what a person would plausibly change; everything else is hard-coded | Exposing every knob (against *calm*, and every combination multiplies testing) |
 | Screener scope | Per account, on for Ownership = Mine (D35) | "Personal accounts / All accounts" (undefined against the Ownership values, and D53 conflicted with D2) |
@@ -283,9 +283,9 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 
 ## Limitations and how they are overcome
 
-- **GPUI has no native form controls**, so Riffle's settings controls are drawn, not AppKit widgets. Overcome: Riffle builds one shared settings-form component (label column, control, help text) from APP tokens, and the Settings — General frame is checked side by side with Mimestream's General pane in design review.
-- **Gmail signatures are HTML.** A Markdown composer can't edit them directly. Overcome: Gmail signatures are inserted as-is (HTML) and are read-only in Riffle. Editing happens in Gmail, and the Refresh button re-fetches. Riffle signatures are Markdown.
-- **Riffle runs hidden or with no window for hours.** Polling at a slower rate when hidden would delay Critical banners. Overcome: the interval does not change when hidden, and an App Nap activity assertion (REQ-AGT-32) keeps the poll timer on schedule.
+- **GPUI has no native form controls**, so Fini's settings controls are drawn, not AppKit widgets. Overcome: Fini builds one shared settings-form component (label column, control, help text) from APP tokens, and the Settings — General frame is checked side by side with Mimestream's General pane in design review.
+- **Gmail signatures are HTML.** A Markdown composer can't edit them directly. Overcome: Gmail signatures are inserted as-is (HTML) and are read-only in Fini. Editing happens in Gmail, and the Refresh button re-fetches. Fini signatures are Markdown.
+- **Fini runs hidden or with no window for hours.** Polling at a slower rate when hidden would delay Critical banners. Overcome: the interval does not change when hidden, and an App Nap activity assertion (REQ-AGT-32) keeps the poll timer on schedule.
 - **The OS can deny notification permission**, which makes the toggles meaningless. Overcome: the pane shows the live permission state and an "Open System Settings" button, and the Critical class falls back to a Dock badge and a red toolbar chip, which need no permission.
 - **Time Sensitive notifications need an entitlement** that may be denied for a developer-ID build. Overcome: without it, Critical uses a standard banner with sound, and the pane says so.
 - **Hand-edited `settings.json` can be invalid.** Overcome: an invalid file is ignored with a banner naming the line and error. The last valid settings stay in effect, and unknown keys are preserved but ignored.
@@ -299,7 +299,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: Changing Density to Compact updates open windows within one frame, and `settings.json` contains `"appearance": {"density": "compact"}` within 1 s.
 - **REQ-SET-03** On first launch, every control shows the default value listed in this file.
   Acceptance: With no `settings.json`, a snapshot test of all ten panes matches the defaults table values (for example undo send 10 s, MCP off, remote content Block).
-- **REQ-SET-04** Editing `settings.json` while Riffle runs applies valid changes live; an invalid file shows a banner with the line number and keeps the last valid settings.
+- **REQ-SET-04** Editing `settings.json` while Fini runs applies valid changes live; an invalid file shows a banner with the line number and keeps the last valid settings.
   Acceptance: Writing `"theme": "dark"` flips the theme within 1 s; writing a trailing comma shows "settings.json line 12: …" and the theme stays dark.
 - **REQ-SET-05** The Settings search field filters controls across all panes and highlights each match.
   Acceptance: Typing "undo" shows matches in Inbox & Triage (Undo history, Undo toast stays for) and in Signatures & Compose (Undo send delay), each highlighted.
@@ -310,7 +310,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 - **REQ-SET-08** Setting an account's ownership to Client's Workspace turns off that account's agent visibility and enables external-domain send warnings by default.
   Acceptance: After choosing Client's Workspace for Acme, Agents & MCP shows Acme unchecked, and an MCP `list_accounts()` call omits Acme.
 - **REQ-SET-09** Inbox & Triage exposes the Done action choice, defaulting to Archive (remove `INBOX`), and the choice changes the Gmail label operation that `E` performs.
-  Acceptance: With the default, `E` removes `INBOX` from the thread in Gmail; after switching to the label option, `E` adds `riffle/done` and leaves `INBOX` present.
+  Acceptance: With the default, `E` removes `INBOX` from the thread in Gmail; after switching to the label option, `E` adds `fini/done` and leaves `INBOX` present.
 - **REQ-SET-10** The MCP server is off on first launch; a client exists only after a human creates it in Agents & MCP, receives 08's default scopes (`read:meta`, `read:body`, `read:headers`), and sees its token exactly once; no scope that permits sending exists in the UI or the settings schema.
   Acceptance: On a fresh install the MCP socket file does not exist. After enabling and creating client `bob` with defaults, the sheet shows the token once; closing and reopening `bob` shows no token and offers only "Regenerate token…"; `bob` calling `set_labels` gets `scope write:labels not granted`; the settings JSON schema has no `send` scope value.
 - **REQ-SET-11** Pause agents is 08's global pause (REQ-AGT-35): while on, every write tool returns `agents_paused` and changes nothing, reads and events continue, the inbox agent makes no model requests, the state survives a restart, and the same state shows in the App and Dock menus and the menu bar extra.
@@ -325,7 +325,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: Under the defaults, an Important fixture posts a banner without sound and a Marketing fixture posts nothing; during quiet hours a Critical fixture posts a banner with sound and a Notifications fixture posts nothing; the pane has no "Other mail" or "Feed" row.
 - **REQ-SET-16** Remote content is blocked by default, and tracking pixels are blocked whenever remote content is blocked.
   Acceptance: Opening a newsletter with a 1 × 1 tracking image on a fresh install makes no network request to the image host (verified with a proxy log).
-- **REQ-SET-17** Privacy & Security states that Riffle collects no usage analytics, Send crash reports defaults to off, and a report never includes mail content or addresses.
+- **REQ-SET-17** Privacy & Security states that Fini collects no usage analytics, Send crash reports defaults to off, and a report never includes mail content or addresses.
   Acceptance: On a fresh install the toggle reads off and a forced crash sends no report (network log); with the toggle on, a forced crash produces a report whose payload contains no `@` characters and no subject strings from the cache.
 - **REQ-SET-18** Advanced shows the data folder, settings file, log level, sync concurrency, sync page size, per-account provider limits (Gmail quota, Graph throttling) and renderer choice, and Debug logging reverts to Info after 24 hours.
   Acceptance: Setting Log level to Debug, then advancing the clock 24 h, shows Info in the pane and in `settings.json`.
@@ -334,12 +334,12 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: Under the defaults, a plain message from a never-seen sender to a "Client's Workspace" account lands in Important or Other and not in the Screener; the same message to a "Mine" account lands in the Screener; a GitHub `review_requested` message from a never-seen sender to the Mine account lands in Important.
 - **REQ-SET-20** Agents & MCP has an Inbox agent section with enable (off), endpoint preset, model, Test connection, an API key for cloud endpoints stored outside `settings.json`, per-account ticks for a cloud endpoint (none ticked by default, confirmation naming the provider, client accounts only with recorded consent), the inbox agent's scopes, the confidence threshold and the low-power pause.
   Acceptance: With a cloud key set and only the personal account ticked, a message arriving in the Deverge account produces no request to the cloud host (proxy log); ticking Deverge shows a confirmation naming the provider; `settings.json` contains no API key.
-- **REQ-SET-21** Mail polling runs at the chosen interval whether Riffle's window is shown, hidden or closed, and the notification permission prompt appears once, after the first account is added, not at first launch.
-  Acceptance: With default settings and Riffle hidden, a Critical fixture delivered to Gmail posts its banner within 60 s; on a fresh install no prompt appears before an account is added, and the prompt appears once after the first account connects.
+- **REQ-SET-21** Mail polling runs at the chosen interval whether Fini's window is shown, hidden or closed, and the notification permission prompt appears once, after the first account is added, not at first launch.
+  Acceptance: With default settings and Fini hidden, a Critical fixture delivered to Gmail posts its banner within 60 s; on a fresh install no prompt appears before an account is added, and the prompt appears once after the first account connects.
 - **REQ-SET-22** Privacy & Security lists every remote-content exception (sender or domain, with its account) with a remove button, offers the per-account "Also load for people I have written to" toggle (off), and has a read-receipt prompt toggle that is off by default.
   Acceptance: Choosing "Always from this domain" in the reader adds a Domain row; removing it blocks images again on the next open; opening a message with `Disposition-Notification-To` under the defaults shows no prompt and sends nothing.
 - **REQ-SET-23** General has a menu bar extra toggle (on while Keep running is on) and an attachment cache size (default 5 GB).
-  Acceptance: On a fresh install the menu bar shows the Riffle status item and the cache popup reads 5 GB; turning Keep running off removes the status item and disables its toggle.
+  Acceptance: On a fresh install the menu bar shows the Fini status item and the cache popup reads 5 GB; turning Keep running off removes the status item and disables its toggle.
 - **REQ-SET-25** Agents & MCP shows 08's limits with 08's defaults: per client, write budget 60 write calls a minute and 600 message changes an hour, read limits 120 read calls a minute and 2,000 message bodies an hour; and Max messages per tool call 1–100, default 50; scope checkboxes use exactly 08's nine `read:*` / `write:*` names.
   Acceptance: On a fresh install a new client shows 60, 600, 120 and 2,000, and Max messages per tool call shows 50 and cannot be set above 100; with defaults, `bob`'s 121st `get_thread` in one minute returns `-32012` `read_rate_limited` while a `mark_done` in the same minute succeeds, and its 601st message change in an hour pauses its writes with `-32011`; the scope checkboxes read `read:meta`, `read:body`, `read:headers`, `read:raw`, `read:rules`, `write:labels`, `write:triage`, `write:drafts`, `write:summaries`.
 - **REQ-SET-24** Undo history accepts 50–500 actions (default 50) and the undo toast defaults to five seconds.
@@ -351,7 +351,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 |---|---|
 | 14 | REQ-PLT-07 asks for notification permission "when the user first turns notifications on". With Critical banners on by default (D37), 12 asks once after the first account is added (D93); REQ-PLT-07's statement and Acceptance should say that. |
 | 15 | REQ-SEC-19 names scopes `label`, `triage` and `draft`; it should use 08's `write:labels`, `write:triage` and `write:drafts` (SET review finding 3). |
-| 09 | No new bindings. 12 uses `keyboard.preset`, the `riffle` and `superhuman` presets and the 1,500 ms chord window as 09 defines them. 09's "Changes other files must make" gives the slider range as 500–2000 ms; 12 uses 1000–2500 ms as the SET review requires (D6 rejects a 1000 ms default, so a 500 ms setting is not offered). 09 should restate the range to match. |
+| 09 | No new bindings. 12 uses `keyboard.preset`, the `fini` and `superhuman` presets and the 1,500 ms chord window as 09 defines them. 09's "Changes other files must make" gives the slider range as 500–2000 ms; 12 uses 1000–2500 ms as the SET review requires (D6 rejects a 1000 ms default, so a 500 ms setting is not offered). 09 should restate the range to match. |
 
 ## References
 

@@ -1,6 +1,6 @@
 # 05 — Compose (CMP)
 
-Writing mail in Riffle: new messages, reply, reply-all, forward, drafts, signatures per alias, choosing the From address, send and undo-send, send-later, Markdown compose, quoting, attachments while composing, recipient autocomplete across accounts, and the review flow for drafts written by agents.
+Writing mail in Fini: new messages, reply, reply-all, forward, drafts, signatures per alias, choosing the From address, send and undo-send, send-later, Markdown compose, quoting, attachments while composing, recipient autocomplete across accounts, and the review flow for drafts written by agents.
 
 Related: every key binding is owned by `09-keyboard-commands.md` (KEY, decisions.md D29); keys quoted here are for readability and follow 09's table. Also compose window geometry in `10-window-layout.md` (WIN), attachment handling in depth in `06-attachments.md` (ATT), the MCP `create_draft` tool in `08-agents-mcp.md` (AGT), provider tiers in `02-accounts-providers.md` (PRV), signature and compose settings in `12-settings.md` (SET).
 
@@ -10,8 +10,8 @@ Patrick's mail is mostly machine mail. He keeps conversations in chat apps, so c
 
 - **Fast to start and fast to finish.** `R`, type, `Cmd-Enter`. No dialog, no format bar, no mouse.
 - **Correct about identity.** He sends from several accounts (personal, Deverge, client Workspaces) and several aliases within them. Sending a client reply from his personal address is the worst common mistake an email client allows. The From address and its signature must come out right without him thinking about it.
-- **Consistent with Gmail.** Apple Mail ignores Gmail signatures, which is one of the stated pain points. Riffle uses the signature Gmail holds for each send-as alias. Drafts are Gmail drafts, so the Gmail iOS app sees them.
-- **Safe with agents.** Agents may draft. Only a human, inside a compose view that shows the whole message, can send. VISION.md states this as a principle: Riffle has no code path that lets an agent send.
+- **Consistent with Gmail.** Apple Mail ignores Gmail signatures, which is one of the stated pain points. Fini uses the signature Gmail holds for each send-as alias. Drafts are Gmail drafts, so the Gmail iOS app sees them.
+- **Safe with agents.** Agents may draft. Only a human, inside a compose view that shows the whole message, can send. VISION.md states this as a principle: Fini has no code path that lets an agent send.
 
 v1 targets Gmail and Google Workspace through the Gmail API. Where Microsoft Graph, IMAP/SMTP or JMAP differ, this file states the equivalent (D9) so the `Provider` trait has the right shape from the start.
 
@@ -57,37 +57,37 @@ The inline reply follows the design frame compose-reply-inline (D145). It is a c
 
 ### D3. Signatures come from the provider, per alias
 
-**Chosen:** for Gmail, the signature for each From address is the `signature` field of that alias in `users.settings.sendAs`. Riffle reads it and does not edit it in v1. It is fetched at account connect, again at every launch, and when the user picks *Refresh signatures*. For other providers:
+**Chosen:** for Gmail, the signature for each From address is the `signature` field of that alias in `users.settings.sendAs`. Fini reads it and does not edit it in v1. It is fetched at account connect, again at every launch, and when the user picks *Refresh signatures*. For other providers:
 
 | Provider | Alias source | Signature source |
 |---|---|---|
 | Gmail / Workspace | `users.settings.sendAs.list` | `sendAs.signature` (HTML) |
-| Microsoft Graph | primary address plus aliases and shared mailboxes the user adds in Settings | Riffle-held signature per address, pasted or written in Settings. Graph exposes no signature API. |
-| IMAP/SMTP | addresses the user adds in Settings | Riffle-held signature per address |
+| Microsoft Graph | primary address plus aliases and shared mailboxes the user adds in Settings | Fini-held signature per address, pasted or written in Settings. Graph exposes no signature API. |
+| IMAP/SMTP | addresses the user adds in Settings | Fini-held signature per address |
 | JMAP | `Identity/get` | `Identity.htmlSignature` / `textSignature` |
 
 **Representation and placement** (all providers):
 
 - **HTML part:** the alias's HTML signature is passed through the same sanitiser as the reader (RDR) and inserted as `<div class="gmail_signature">`, preceded by `<br>`, after the body.
 - **Plain part, and *Plain text only*:** the signature is converted to text (block elements and `<br>` become line breaks, links become `text <url>`, images become their `alt` text or nothing). No HTML tag ever reaches the `text/plain` part.
-- **The `-- ` delimiter only when nothing follows the signature.** The RFC 3676 delimiter line `-- ` (dash, dash, space) precedes the plain-text signature only when the signature is the last thing in the part: a new message, or a reply or forward whose quote was removed before sending. When a quote or forwarded message follows the signature, there is **no** `-- ` line and no `--` line of any kind. This is decided at send, from what the message actually contains. The reason is that RFC 3676-aware readers treat everything after `-- ` as signature. Thunderbird greys that text out and drops it from the quote when the recipient replies (preference `mail.strip_sig_on_reply`, on by default; Mozilla bugs 142439, 201581 and 216678). A delimiter above the quote would therefore cost every Riffle reply its quoted history in those clients. The HTML part never carries a `--` line.
-- **Position in a reply or forward:** above the quoted text, directly after the body. The quote follows the signature. This is **not** Gmail's default: Gmail puts the signature below the quoted text and precedes it with a `--` line. Gmail offers the placement Riffle uses only as an opt-in setting, *"Insert this signature before quoted text in replies and remove the '--' line that precedes it"*, which moves the signature above the quote and drops the delimiter in the same step, as Riffle does. Riffle puts it above because a reply is read top-first, and a signature under a long quote is buried.
+- **The `-- ` delimiter only when nothing follows the signature.** The RFC 3676 delimiter line `-- ` (dash, dash, space) precedes the plain-text signature only when the signature is the last thing in the part: a new message, or a reply or forward whose quote was removed before sending. When a quote or forwarded message follows the signature, there is **no** `-- ` line and no `--` line of any kind. This is decided at send, from what the message actually contains. The reason is that RFC 3676-aware readers treat everything after `-- ` as signature. Thunderbird greys that text out and drops it from the quote when the recipient replies (preference `mail.strip_sig_on_reply`, on by default; Mozilla bugs 142439, 201581 and 216678). A delimiter above the quote would therefore cost every Fini reply its quoted history in those clients. The HTML part never carries a `--` line.
+- **Position in a reply or forward:** above the quoted text, directly after the body. The quote follows the signature. This is **not** Gmail's default: Gmail puts the signature below the quoted text and precedes it with a `--` line. Gmail offers the placement Fini uses only as an opt-in setting, *"Insert this signature before quoted text in replies and remove the '--' line that precedes it"*, which moves the signature above the quote and drops the delimiter in the same step, as Fini does. Fini puts it above because a reply is read top-first, and a signature under a long quote is buried.
 - **In the editor:** a read-only block under the body, rendered. It can be **removed** for this message (the block's × or the palette command *Remove Signature*, undone with `Cmd-Z`), or **converted to text** (*Convert Signature to Text*), which inserts its plain-text form into the Markdown body where it can be edited for this message only. The alias's stored signature is never changed from compose.
 - **Empty signature:** if the alias has no signature, nothing is inserted: no block, no `-- ` line, no extra blank lines.
 - **Changing From** swaps the block for the new alias's signature (REQ-CMP-15). A signature that was removed or converted stays removed for that message.
 
 **Rejected:**
-- *Riffle-only signatures for every provider.* This is the Apple Mail failure Patrick named: signatures drift from Gmail and differ between the phone and the desktop.
-- *Editing Gmail signatures from Riffle in v1.* It needs the `gmail.settings.basic` scope as well, which widens the consent screen, and Gmail's web settings already do the job. Planned for later.
+- *Fini-only signatures for every provider.* This is the Apple Mail failure Patrick named: signatures drift from Gmail and differ between the phone and the desktop.
+- *Editing Gmail signatures from Fini in v1.* It needs the `gmail.settings.basic` scope as well, which widens the consent screen, and Gmail's web settings already do the job. Planned for later.
 
 ### D4. Drafts are provider drafts, autosaved
 
-**Chosen:** every draft, inline or windowed, is a provider draft (Gmail `users.drafts`), created on the first keystroke and updated 2 seconds after typing stops, on blur, and on close. A draft started in Riffle can be finished in the Gmail iOS app, and the reverse. Agent drafts are the one exception (D8).
+**Chosen:** every draft, inline or windowed, is a provider draft (Gmail `users.drafts`), created on the first keystroke and updated 2 seconds after typing stops, on blur, and on close. A draft started in Fini can be finished in the Gmail iOS app, and the reverse. Agent drafts are the one exception (D8).
 
 **Lifecycle:**
 
 - **Open.** A draft opened from Drafts (`Enter`), from a thread row's draft marker, or created elsewhere (Gmail web, Gmail iOS) resumes in the surface that matches it: a draft that replies into a thread (it has a provider thread id shared with other messages, or `In-Reply-To` matching a synced message) opens inline at the foot of that thread in the reader; any other draft opens in a compose window. If the draft is already open in some window, that window is focused instead of opening a second copy.
-- **Discard** (`Cmd-Shift-Delete`, File › Discard Draft) closes the composer and deletes the provider draft (Gmail `drafts.delete`). Riffle keeps the draft's MIME locally for as long as its entry stays on the undo stack, and a toast offers Undo; undo recreates the provider draft with the same content and reopens it where it was.
+- **Discard** (`Cmd-Shift-Delete`, File › Discard Draft) closes the composer and deletes the provider draft (Gmail `drafts.delete`). Fini keeps the draft's MIME locally for as long as its entry stays on the undo stack, and a toast offers Undo; undo recreates the provider draft with the same content and reopens it where it was.
 - **Move between accounts** (changing From to another account, REQ-CMP-13): the draft is recreated in the new account and deleted from the old one. A reply keeps `In-Reply-To` and `References`, so the recipients' clients still thread it, but it loses the provider thread id, because that thread does not exist in the other account. The composer shows a warning: "Sending from Deverge starts a new thread in Deverge's mailbox. Recipients will still see it in the same conversation."
 
 **Rejected:** *local-only drafts that are uploaded at send.* They would break the "Gmail is the source of truth" principle and lose work if the Mac dies.
@@ -111,7 +111,7 @@ The inline reply follows the design frame compose-reply-inline (D145). It is a c
 
 **Chosen:** a reply is sent from the address the original was sent to, matched in order against `Delivered-To`, `To` and `Cc` across every alias of the receiving account. If none matches, the account's default send-as is used. A new message uses the account currently in focus. In the unified view it uses the *Default account for new mail* setting. The From field is always shown, coloured with the account colour (APP), and never hidden behind a disclosure.
 
-**Replying to your own message.** When the original's `From` is one of the user's connected addresses (a follow-up from Sent, or a reply in a thread whose last message is the user's own), Riffle does what Gmail does: Reply addresses the original's `To` (and Reply all adds its `Cc`), not the user, and From is that same address, not the result of the delivered-to match, which would otherwise match nothing or match the user.
+**Replying to your own message.** When the original's `From` is one of the user's connected addresses (a follow-up from Sent, or a reply in a thread whose last message is the user's own), Fini does what Gmail does: Reply addresses the original's `To` (and Reply all adds its `Cc`), not the user, and From is that same address, not the result of the delivered-to match, which would otherwise match nothing or match the user.
 
 **Rejected:** *always using the account default* (wrong alias on client mail); *asking every time* (slow, and people learn to click through it).
 
@@ -123,7 +123,7 @@ The inline reply follows the design frame compose-reply-inline (D145). It is a c
 
 - **Inline images.** Every `cid:` part that the quoted HTML references is fetched from the original and attached to the reply or forward as an inline part of `multipart/related`, with its original `Content-ID`, so the quoted HTML stays byte-identical and the recipient sees the images. Parts the quote does not reference are not carried (a cut-down quote from a selection carries only what the selection references).
 - **Plain-text originals.** If the original has no HTML part, the quote's HTML is its text, HTML-escaped, inside `<blockquote class="gmail_quote" style="white-space:pre-wrap">`. In the reply's `text/plain` part every quoted line is prefixed with `> `, whatever the original's format (for an HTML-only original, its text is derived the same way as the signature's).
-- **Remote content.** The editor and the HTML preview render the quote under the same remote-content policy as the reader (RDR, 15 SEC): remote images stay blocked unless the user has allowed that sender or message, and tracking pixels never load. Sending does not change the quoted HTML; only Riffle's own rendering is blocked.
+- **Remote content.** The editor and the HTML preview render the quote under the same remote-content policy as the reader (RDR, 15 SEC): remote images stay blocked unless the user has allowed that sender or message, and tracking pixels never load. Sending does not change the quoted HTML; only Fini's own rendering is blocked.
 
 **Rejected:**
 - *Converting the quote to Markdown so it can be edited.* That loses the sender's formatting, and a converted quote misrepresents what they wrote.
@@ -131,7 +131,7 @@ The inline reply follows the design frame compose-reply-inline (D145). It is a c
 
 ### D8. Agent drafts are held in a local review queue
 
-**Chosen:** a draft created through MCP `create_draft` goes into Riffle's Agent Drafts queue in the local store. It does not become a Gmail draft. When a human approves it, it becomes an ordinary provider draft open in compose, and the human sends it from there with the normal keys. No send action exists in the queue itself.
+**Chosen:** a draft created through MCP `create_draft` goes into Fini's Agent Drafts queue in the local store. It does not become a Gmail draft. When a human approves it, it becomes an ordinary provider draft open in compose, and the human sends it from there with the normal keys. No send action exists in the queue itself.
 
 **The queue, by keyboard** (bindings in 09's `AgentDrafts` context): `J`/`K` move between drafts; `Enter` **Approve** opens the draft as an ordinary provider draft in compose (the provider write happens only here, decisions.md D34); `I` **Edit** edits the draft in place, where it stays local and pending (09's `AgentDraftEdit` context: it has no Send binding, `Cmd-Enter` there sends nothing and shows "Approve first", and `Esc` keeps the edit and returns to the queue, where `Enter` approves); `Delete` or `#` **Discard** removes it; `Shift-Delete` **Reject** asks for an optional reason in a one-line field (`Enter` confirms, `Esc` cancels) and removes it. Approve is never `Cmd-Enter`, and `Cmd-Enter` does nothing in the queue.
 
@@ -140,7 +140,7 @@ The inline reply follows the design frame compose-reply-inline (D145). It is a c
 | Terminal event | When it is emitted | Outcome |
 |---|---|---|
 | Send of the approved draft | when the provider accepts the send, after the undo-send hold (D5). An undone send emits nothing | `approved` if the sent body is the body the agent wrote; `edited` if it differs, whether changed with `I` in the queue or in compose after Approve |
-| Discard, in the queue (`Delete`/`#`) or of the approved draft in compose (`Cmd-Shift-Delete`) | when the discard can no longer be undone (its entry leaves the undo stack, or Riffle quits). An undone discard emits nothing | `discarded`, with no reason |
+| Discard, in the queue (`Delete`/`#`) or of the approved draft in compose (`Cmd-Shift-Delete`) | when the discard can no longer be undone (its entry leaves the undo stack, or Fini quits). An undone discard emits nothing | `discarded`, with no reason |
 | Reject, in the queue (`Shift-Delete`, reason, `Enter`) | at once | `rejected`, carrying the reason if one was typed |
 
 An approved draft that is sent or deleted in another client (Gmail web or iOS) ends its review when sync sees it. If it was sent, the outcome is `approved` or `edited` by the same body comparison. If it was deleted without a send, the outcome is `discarded`. An approved draft that is never sent or deleted keeps its review open, and no event is emitted. Discard and Reject in the queue leave nothing at the provider.
@@ -157,14 +157,14 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 |---|---|---|---|
 | Gmail / Workspace | `users.drafts.create` / `update` / `delete`, with `threadId` for replies | `users.drafts.send` (or `messages.send` with `threadId`) | Server saves it (`ServerSaves`) |
 | Microsoft Graph | New: `POST /me/messages`. Reply / reply all / forward: `createReply` / `createReplyAll` / `createForward`, which create the draft in Drafts; update `PATCH /me/messages/{id}`; delete `DELETE` | `POST /me/messages/{id}/send` | Server saves it in Sent Items (`ServerSaves`) |
-| IMAP/SMTP | `APPEND` to the Drafts mailbox (special-use `\Drafts`, RFC 6154) with the `\Draft` flag; an update appends the new version, then flags the old one `\Deleted` and `UID EXPUNGE`s it | SMTP submission (port 587 STARTTLS or 465) | Riffle `APPEND`s the sent message to the `\Sent` mailbox with `\Seen`, then deletes the draft (`ClientAppends`). Servers known to save submitted mail themselves (Gmail IMAP, iCloud) are marked `ServerSaves` so no duplicate appears |
+| IMAP/SMTP | `APPEND` to the Drafts mailbox (special-use `\Drafts`, RFC 6154) with the `\Draft` flag; an update appends the new version, then flags the old one `\Deleted` and `UID EXPUNGE`s it | SMTP submission (port 587 STARTTLS or 465) | Fini `APPEND`s the sent message to the `\Sent` mailbox with `\Seen`, then deletes the draft (`ClientAppends`). Servers known to save submitted mail themselves (Gmail IMAP, iCloud) are marked `ServerSaves` so no duplicate appears |
 | JMAP | `Email/set` in the Drafts mailbox with the `$draft` keyword | `EmailSubmission/set` with `onSuccessUpdateEmail` moving it to Sent and removing `$draft` | Server, via that update (`ServerSaves`) |
 
 **Rejected:** *a Gmail-shaped trait with other providers adapted later.* IMAP's client-side Sent copy and Graph's server-created reply drafts do not fit a `messages.send` shape, and retrofitting them would change the Outbox.
 
 ### D10. `mailto:` opens a prefilled compose window and never sends
 
-**Chosen:** a `mailto:` URL (RFC 6068), delivered by the system once Riffle is the default mail app (14 REQ-PLT-10), opens a compose window with To (the path plus any `to=`), Cc, Bcc, Subject and Body filled from the URL, percent-decoded. From is the *Default account for new mail*. `body` becomes plain Markdown text in the body, above the signature. Other header fields (including `in-reply-to` and any attachment-like field) are ignored. Nothing is ever sent without a human pressing Send in that window.
+**Chosen:** a `mailto:` URL (RFC 6068), delivered by the system once Fini is the default mail app (14 REQ-PLT-10), opens a compose window with To (the path plus any `to=`), Cc, Bcc, Subject and Body filled from the URL, percent-decoded. From is the *Default account for new mail*. `body` becomes plain Markdown text in the body, above the signature. Other header fields (including `in-reply-to` and any attachment-like field) are ignored. Nothing is ever sent without a human pressing Send in that window.
 
 **Rejected:** *honouring arbitrary headers from the URL.* RFC 6068 warns against it; a web page could set `From` or reply-threading headers.
 
@@ -181,20 +181,20 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 
 ### L2. Send-later needs something awake at the due time
 
-**Limitation:** the Gmail API has no scheduled send. Gmail's own *Schedule send* is not exposed to API clients. A message scheduled in Riffle can only go out if a Riffle process with the account's token is running at the due time. Tokens live only in the macOS Keychain (VISION, Accounts and auth), so a cloud worker would mean moving a refresh token off the machine.
+**Limitation:** the Gmail API has no scheduled send. Gmail's own *Schedule send* is not exposed to API clients. A message scheduled in Fini can only go out if a Fini process with the account's token is running at the due time. Tokens live only in the macOS Keychain (VISION, Accounts and auth), so a cloud worker would mean moving a refresh token off the machine.
 
 **How it is overcome, per provider:**
 - **Microsoft Graph:** real server-side send-later. The message is sent with the MAPI deferred-send property (`PidTagDeferredSendTime`, Graph extended property `SystemTime 0x3FEF`). Exchange holds it, and the Mac can be off.
-- **Gmail (Later milestone):** a background agent, `riffle-sendd`, installed as a login item. It keeps running after the main window quits and sends due messages while the Mac is awake. Messages scheduled while the Mac sleeps go out on wake.
-- **Overdue protection:** if a scheduled message is more than 15 minutes overdue when Riffle next runs, it is not sent automatically. The user is asked to *Send now*, *Reschedule* or *Edit*. Sending a "Monday 9 am" message at 6 pm Tuesday without asking is worse than not sending it.
+- **Gmail (Later milestone):** a background agent, `fini-sendd`, installed as a login item. It keeps running after the main window quits and sends due messages while the Mac is awake. Messages scheduled while the Mac sleeps go out on wake.
+- **Overdue protection:** if a scheduled message is more than 15 minutes overdue when Fini next runs, it is not sent automatically. The user is asked to *Send now*, *Reschedule* or *Edit*. Sending a "Monday 9 am" message at 6 pm Tuesday without asking is worse than not sending it.
 - **Not chosen for now:** a self-hosted always-on worker (for example a container on the user's own cloud account holding a copy of the refresh token). Recorded as an option if the always-on gap proves painful in daily use.
 - The scheduling UI states the limitation in place: *"Gmail: sends when this Mac is awake. Graph: sends from the server."*
 
 ### L3. Graph and IMAP do not expose signatures or aliases
 
-**Limitation:** there is no API to read Outlook roaming signatures, and listing aliases needs directory permissions Riffle does not request.
+**Limitation:** there is no API to read Outlook roaming signatures, and listing aliases needs directory permissions Fini does not request.
 
-**Overcome by:** Riffle-held signatures and aliases for those accounts, edited in Settings → Signatures & Compose, with a one-time *Paste signature from Outlook* helper that sanitises pasted HTML.
+**Overcome by:** Fini-held signatures and aliases for those accounts, edited in Settings → Signatures & Compose, with a one-time *Paste signature from Outlook* helper that sanitises pasted HTML.
 
 ### L4. Attachment size limits
 
@@ -207,9 +207,9 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 **Limitation:** GPUI's text input bridges to `NSTextInputClient` for IME, but it is not an `NSTextView`, so it gets no spell checking, autocorrect or grammar marks. Every macOS mail client underlines misspellings; their absence is a visible regression from Apple Mail and Superhuman.
 
 **Plan:**
-1. **macOS (MVP):** `riffle-platform` calls `NSSpellChecker` through `objc2` (`checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:` and `guessesForWordRange:…`), with one spell-document tag per composer and automatic language detection. Checking runs off the main thread on the paragraph being edited, debounced 300 ms. Misspelt ranges are drawn as a red dotted underline with the text element's highlight runs; the context menu (right-click or `Ctrl`-click) lists up to five guesses, *Learn Spelling* and *Ignore Spelling*. `Cmd-;` moves to the next misspelling and `Cmd-:` shows the spelling panel, as in the Edit menu (MNU).
+1. **macOS (MVP):** `fini-platform` calls `NSSpellChecker` through `objc2` (`checkSpellingOfString:startingAt:language:wrap:inSpellDocumentWithTag:wordCount:` and `guessesForWordRange:…`), with one spell-document tag per composer and automatic language detection. Checking runs off the main thread on the paragraph being edited, debounced 300 ms. Misspelt ranges are drawn as a red dotted underline with the text element's highlight runs; the context menu (right-click or `Ctrl`-click) lists up to five guesses, *Learn Spelling* and *Ignore Spelling*. `Cmd-;` moves to the next misspelling and `Cmd-:` shows the spelling panel, as in the Edit menu (MNU).
 2. **Skipped ranges:** the quoted block, the signature block, Markdown code spans and blocks, URLs and email addresses.
-3. **Windows:** the Windows Spelling Checking API (`ISpellCheckerFactory` / `ISpellChecker`, Windows 8 and later) behind the same `riffle-platform` trait; `F7` moves to the next misspelling.
+3. **Windows:** the Windows Spelling Checking API (`ISpellCheckerFactory` / `ISpellChecker`, Windows 8 and later) behind the same `fini-platform` trait; `F7` moves to the next misspelling.
 4. **Fallback** where neither is available (CI, tests): a Hunspell-compatible Rust dictionary crate behind the same trait.
 
 ## Requirements
@@ -228,7 +228,7 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 ### Reply, reply-all, forward
 
 - **REQ-CMP-05** Replies set `In-Reply-To` and `References` according to RFC 5322 §3.6.4 and the provider thread id, so the sent message joins the original thread in both the sender's and the recipient's clients.
-  Acceptance: A reply sent from Riffle appears in the same thread in Gmail web, and its raw source shows `In-Reply-To` equal to the original `Message-ID`.
+  Acceptance: A reply sent from Fini appears in the same thread in Gmail web, and its raw source shows `In-Reply-To` equal to the original `Message-ID`.
 - **REQ-CMP-06** Reply-all sends to `Reply-To` (or else `From`) plus the original `To` and `Cc`, with duplicates removed, and leaves out every address that belongs to any connected account or alias.
   Acceptance: Reply-all to a message sent to two of Patrick's aliases and one colleague addresses only the original sender and the colleague.
 - **REQ-CMP-07** If the user received the original only as Bcc, reply-all shows a warning that replying to everyone reveals they were Bcc'd. Send needs a second `Cmd-Enter` to confirm.
@@ -239,9 +239,9 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 ### Drafts
 
 - **REQ-CMP-09** Drafts are stored as provider drafts. They are created on the first edit and saved 2 s after typing stops, on blur and on close.
-  Acceptance: Type a reply and wait 3 s; the draft text appears in Gmail web Drafts with no further action in Riffle.
-- **REQ-CMP-10** A draft edited on another device updates in Riffle on the next sync if Riffle holds no unsaved local edits. If both changed, Riffle keeps both versions and shows a banner to choose one.
-  Acceptance: Edit a draft in Gmail iOS while it is closed in Riffle, and Riffle shows the new text within one sync interval. Then open the draft in Riffle, turn networking off, edit it in Riffle; edit the same draft in Gmail iOS; turn Riffle's networking back on: the banner appears and offers "Keep this" and "Use other", and choosing either leaves exactly that text in Gmail web Drafts.
+  Acceptance: Type a reply and wait 3 s; the draft text appears in Gmail web Drafts with no further action in Fini.
+- **REQ-CMP-10** A draft edited on another device updates in Fini on the next sync if Fini holds no unsaved local edits. If both changed, Fini keeps both versions and shows a banner to choose one.
+  Acceptance: Edit a draft in Gmail iOS while it is closed in Fini, and Fini shows the new text within one sync interval. Then open the draft in Fini, turn networking off, edit it in Fini; edit the same draft in Gmail iOS; turn Fini's networking back on: the banner appears and offers "Keep this" and "Use other", and choosing either leaves exactly that text in Gmail web Drafts.
 
 ### Identity: From, aliases, signatures
 
@@ -299,8 +299,8 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
   Acceptance: After Send-and-Done the thread leaves the inbox. Undo within the window restores the thread to the inbox and reopens the draft.
 - **REQ-CMP-31** A send that fails, or that is attempted offline, stays in a visible Outbox with the provider's error text. It retries with backoff when connectivity returns and is never silently dropped.
   Acceptance: With networking off, a sent message appears in Outbox marked "Offline — will send". Turning networking on delivers it, and Outbox empties.
-- **REQ-CMP-32** *(Later)* `Cmd-Shift-L` schedules a send for a chosen time. Graph accounts use server-side deferred delivery. Gmail accounts are sent by the `riffle-sendd` login-item agent, and the picker states which applies.
-  Acceptance: Scheduling on a Graph account, then quitting Riffle and sleeping the Mac, still delivers on time. The Gmail picker shows "sends when this Mac is awake".
+- **REQ-CMP-32** *(Later)* `Cmd-Shift-L` schedules a send for a chosen time. Graph accounts use server-side deferred delivery. Gmail accounts are sent by the `fini-sendd` login-item agent, and the picker states which applies.
+  Acceptance: Scheduling on a Graph account, then quitting Fini and sleeping the Mac, still delivers on time. The Gmail picker shows "sends when this Mac is awake".
 - **REQ-CMP-33** *(Later)* A Gmail scheduled message more than 15 minutes overdue is not sent automatically. The user is offered Send now, Reschedule or Edit.
   Acceptance: Schedule a message, keep the Mac asleep 30 minutes past the time, then wake it: the prompt appears and nothing has been sent.
 
@@ -312,17 +312,17 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
   Acceptance: No control in the Agent Drafts view sends mail, and `Cmd-Enter` there does nothing. After Approve the draft is in Gmail Drafts and in a composer.
 - **REQ-CMP-36** In an agent draft, any recipient not present in the original thread's headers is highlighted, and Approve asks for confirmation of those recipients.
   Acceptance: An agent draft replying to a thread between A and B but addressed to C shows C highlighted, and Approve displays "C was not in this thread".
-- **REQ-CMP-37** An agent cannot set a From address outside the account that owns the thread. Riffle chooses From by the same rule as for human replies.
+- **REQ-CMP-37** An agent cannot set a From address outside the account that owns the thread. Fini chooses From by the same rule as for human replies.
   Acceptance: An MCP `create_draft` naming a From address from another account is stored with the inferred From of the owning account, and the audit log records the override.
 
 ### Undo-send durability
 
 - **REQ-CMP-38** A message in its undo-send hold is persisted in the local store as an Outbox entry before the countdown toast appears. `Cmd-Q` during a hold shows the quit confirmation with *Send Now and Quit* (default), *Quit and Send at Next Launch* and Cancel.
-  Acceptance: Press `Cmd-Q` 2 s after Send and accept the default: within 10 s Riffle quits and the message is in Gmail Sent; on relaunch the Outbox is empty. Repeat choosing *Quit and Send at Next Launch*: nothing is in Gmail Sent while Riffle is closed, and on relaunch within 15 minutes the message is sent at once.
+  Acceptance: Press `Cmd-Q` 2 s after Send and accept the default: within 10 s Fini quits and the message is in Gmail Sent; on relaunch the Outbox is empty. Repeat choosing *Quit and Send at Next Launch*: nothing is in Gmail Sent while Fini is closed, and on relaunch within 15 minutes the message is sent at once.
 - **REQ-CMP-39** Sends during their hold and discarded drafts are entries on the one undo stack shared with triage (03 REQ-TRI-25); Undo reverses the most recent entry whatever its kind, and an entry leaves the stack when its hold expires.
   Acceptance: Send a reply, then press `E` on another thread, then `U`: that thread returns to the inbox and the send is still counting down; press `U` again within the hold: the send is cancelled and the draft reopens.
 - **REQ-CMP-40** After a crash, force quit or sleep, a held message whose release time has passed is sent at once if it is at most 15 minutes overdue; otherwise it is not sent, and the user is asked to *Send now*, *Edit* or *Discard*.
-  Acceptance: Send, force-quit Riffle within 2 s, and relaunch after 1 minute: the message is sent at launch. Send, sleep the Mac within 2 s for 20 minutes, and wake: the prompt appears and Gmail Sent does not contain the message.
+  Acceptance: Send, force-quit Fini within 2 s, and relaunch after 1 minute: the message is sent at launch. Send, sleep the Mac within 2 s for 20 minutes, and wake: the prompt appears and Gmail Sent does not contain the message.
 
 ### Signatures
 
