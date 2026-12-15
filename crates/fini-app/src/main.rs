@@ -34,7 +34,7 @@ fn main() {
         let file = KeymapFile::new(fini_app::keymap::user::default_path(), Platform::current(), settings.preset());
         // Empty until sync mirrors the configured accounts in (integration::mirror).
         // Demo mail belongs to tests and design captures only.
-        let mut shared = Shared::new(Mailbox::default(), file.keymap.clone());
+        let mut shared = Shared::new(Mailbox::empty(), file.keymap.clone());
         let first_launch = settings.accounts.is_empty();
         shared.keymap_issues = file.issues.clone();
         shared.settings = settings;
