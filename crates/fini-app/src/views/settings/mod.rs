@@ -211,6 +211,41 @@ pub fn open(cx: &mut App) {
 }
 
 /// The open Settings window, if any.
+/// A launch with no accounts (10 "No accounts"): Settings › Accounts with the
+/// add-account picker open, the onboarding frame (D151). The window opens on a
+/// later turn of the loop, so the sheet is opened once it exists.
+pub fn open_add_account(cx: &mut App) {
+    {
+        let shared = crate::app::shared(cx);
+        let mut s = shared.borrow_mut();
+        let ui = s.settings.extra.entry("ui").or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if let Some(o) = ui.as_object_mut() {
+            o.insert("settings_pane".into(), serde_json::Value::from("accounts"));
+        }
+    }
+    open(cx);
+    cx.spawn(async move |cx| {
+        for _ in 0..80 {
+            cx.background_executor().timer(std::time::Duration::from_millis(25)).await;
+            let done = cx.update(|cx| match window(cx) {
+                Some(w) => w
+                    .update(cx, |v, _, cx| {
+                        if v.adding.is_none() {
+                            v.adding = Some(crate::accounts::AddAccount::new());
+                        }
+                        cx.notify();
+                    })
+                    .is_ok(),
+                None => false,
+            });
+            if done {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub fn window(cx: &App) -> Option<WindowHandle<SettingsView>> {
     cx.try_global::<SettingsGlobal>().and_then(|g| g.window)
 }

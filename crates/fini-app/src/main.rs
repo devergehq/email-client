@@ -6,7 +6,7 @@ use fini_app::app;
 use fini_app::keymap::user::KeymapFile;
 use fini_app::keymap::Platform;
 use fini_app::settings::{self, Settings};
-use fini_app::state::fixture;
+use fini_app::state::mailbox::Mailbox;
 use fini_app::state::session::{self, Session};
 use fini_app::views::main::model::{Shared, WindowModel};
 use std::cell::RefCell;
@@ -32,7 +32,10 @@ fn main() {
         let dir = settings::support_dir();
         let settings = Settings::load(&dir);
         let file = KeymapFile::new(fini_app::keymap::user::default_path(), Platform::current(), settings.preset());
-        let mut shared = Shared::new(fixture::demo(), file.keymap.clone());
+        // Empty until sync mirrors the configured accounts in (integration::mirror).
+        // Demo mail belongs to tests and design captures only.
+        let mut shared = Shared::new(Mailbox::default(), file.keymap.clone());
+        let first_launch = settings.accounts.is_empty();
         shared.keymap_issues = file.issues.clone();
         shared.settings = settings;
         shared.live_clock = true;
@@ -81,6 +84,10 @@ fn main() {
             }
         }
         let _ = session::view_key;
+        // No accounts yet: the onboarding picker (10 "No accounts", D151).
+        if first_launch {
+            fini_app::views::settings::open_add_account(cx);
+        }
         cx.activate(true);
     });
 }
