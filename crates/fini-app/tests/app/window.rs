@@ -588,7 +588,7 @@ fn win_17_auth_expired_row_and_banner() {
 
 #[test]
 fn win_18_provider_error_banner_is_non_blocking() {
-    let mb = three().health("dev", Health::ProviderError { status: 503, retry_in: 30 }).thread("dev", "a", "S", "s", MailClass::Important, &[]).thread("dev", "b", "S", "s", MailClass::Important, &[]).build();
+    let mb = three().health("dev", Health::ProviderError { status: 503, retry_in: 30, detail: String::new() }).thread("dev", "a", "S", "s", MailClass::Important, &[]).thread("dev", "b", "S", "s", MailClass::Important, &[]).build();
     let mut m = viewer(mb);
     let b = m.banners();
     assert!(b.iter().any(|b| b.text == "Gmail returned an error for dev@deverge.example (503). Retrying in 30 s"), "{b:?}");
@@ -1007,4 +1007,14 @@ fn mnu_10_row_menu_shows_modifier_shortcuts() {
     assert_eq!(hint("Reply").as_deref(), Some("R"));
     assert_eq!(hint("Mark as Spam").as_deref(), Some("!"));
     assert_eq!(hint("Move to Trash").as_deref(), Some("#"));
+}
+
+/// Patrick's 0.1.2 banner said "(400). Retrying in 0 s" forever and hid Gmail's reason.
+#[test]
+fn win_sync_error_banner_shows_gmails_reason_and_no_zero_countdown() {
+    let mb = three().health("dev", Health::ProviderError { status: 400, retry_in: 0, detail: "Invalid label name".into() }).thread("dev", "a", "S", "s", MailClass::Important, &[]).build();
+    let w = viewer(mb);
+    let b = w.banners();
+    assert!(b.iter().any(|b| b.text == "Gmail returned an error for dev@deverge.example (400: Invalid label name). Fini retries at the next sync"), "{b:?}");
+    assert!(!b.iter().any(|b| b.text.contains("Retrying in 0 s")));
 }
