@@ -516,3 +516,61 @@ fn settings_tables_summarise_and_account_detail_uses_switches(cx: &mut TestAppCo
     click(&mut vcx, "opt-appearance.accent-1");
     assert_eq!(_h.shared.borrow().settings.get("appearance.accent"), Some(json!("Indigo")));
 }
+
+/// onboarding-add-account-provider-picker (D151): + opens the picker over
+/// the whole Accounts pane: four 62 pt rows, Google selected with its
+/// Continue button, the other three "coming later" (REQ-PRV-29) and not
+/// selectable by key; Escape closes it.
+#[gpui::test]
+fn add_account_picker_follows_the_onboarding_frame(cx: &mut TestAppContext) {
+    let _h = setup(cx, "picker-frame", |_| {});
+    let (h, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Accounts);
+    assert!(has(&mut vcx, "accounts-list"));
+    click(&mut vcx, "account-add");
+    assert!(has(&mut vcx, "add-picker"));
+    assert!(!has(&mut vcx, "accounts-list"), "the picker takes the whole pane");
+    for k in ["gmail", "microsoft", "jmap", "imap"] {
+        let b = vcx.debug_bounds(sel(format!("add-tile-{k}"))).unwrap_or_else(|| panic!("{k} row"));
+        assert_eq!(f32::from(b.size.height), 62., "{k}");
+    }
+    let g = vcx.debug_bounds(sel("add-tile-gmail".into())).unwrap();
+    let m = vcx.debug_bounds(sel("add-tile-microsoft".into())).unwrap();
+    assert!(f32::from(m.origin.y) > f32::from(g.origin.y) + 62., "a list, not a row of tiles");
+    assert!(f32::from(g.size.width) > 500., "rows run the pane's width: {g:?}");
+    assert!(has(&mut vcx, "add-continue"));
+    let selected = |vcx: &mut VisualTestContext| h.update(vcx, |v, _, _| v.adding.as_ref().map(|a| a.selected)).unwrap();
+    assert_eq!(selected(&mut vcx), Some(0), "Google selected");
+    let tiles = h.update(&mut vcx, |v, _, _| v.adding.as_ref().unwrap().tiles.iter().map(|t| (t.enabled, t.badge)).collect::<Vec<_>>()).unwrap();
+    assert_eq!(tiles.iter().filter(|t| t.0).count(), 1, "only Google in M1");
+    assert!(tiles.iter().filter(|t| !t.0).all(|t| t.1 == Some("coming later")));
+    vcx.simulate_keystrokes("2");
+    assert_eq!(selected(&mut vcx), Some(0), "Microsoft is coming later: 2 does not select it");
+    vcx.simulate_keystrokes("down");
+    assert_eq!(selected(&mut vcx), Some(0), "↓ stays on the one enabled row");
+    vcx.simulate_keystrokes("escape");
+    assert!(h.update(&mut vcx, |v, _, _| v.adding.is_none()).unwrap(), "Escape closes the picker");
+}
+
+/// The onboarding capture scenes draw headless before any capture (D151):
+/// the picker, and the waiting step with REQ-PRV-04's base scopes only.
+#[gpui::test]
+fn add_account_capture_scenes_draw_headless(cx: &mut TestAppContext) {
+    for state in ["picker", "waiting"] {
+        let _h = setup(cx, &format!("add-{state}"), |s| riffle_app::design_capture::settings_pane(s, "accounts"));
+        let (h, mut vcx) = open(cx);
+        h.update(&mut vcx, |v, _, cx| {
+            riffle_app::design_capture::add_account(v, state);
+            cx.notify();
+        })
+        .unwrap();
+        vcx.run_until_parked();
+        let want = if state == "picker" { "add-picker" } else { "add-waiting" };
+        assert!(has(&mut vcx, want), "{state}: {want} drawn");
+        if state == "waiting" {
+            assert!(has(&mut vcx, "add-waiting-details"));
+        }
+        vcx.update(|w, _| w.remove_window());
+        cx.run_until_parked();
+    }
+}

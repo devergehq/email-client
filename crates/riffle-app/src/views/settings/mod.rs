@@ -527,6 +527,43 @@ impl SettingsView {
             }
             return;
         }
+        // The add-account picker (D151): 1–4 pick a row, ↑ ↓ move, Return
+        // continues, Escape cancels.
+        if let Some(a) = self.adding.as_mut().filter(|a| matches!(a.step, crate::accounts::Step::Picker | crate::accounts::Step::Failed(_))) {
+            let m = &k.modifiers;
+            if !m.platform && !m.control && !m.alt {
+                let handled = match k.key.as_str() {
+                    d @ ("1" | "2" | "3" | "4") => {
+                        a.select(d.parse::<usize>().unwrap() - 1);
+                        true
+                    }
+                    "down" => {
+                        a.step_selection(1);
+                        true
+                    }
+                    "up" => {
+                        a.step_selection(-1);
+                        true
+                    }
+                    "enter" => {
+                        let kind = a.tiles.get(a.selected).filter(|t| t.enabled).map(|t| t.kind);
+                        if let Some(kind) = kind {
+                            self.choose_tile(kind, cx);
+                        }
+                        true
+                    }
+                    "escape" => {
+                        self.adding = None;
+                        true
+                    }
+                    _ => false,
+                };
+                if handled {
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         // Keyboard navigation (REQ-USR-06): panes with ⌘] / ⌘[ (and
         // ctrl-tab), rows with tab / ↑ ↓, values with space and ← →.
         if self.editing.is_none() && self.rule.is_none() {
@@ -1301,9 +1338,12 @@ impl SettingsView {
                 }))
             }));
         let list = div().flex().flex_col().gap(px(SPACING[2])).child(list).child(buttons);
-        let detail = if let Some(a) = &self.adding {
-            self.add_account_sheet(t, a, cx)
-        } else if let Some(id) = self.removing.clone() {
+        // Adding an account takes the whole pane, as the onboarding frames
+        // draw it as a window of its own (D151).
+        if let Some(a) = &self.adding {
+            return self.add_account_sheet(t, a, cx);
+        }
+        let detail = if let Some(id) = self.removing.clone() {
             self.remove_confirm(t, s, id, cx)
         } else {
             match self.selected_account.as_deref().and_then(|id| s.account(id)) {
@@ -1731,27 +1771,101 @@ impl SettingsView {
         }));
         match &a.step {
             Step::Picker | Step::Failed(_) => {
-                col = col.child(text(t, "Add Account", "text.primary", "font.ui.emphasis")).debug_selector(|| "add-picker".into());
+                // onboarding-add-account-provider-picker (D151): a title, one
+                // line, a bordered row per provider (icon, name, what it is,
+                // what it syncs or "Coming later", its number key), then a
+                // note and the primary Continue.
+                col = col
+                    .debug_selector(|| "add-picker".into())
+                    .gap(px(12.))
+                    .child(text(t, "Add an account", "text.primary", "font.ui.emphasis").text_size(px(22.)).line_height(px(28.)))
+                    .child(text(t, "Riffle connects directly to your provider. Your mail and tokens stay on this Mac.", "text.secondary", "font.ui"));
                 if let Step::Failed(e) = &a.step {
-                    col = col.child(text(t, e.clone(), "text.secondary", "font.footer"));
+                    col = col.child(text(t, e.clone(), "critical.text", "font.footer"));
                 }
-                let mut tiles = div().flex().flex_row().gap(px(SPACING[2]));
-                for tile in &a.tiles {
+                let mut rows = div().flex().flex_col().gap(px(10.));
+                for (i, tile) in a.tiles.iter().enumerate() {
                     let kind = tile.kind;
-                    let title = match tile.badge {
-                        Some(b) => format!("{} · {b}", tile.title),
-                        None => tile.title.to_string(),
-                    };
+                    let (icon, name, what, syncs, _) = provider_copy(kind);
+                    let on = i == a.selected && tile.enabled;
                     let sel = format!("add-tile-{}", crate::settings::accounts::kind_str(kind));
-                    let mut c = chip(t, sel, title, false);
-                    c = if tile.enabled {
-                        c.on_click(cx.listener(move |this, _, _, cx| this.choose_tile(kind, cx)))
+                    let fg = if tile.enabled { "text.primary" } else { "text.tertiary" };
+                    let tag = if tile.enabled { syncs.to_string() } else { "Coming later".to_string() };
+                    let mut row = div()
+                        .id(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .role(Role::RadioButton)
+                        .aria_label(if tile.enabled { name.to_string() } else { format!("{name}, coming later") })
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .px(px(16.))
+                        .h(px(62.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("border.subtle") })
+                        .when(on, |d| d.bg(t.hsla("bg.raised")))
+                        .child(crate::icons::icon(icon, 18.0, t.hsla(fg)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(text(t, name, fg, "font.ui.emphasis"))
+                                .child(text(t, what, if tile.enabled { "text.secondary" } else { "text.tertiary" }, "font.footer")),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(move || format!("add-tile-tag-{i}"))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(t.hsla("border.subtle"))
+                                .child(text(t, tag, "text.secondary", "font.footer").text_size(px(11.))),
+                        )
+                        .child(text(t, (i + 1).to_string(), "text.tertiary", "font.footer").font_family(t.font("font.mono").family));
+                    row = if tile.enabled {
+                        row.cursor_pointer().on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                            let _ = ev;
+                            if let Some(a) = this.adding.as_mut() {
+                                a.select(i);
+                            }
+                            // A click continues with that provider, as Return does.
+                            this.choose_tile(kind, cx);
+                        }))
                     } else {
-                        c.text_color(t.hsla("text.tertiary"))
+                        row
                     };
-                    tiles = tiles.child(c);
+                    rows = rows.child(row);
                 }
-                col = col.child(tiles).child(cancel);
+                let chosen = a.tiles.get(a.selected).filter(|t| t.enabled).map(|t| t.kind);
+                let cont = div()
+                    .id("add-continue")
+                    .debug_selector(|| "add-continue".into())
+                    .role(Role::Button)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(14.))
+                    .py(px(6.))
+                    .rounded(px(6.))
+                    .bg(t.accent_hsla(AccentRole::DefaultButton))
+                    .child(text(t, format!("Continue with {}", chosen.map(|k| provider_copy(k).4).unwrap_or("provider")), "accent.on", "font.ui.emphasis"))
+                    .child(text(t, "⏎", "accent.on", "font.footer").font_family(t.font("font.mono").family).opacity(0.7))
+                    .when_some(chosen, |d, kind| d.cursor_pointer().aria_label(format!("Continue with {}", provider_copy(kind).4)).on_click(cx.listener(move |this, _, _, cx| this.choose_tile(kind, cx))));
+                col = col.child(rows).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .pt(px(4.))
+                        .child(div().flex_1().child(text(t, "Name, colour and Mine or Client are set on the next step.", "text.tertiary", "font.footer")))
+                        .child(cancel)
+                        .child(cont),
+                );
             }
             Step::Client { client_id, client_secret } => {
                 col = col
@@ -1762,7 +1876,23 @@ impl SettingsView {
                     .child(div().flex().flex_row().gap(px(SPACING[1])).child(cancel).child(chip(t, "add-client-continue", "Continue", false).on_click(cx.listener(|this, _, _, cx| this.submit_client(cx)))));
             }
             Step::Waiting { .. } => {
-                col = col.child(text(t, "Continue in your browser", "text.primary", "font.ui.emphasis")).child(text(t, "Sign in to Google and allow Riffle. This sheet moves on when you are done.", "text.secondary", "font.ui")).child(cancel);
+                // onboarding-oauth-and-re-auth-states, "Waiting for browser"
+                // (D151). The details are the flow's real parameters
+                // (REQ-PRV-04): base scopes only, never an optional one.
+                let mono = t.font("font.mono").family;
+                let mut details = div().debug_selector(|| "add-waiting-details".into()).flex().flex_col().gap(px(4.)).p(px(12.)).rounded(px(6.)).bg(t.hsla("bg.raised"));
+                for l in ["redirect: http://127.0.0.1 (loopback, port from macOS)", "PKCE S256 · state checked", "scopes: gmail.modify · openid · email"] {
+                    details = details.child(text(t, l, "text.secondary", "font.footer").font_family(mono.clone()).text_size(px(11.)));
+                }
+                col = col
+                    .debug_selector(|| "add-waiting".into())
+                    .gap(px(12.))
+                    .max_w(px(420.))
+                    .child(div().flex().items_center().gap(px(8.)).child(crate::icons::icon("globe", 14.0, t.hsla("text.secondary"))).child(text(t, "Waiting for browser", "text.secondary", "font.footer")))
+                    .child(text(t, "Finish signing in in your browser", "text.primary", "font.ui.emphasis").text_size(px(17.)).line_height(px(22.)))
+                    .child(text(t, "Riffle opened accounts.google.com. Come back here when you're done.", "text.secondary", "font.ui"))
+                    .child(details)
+                    .child(div().flex().child(cancel));
             }
             Step::Confirm(f) => {
                 col = col
@@ -1847,6 +1977,19 @@ impl Render for SettingsView {
                         .on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx))),
                 ),
             )
+    }
+}
+
+/// The onboarding picker's copy per provider (D151): icon, name, what it
+/// uses, what it syncs, and the short name for "Continue with …". Generic
+/// IMAP signs in with an app password at launch (D42).
+fn provider_copy(kind: riffle_core::ProviderKind) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+    use riffle_core::ProviderKind::*;
+    match kind {
+        Gmail => ("mail", "Google — Gmail & Workspace", "Gmail API · OAuth with your own Google Cloud client", "Labels, threads, push", "Google"),
+        Microsoft => ("building-2", "Microsoft 365 & Outlook.com", "Microsoft Graph · OAuth (work accounts may need admin consent)", "Labels, threads, push", "Microsoft"),
+        Jmap => ("server", "Fastmail & JMAP", "JMAP with app password or OAuth", "Labels, threads, push", "Fastmail"),
+        Imap => ("at-sign", "iCloud, Yahoo & other IMAP", "IMAP/SMTP · app password", "Folders, IDLE", "IMAP"),
     }
 }
 
