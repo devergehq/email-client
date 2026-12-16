@@ -67,12 +67,13 @@ impl fmt::Display for Condition {
     }
 }
 
-/// Non-class actions a user rule may take (08: add a `fini/` label,
+/// Non-class actions a user rule may take (08: add a `Fini/` label,
 /// done, star, mute, notify, stop).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum RuleAction {
-    /// Add a label under `fini/` (any other prefix is refused at compile).
+    /// Add a label under `Fini/` (any other prefix is refused at compile). A
+    /// legacy `fini/receipts` is accepted and written as `Fini/Receipts`.
     AddLabel { label: String },
     Done,
     Star,
@@ -142,8 +143,9 @@ impl UserRule {
         }
         for a in &self.actions {
             if let RuleAction::AddLabel { label } = a {
-                if !label.starts_with("fini/") || label.starts_with("fini/class/") {
-                    return Err(RuleError(format!("rule {}: may only add fini/ labels other than fini/class/*, got {label}", self.id)));
+                let under_fini = fini_core::label::is_fini_name(label) && !label.eq_ignore_ascii_case(fini_core::label::FINI_PARENT);
+                if !under_fini || matches!(fini_core::Label::parse(label), fini_core::Label::Class(_) | fini_core::Label::State) {
+                    return Err(RuleError(format!("rule {}: may only add Fini/ labels other than the class labels, got {label}", self.id)));
                 }
             }
         }
@@ -294,5 +296,12 @@ mod tests {
         assert!(r.matches(&it));
         let bad = UserRule { actions: vec![RuleAction::AddLabel { label: "INBOX".into() }], ..UserRule::class_rule("b", vec![Condition::HasAttachment], MailClass::Important) };
         assert!(bad.compile().is_err());
+        let with = |label: &str| UserRule { actions: vec![RuleAction::AddLabel { label: label.into() }], ..UserRule::class_rule("b", vec![Condition::HasAttachment], MailClass::Important) };
+        for ok in ["Fini/Receipts", "fini/receipts"] {
+            assert!(with(ok).compile().is_ok(), "{ok}");
+        }
+        for refused in ["Fini/Important", "fini/class/important", "Fini", "fini/state", "Finance/x"] {
+            assert!(with(refused).compile().is_err(), "{refused}");
+        }
     }
 }

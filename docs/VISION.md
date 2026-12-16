@@ -32,10 +32,10 @@ Cost is not the main argument; control and the agent interface are. Superhuman B
 | `E` | Done | remove `INBOX`. This is what Superhuman's Done did: it archives. The message stays searchable and in All Mail. |
 | `S` | Star | toggle `STARRED` |
 | `G I` / `G O` | Important / Other split | `Important` = `IMPORTANT` ∪ `STARRED` ∪ rules; `Other` = the rest of `INBOX` |
-| `Z` *(later)* | Snooze | `fini/snoozed` label plus a local due time; the message returns to the inbox on the next launch after it is due |
+| `Z` *(later)* | Snooze | `Fini/Snoozed` label plus a local due time; the message returns to the inbox on the next launch after it is due |
 | `U` | Undo | reverses the last label change (local stack) |
 
-*Open question: whether Done removes `INBOX` (recommended) or applies a `fini/done` label that leaves the message in the Gmail inbox. See Decisions.*
+*Open question: whether Done removes `INBOX` (recommended) or applies a `Fini/Done` label that leaves the message in the Gmail inbox. See Decisions.*
 
 ## Architecture
 

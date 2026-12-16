@@ -16,7 +16,7 @@ pub struct DryRunHit {
     pub subject: String,
     pub from: String,
     pub date_ms: i64,
-    /// The class the message carries now (`fini/class/*`).
+    /// The class the message carries now (its `Fini/<class>` label).
     pub current_class: Option<MailClass>,
     /// The class it would get with the rule saved.
     pub new_class: MailClass,

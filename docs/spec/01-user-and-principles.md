@@ -85,13 +85,13 @@ Each principle below is restated as a testable requirement in the Requirements s
 | Limitation | Effect | How Fini overcomes it |
 |---|---|---|
 | Classification without a model will misfile some mail | A critical message could land in a noise class or the Screener | Authenticated critical detectors outrank broad user rules and are tuned for recall; a keyword scan marks "possibly critical" items in the Screener and every non-critical class, shown as a count line in the Critical band header that one key opens and counted in the Dock badge (`03-inbox-triage.md`, REQ-TRI-38 to REQ-TRI-41); the Reclassify command teaches the sender; the reason for every class is visible |
-| Server-side state cannot express every feature (Gmail has no public snooze or mute in its API) | Some features need Fini's own labels plus local timers | Fini-owned labels under `fini/` carry the state to the server; anything local is listed explicitly in the owning spec file |
+| Server-side state cannot express every feature (Gmail has no public snooze or mute in its API) | Some features need Fini's own labels plus local timers | Fini-owned labels under `Fini/` carry the state to the server; anything local is listed explicitly in the owning spec file |
 | One person's taste is the spec | The product may suit few others | Every opinionated default is a setting with the default named in `12-settings.md` |
 | Agents can be manipulated by the mail they read | An agent could be told to bury a critical message | Agents cannot override a user rule or a critical detector, cannot send, and every agent write is audited and reversible (see `03-inbox-triage.md`, `08-agents-mcp.md`) |
 | macOS first | Windows users wait | Platform services behind traits from day one (`14-platform-architecture.md`) |
 | Gmail-only providers at MVP (VISION decision) | Client mail hosted on Microsoft 365 is not in the unified inbox at MVP, so one of Patrick's identities is outside Fini at first | The provider tiers in `02-accounts-providers.md` put Microsoft 365 via Graph in the next tier; until then that client's mail is read in the client's own web mail (Outlook on the web), and REQ-USR-19 is tested with a Google Workspace client |
 | A client admin may refuse to trust the BYO OAuth client or to give written consent | That client's account cannot be connected at all, or only with consent missing | Fini never works around a client's policy. The account stays in the client's web mail; if trust is granted without written consent, the account is added but excluded from agents and remote models (D4). REQ-USR-19 names a client account whose admin has granted both |
-| Fini writes state into client-owned mailboxes | `fini/*` labels are visible to a client's admin and fall under the client's retention | "Store Fini state on this account" is Local only by default for client Workspaces (`03-inbox-triage.md`, REQ-TRI-47), a stated local-state exception to REQ-USR-05 |
+| Fini writes state into client-owned mailboxes | `Fini/*` labels are visible to a client's admin and fall under the client's retention | "Store Fini state on this account" is Local only by default for client Workspaces (`03-inbox-triage.md`, REQ-TRI-47), a stated local-state exception to REQ-USR-05 |
 
 ## Requirements
 
@@ -104,7 +104,7 @@ Each principle below is restated as a testable requirement in the Requirements s
 - **REQ-USR-04** Classification never makes a message unreachable: every message in every class is viewable in its view, in All Mail and through search.
   Acceptance: A message classified as marketing is listed in the Marketing view and returned by a search for its subject; no class causes deletion, trashing or spam-marking.
 - **REQ-USR-05** Every triage state Fini shows is stored on the provider (Gmail labels for Google accounts), except states explicitly listed as local in the owning spec file.
-  Acceptance: After marking done, starring and reclassifying messages in Fini, the Gmail web UI shows the same INBOX, STARRED and `fini/` labels within one sync interval (60 seconds).
+  Acceptance: After marking done, starring and reclassifying messages in Fini, the Gmail web UI shows the same INBOX, STARRED and `Fini/` labels within one sync interval (60 seconds).
 - **REQ-USR-06** Every user action in Fini can be performed from the keyboard without a pointing device.
   Acceptance: A scripted run of the full triage, read, reply, compose, search and settings flows completes using only key events, with no mouse events recorded.
 - **REQ-USR-07** The window footer always shows the keys available in the current context.

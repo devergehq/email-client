@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub enum TriageAction {
     /// Remove `INBOX` (Gmail archive). The `E` key (decisions D1).
     Done,
-    /// `E` under Settings › Done does › "Add the fini/done label, keep in
+    /// `E` under Settings › Done does › "Add the Fini/Done label, keep in
     /// Inbox" (REQ-SET-09): add [`DONE_LABEL`], leave `INBOX` in place.
     DoneLabel,
     /// Restore `INBOX` (Move to Inbox).
@@ -27,22 +27,22 @@ pub enum TriageAction {
     MarkRead,
     /// Add `UNREAD` to the latest message.
     MarkUnread,
-    /// Add `fini/snoozed`, remove `INBOX`.
+    /// Add `Fini/Snoozed`, remove `INBOX`.
     Snooze { until_ms: i64 },
-    /// Remove `fini/snoozed`, add `INBOX` (due, or user un-snooze).
+    /// Remove `Fini/Snoozed`, add `INBOX` (due, or user un-snooze).
     Unsnooze,
-    /// Add `fini/muted`, remove `INBOX`.
+    /// Add `Fini/Muted`, remove `INBOX`.
     Mute,
-    /// Replace `fini/class/*` on every message.
+    /// Replace `Fini/<class>` on every message.
     Reclassify(MailClass),
-    /// Remove `fini/screener`.
+    /// Remove `Fini/Screener`.
     ScreenIn,
-    /// Remove `fini/screener` and `INBOX`, add `fini/screened-out`.
+    /// Remove `Fini/Screener` and `INBOX`, add `Fini/Screened Out`.
     ScreenOut,
 }
 
 /// The label [`TriageAction::DoneLabel`] adds.
-pub const DONE_LABEL: &str = "fini/done";
+pub const DONE_LABEL: &str = "Fini/Done";
 
 impl TriageAction {
     /// Name used in the undo toast ("Done · U to undo").
@@ -144,7 +144,7 @@ impl LabelDelta {
         }
     }
 
-    /// Drop `fini/*` state labels (for Local-only accounts, 03 REQ-TRI-47,
+    /// Drop Fini's state labels (for Local-only accounts, 03 REQ-TRI-47,
     /// which keep that state in the local store instead).
     pub fn provider_part(&self, local_only: bool) -> Self {
         if !local_only {

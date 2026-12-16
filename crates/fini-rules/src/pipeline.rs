@@ -85,7 +85,7 @@ impl Classification {
         self.stage.is_unclassified()
     }
 
-    /// The label change that leaves exactly one `fini/class/*` label on
+    /// The label change that leaves exactly one `Fini/<class>` label on
     /// the message: this class (REQ-TRI-14, REQ-AGT-23).
     pub fn class_delta(&self, m: &Message) -> LabelDelta {
         let others: Vec<Label> = MailClass::ALL.into_iter().filter(|c| *c != self.class).map(Label::Class).collect();

@@ -156,7 +156,7 @@ pub struct Triage {
 pub fn provider_delta(d: &LabelDelta, local_only: bool) -> LabelDelta {
     let mut p = d.provider_part(local_only);
     if local_only {
-        let fini = |l: &Label| l.name().starts_with("fini/");
+        let fini = |l: &Label| fini_core::label::is_fini_name(&l.name());
         p.add.retain(|l| !fini(l));
         p.remove.retain(|l| !fini(l));
     }

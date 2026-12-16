@@ -91,7 +91,7 @@ The left column is a Table of accounts (colour dot, short label, address, status
 |---|---|---|---|
 | Views in the sidebar | Table of checkboxes, in 03's order (not reorderable, because 03 fixes the order): Inbox, Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed (when shipped), Muted, Screened Out. Inbox cannot be unticked | all on | `inbox.views`; 12 lists 03's views and defines none (D36) |
 | View at launch | Popup (ticked views) | Inbox | `inbox.launch_view` = `inbox` (REQ-TRI-01) |
-| Done does | Radio: "Archive (remove from Inbox)" / "Add the fini/done label, keep in Inbox" | Archive | `inbox.done_action` = `archive` (VISION decision, awaiting Patrick's confirmation; see `decisions.md`) |
+| Done does | Radio: "Archive (remove from Inbox)" / "Add the Fini/Done label, keep in Inbox" | Archive | `inbox.done_action` = `archive` (VISION decision, awaiting Patrick's confirmation; see `decisions.md`) |
 | After Done, show | Popup: Next older thread / Next newer thread / Back to list | Next older thread | `inbox.after_done` |
 | Undo history | Stepper 50–500 | 50 actions | `inbox.undo_depth`; the minimum is REQ-TRI-25's 50 |
 | Undo toast stays for | Popup: 5 s / 8 s / 10 s | 5 s | `inbox.undo_toast_secs`; the minimum is REQ-TRI-26's five seconds |
@@ -310,7 +310,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 - **REQ-SET-08** Setting an account's ownership to Client's Workspace turns off that account's agent visibility and enables external-domain send warnings by default.
   Acceptance: After choosing Client's Workspace for Acme, Agents & MCP shows Acme unchecked, and an MCP `list_accounts()` call omits Acme.
 - **REQ-SET-09** Inbox & Triage exposes the Done action choice, defaulting to Archive (remove `INBOX`), and the choice changes the Gmail label operation that `E` performs.
-  Acceptance: With the default, `E` removes `INBOX` from the thread in Gmail; after switching to the label option, `E` adds `fini/done` and leaves `INBOX` present.
+  Acceptance: With the default, `E` removes `INBOX` from the thread in Gmail; after switching to the label option, `E` adds `Fini/Done` and leaves `INBOX` present.
 - **REQ-SET-10** The MCP server is off on first launch; a client exists only after a human creates it in Agents & MCP, receives 08's default scopes (`read:meta`, `read:body`, `read:headers`), and sees its token exactly once; no scope that permits sending exists in the UI or the settings schema.
   Acceptance: On a fresh install the MCP socket file does not exist. After enabling and creating client `bob` with defaults, the sheet shows the token once; closing and reopening `bob` shows no token and offers only "Regenerate token…"; `bob` calling `set_labels` gets `scope write:labels not granted`; the settings JSON schema has no `send` scope value.
 - **REQ-SET-11** Pause agents is 08's global pause (REQ-AGT-35): while on, every write tool returns `agents_paused` and changes nothing, reads and events continue, the inbox agent makes no model requests, the state survives a restart, and the same state shows in the App and Dock menus and the menu bar extra.

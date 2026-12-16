@@ -767,8 +767,8 @@ fn usr_05_done_star_and_reclassify_reach_gmail_labels_within_one_sync() {
     assert!(!g.label_names("a").contains("INBOX"));
     assert!(g.label_names("b").contains("STARRED"));
     let c = g.label_names("c");
-    assert!(c.contains("fini/class/marketing"), "{c:?}");
-    assert_eq!(c.iter().filter(|l| l.starts_with("fini/class/")).count(), 1, "{c:?}");
+    assert!(c.contains("Fini/Marketing"), "{c:?}");
+    assert_eq!(c.iter().filter(|l| fini_core::MailClass::from_label_name(l).is_some()).count(), 1, "{c:?}");
     integration::runtime::uninstall();
 }
 
@@ -935,7 +935,7 @@ fn prv_10_reauth_from_banner_replays_queued_writes_without_redownload() {
     let g = world.gmail("dev");
     assert!(!g.label_names("a").contains("INBOX"));
     assert!(g.label_names("b").contains("STARRED"));
-    assert!(g.label_names("c").contains("fini/class/marketing"));
+    assert!(g.label_names("c").contains("Fini/Marketing"));
     assert_eq!(world.integ.outbox_len(&AccountId::new("dev")), 0);
     assert_eq!(g.gets.load(Ordering::SeqCst), gets_before, "no cached message re-downloaded");
 
@@ -1303,10 +1303,10 @@ fn set_09_live_done_with_label_action_adds_fini_done_and_keeps_inbox() {
     world.tick();
     let g = world.gmail("dev");
     let a = g.label_names("a");
-    assert!(a.contains("fini/done"), "{a:?}");
+    assert!(a.contains("Fini/Done"), "{a:?}");
     assert!(a.contains("INBOX"), "INBOX stays: {a:?}");
     let b = g.label_names("b");
-    assert!(!b.contains("INBOX") && !b.contains("fini/done"), "{b:?}");
+    assert!(!b.contains("INBOX") && !b.contains("Fini/Done"), "{b:?}");
     integration::runtime::uninstall();
 }
 
