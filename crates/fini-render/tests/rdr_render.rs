@@ -477,3 +477,81 @@ fn rdr_28_body_text_in_document_order() {
     let mut b = OpenedBody::open(&ParsedMessage::parse(&html_message("a@example.com", html)), &settings(), &RemotePolicy::default(), &svc);
     assert_eq!(html_text(&mut b), "Invoice 1042 Due 1 Jan Consulting $900.00 Total $990.00 Thank you.");
 }
+
+// ---- Retina scale: height, hit-testing and width ------------------------------------------------
+//
+// The app renders at scale 2 on Retina. Blitz lays out in CSS px and applies
+// the scale only when painting, so the logical height and hit points must not
+// be scaled again: before this, a scale-2 body measured half its height (cut
+// off) and every click was tested at twice its coordinates.
+
+const TALL_WITH_LINK: &str = r#"<div style="height:1500px">Tall</div><a href="https://example.org/end" style="display:block;height:40px">End</a>"#;
+
+fn open_at(html: &str, width: u32, scale: f32, fetcher: &CountingFetcher) -> OpenedBody {
+    let t = trackers();
+    let svc = Services { engine: &BlitzEngine, fetcher, trackers: &t };
+    OpenedBody::open(&ParsedMessage::parse(&html_message("a@example.com", html)), &ReaderSettings { width, scale, ..Default::default() }, &RemotePolicy::default(), &svc)
+}
+
+#[test]
+fn retina_scale_height_is_the_full_content_height() {
+    let f = CountingFetcher::default();
+    let mut one = open_at(TALL_WITH_LINK, 400, 1.0, &f);
+    let mut two = open_at(TALL_WITH_LINK, 400, 2.0, &f);
+    let (Body::Html(a), Body::Html(b)) = (&mut one.body, &mut two.body) else { panic!("html") };
+    // 8 px margins, 1500 px block, 40 px link.
+    assert!((a.height() - 1556.0).abs() < 1.0, "scale 1: {}", a.height());
+    assert!((b.height() - a.height()).abs() < 1.0, "scale 2 must measure the same logical height, got {} vs {}", b.height(), a.height());
+    // The painted bitmap covers all of it, in device pixels.
+    let h = b.height();
+    let bm = b.paint(0.0, h).unwrap();
+    assert_eq!(bm.height, (h * 2.0).ceil() as u32);
+}
+
+#[test]
+fn retina_scale_link_at_hits_the_drawn_position() {
+    let f = CountingFetcher::default();
+    let mut b = open_at(TALL_WITH_LINK, 400, 2.0, &f);
+    let Body::Html(r) = &mut b.body else { panic!("html") };
+    // The link is drawn from y = 8 + 1500 to 1548, in logical px.
+    assert_eq!(r.link_at(20.0, 1528.0).map(|h| h.href).as_deref(), Some("https://example.org/end"));
+    assert!(r.link_at(20.0, 764.0).is_none(), "half the coordinates is the tall block, not the link");
+}
+
+#[test]
+fn set_width_relayouts_in_place_without_fetching_again() {
+    let f = CountingFetcher::default();
+    let html = format!("<img src=\"https://img.vendor-cdn.com/hero.png\" style=\"display:block\"><p style=\"font-size:20px\">{}</p>", "word ".repeat(200));
+    let t = trackers();
+    let svc = Services { engine: &BlitzEngine, fetcher: &f, trackers: &t };
+    let mut policy = RemotePolicy::default();
+    let mut b = OpenedBody::open(&ParsedMessage::parse(&html_message("a@example.com", &html)), &ReaderSettings { width: 900, scale: 2.0, ..Default::default() }, &policy, &svc);
+    b.choose(RemoteChoice::LoadOnce, &mut policy, &svc);
+    let fetched = f.count();
+    assert_eq!(fetched, 1);
+    let Body::Html(r) = &mut b.body else { panic!("html") };
+    let wide = r.height();
+    assert!(b.set_width(450, &policy, &svc));
+    assert_eq!(b.width(), 450);
+    let Body::Html(r) = &mut b.body else { panic!("html") };
+    assert!(r.height() > wide + 100.0, "narrower wraps taller: {} vs {wide}", r.height());
+    assert_eq!(f.count(), fetched, "a width change fetches nothing again");
+    assert!(b.banner.is_none(), "the load-once choice survives the relayout");
+    assert!(!b.set_width(450, &policy, &svc), "same width: nothing to do");
+}
+
+#[test]
+fn email_wider_than_its_column_is_laid_out_at_its_own_width() {
+    let f = CountingFetcher::default();
+    let html = r#"<table width="600" style="width:600px"><tr><td><a href="https://example.org/right" style="display:block;margin-left:500px;height:40px">Right</a></td></tr></table>"#;
+    let mut b = open_at(html, 400, 2.0, &f);
+    let Body::Html(r) = &mut b.body else { panic!("html") };
+    let w = r.layout_width().expect("Blitz reports its layout width");
+    assert!(w >= 600 && w <= 640, "laid out at the table's own width, not clipped to 400: {w}");
+    // Its right side is laid out, so a link there is hit in laid-out px.
+    assert_eq!(r.link_at(540.0, 30.0).map(|h| h.href).as_deref(), Some("https://example.org/right"));
+    // An email that fits keeps the column's width.
+    let mut fits = open_at("<p>Short</p>", 400, 2.0, &f);
+    let Body::Html(r) = &mut fits.body else { panic!("html") };
+    assert_eq!(r.layout_width(), Some(400));
+}

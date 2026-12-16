@@ -223,6 +223,13 @@ pub fn harbour_raw() -> Vec<u8> {
     raw
 }
 
+/// The `html-mail` scene's body: a synthetic designed newsletter (a centred
+/// 600 px table on a tinted page, taller than the window, with buttons and a
+/// remote logo), for capturing how the reader draws HTML mail.
+pub fn html_newsletter_raw() -> Vec<u8> {
+    include_bytes!("../fixtures/html-newsletter.eml").to_vec()
+}
+
 /// Point the reader at the frame's message: its raw source, Gmail's facts
 /// and a local re-verification that agrees with the provider.
 pub fn configure_reader() {
@@ -542,7 +549,7 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         "raw" => crate::state::mailbox::View::Inbox,
         _ => crate::state::mailbox::View::Important,
     };
-    if matches!(req.scene.as_str(), "reading" | "reply") {
+    if matches!(req.scene.as_str(), "reading" | "reply" | "html-reading") {
         // Reader Off (stacked) with Harbour Legal open full width.
         model.layout.reader = crate::state::layout::ReaderPosition::Off;
         model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
@@ -575,13 +582,22 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
     }
     configure_reader();
+    // The html-mail scenes: an HTML body in the inbox frame's reader
+    // (html-mail) or open full width (html-reading), with no metadata panel
+    // over it.
+    let html = matches!(req.scene.as_str(), "html-mail" | "html-reading");
+    if html {
+        let mut src = crate::reader::MemorySource::default();
+        src.insert(fini_core::ids::MessageId::new("t-harbour-m1"), html_newsletter_raw());
+        crate::reader::configure(|s| s.source = Box::new(src));
+    }
     // Open with the panel showing: a late toggle may never be drawn. The
     // raw source frame shows the raw view instead (opened once painted).
     let raw = req.scene == "raw";
-    crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
+    crate::reader::configure(|s| if raw { s.raw_on_open = true } else if !html { s.metadata_on_open = true });
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
-    capture_after(cx, req, !raw);
+    capture_after(cx, req, !raw && !html);
 }
 
 /// Wait for the window to paint, capture it, then quit.

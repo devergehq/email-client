@@ -82,12 +82,17 @@ struct Opened<'a> {
 }
 
 fn open_with<'a>(cx: &'a mut TestAppContext, mb: Mailbox, src: MemorySource, name: &str, dark: bool) -> Opened<'a> {
+    open_scaled(cx, mb, src, name, dark, 1.0, 1300.)
+}
+
+/// [`open_with`] at a bitmap scale (2.0 is Retina, as the app ships) and window width.
+fn open_scaled<'a>(cx: &'a mut TestAppContext, mb: Mailbox, src: MemorySource, name: &str, dark: bool, scale: f32, width: f32) -> Opened<'a> {
     let fetches = Arc::new(AtomicUsize::new(0));
     let f = CountingFetcher(fetches.clone());
     reader::configure(|s| {
         s.source = Box::new(src);
         s.fetcher = Box::new(f);
-        s.scale = 1.0;
+        s.scale = scale;
         s.deadline = Duration::from_secs(30);
         s.export_dir = dir(name);
         s.export = fini_render::export::BrowserExport::new(dir(name));
@@ -100,7 +105,7 @@ fn open_with<'a>(cx: &'a mut TestAppContext, mb: Mailbox, src: MemorySource, nam
     if dark {
         view.update(vcx, |v, cx| v.system_appearance_changed(gpui::WindowAppearance::Dark, cx));
     }
-    vcx.simulate_resize(size(px(1300.), px(900.)));
+    vcx.simulate_resize(size(px(width), px(900.)));
     vcx.run_until_parked();
     Opened { view, vcx, shared, fetches }
 }
@@ -786,4 +791,136 @@ fn metadata_panel_hugs_its_grid(cx: &mut TestAppContext) {
     if let Some(c) = o.vcx.debug_bounds("classified-as") {
         assert!(c.top() >= panel.bottom() - px(1.), "Classified as is below the fold: {c:?} vs {panel:?}");
     }
+}
+
+// ---- HTML bodies at Retina scale: full height, column width, links where drawn ------------------
+//
+// The app paints bodies at scale 2. These tests run there: at scale 1 a
+// body measured in device pixels and one measured in logical pixels agree,
+// which is how a half-height, half-scaled hit-test went unseen.
+
+/// Open `raws` at scale 2 in a `width`-pt window, and let the reader measure
+/// its column and lay the body out to it.
+fn open_retina<'a>(cx: &'a mut TestAppContext, raws: &[Vec<u8>], name: &str, width: f32) -> Opened<'a> {
+    let (mb, src) = mailbox(raws);
+    let mut o = open_scaled(cx, mb, src, name, false, 2.0, width);
+    redraw(&mut o);
+    redraw(&mut o);
+    o
+}
+
+/// The width an HTML body may fill: the reader less its side padding.
+fn column_width(o: &mut Opened) -> f32 {
+    let reader = o.vcx.debug_bounds("reader").expect("reader");
+    let pad = o.shared.borrow().theme().metrics().reader_padding_x;
+    f32::from(reader.size.width) - 2.0 * pad
+}
+
+const TALL: &str = "<div style=\"height:1800px;background:#eeeeee\">Top of a tall email</div><p>Bottom line</p>";
+
+#[gpui::test]
+fn rdr_html_body_drawn_at_its_full_content_height(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Tall", "", TALL)];
+    let mut o = open_retina(cx, &raws, "rdr-tall", 1800.);
+    let body = o.vcx.debug_bounds("reader-body-0").expect("body drawn");
+    let laid_out = {
+        let st = state();
+        let mut st = st.borrow_mut();
+        match st.cards[0].body.as_mut().map(|b| &mut b.body) {
+            Some(Body::Html(r)) => r.height(),
+            _ => panic!("an HTML body"),
+        }
+    };
+    assert!(laid_out > 1800.0, "the renderer measured the whole email: {laid_out}");
+    let drawn = f32::from(body.size.height);
+    assert!((drawn - laid_out).abs() <= 1.0, "drawn {drawn} pt tall, content is {laid_out} pt: nothing cut off");
+    // It scrolls with the reader: the pane's scroll range reaches its bottom.
+    let reader = o.vcx.debug_bounds("reader").unwrap();
+    assert!(drawn > f32::from(reader.size.height), "taller than the pane, so the pane scrolls");
+}
+
+#[gpui::test]
+fn rdr_html_body_fills_the_reader_column_not_a_fixed_640(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Wide", "", "<table width=\"100%\"><tr><td>Full width row</td></tr></table>")];
+    // A wide reader: the body is as wide as its column, not 640 pt.
+    let mut o = open_retina(cx, &raws, "rdr-wide", 1800.);
+    let col = column_width(&mut o);
+    assert!(col > 700.0, "the test needs a wide column: {col}");
+    let body = o.vcx.debug_bounds("reader-body-0").expect("body drawn");
+    assert!((f32::from(body.size.width) - col).abs() <= 1.0, "body {} pt in a {col} pt column", f32::from(body.size.width));
+    // Narrow the window: the body follows, never wider than its column.
+    o.vcx.simulate_resize(size(px(1300.), px(900.)));
+    redraw(&mut o);
+    redraw(&mut o);
+    let col = column_width(&mut o);
+    let body = o.vcx.debug_bounds("reader-body-0").unwrap();
+    assert!((f32::from(body.size.width) - col).abs() <= 1.0, "after resize: body {} pt in a {col} pt column", f32::from(body.size.width));
+}
+
+const DEEP_LINK: &str = "<div style=\"height:500px\">Spacer</div><a href=\"https://example.org/deep\" style=\"display:block;height:60px;font-size:30px\">Deep link</a>";
+
+#[gpui::test]
+fn rdr_click_at_a_links_drawn_position_opens_it(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Deep", "", DEEP_LINK)];
+    let mut o = open_retina(cx, &raws, "rdr-deep", 1800.);
+    let body = o.vcx.debug_bounds("reader-body-0").unwrap();
+    // Above the link: the spacer, so nothing opens.
+    o.vcx.simulate_click(at(body, 30., 250.), Modifiers::none());
+    redraw(&mut o);
+    assert!(o.vcx.opened_url().is_none(), "a click on the spacer opens nothing");
+    // The link is the body's last 60 pt (less the 8 pt body margin).
+    let y = f32::from(body.size.height) - 8. - 30.;
+    o.vcx.simulate_click(at(body, 30., y), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/deep"), "the test platform's opener got the link");
+}
+
+/// An image with no intrinsic size until it loads: 0 pt tall while blocked,
+/// a 300 pt square (the 1×1 PNG scaled to its width) once loaded.
+const IMAGE_THEN_LINK: &str = "<img src=\"https://img.vendor-cdn.com/hero.png\" style=\"display:block;width:300px\"><a href=\"https://example.org/after\" style=\"display:block;height:60px;font-size:30px\">After the image</a>";
+
+#[gpui::test]
+fn rdr_link_still_hit_after_load_images_relayout(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Hero", "", IMAGE_THEN_LINK)];
+    let mut o = open_retina(cx, &raws, "rdr-hero", 1800.);
+    let before = o.vcx.debug_bounds("reader-body-0").unwrap();
+    let y = f32::from(before.size.height) - 8. - 30.;
+    o.vcx.simulate_click(at(before, 30., y), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/after"), "hit before loading");
+    // "Load once": the image arrives and pushes the link 300 pt down.
+    let c = o.vcx.debug_bounds("remote-choice-0-0").expect("banner offers load once");
+    o.vcx.simulate_click(c.center(), Modifiers::none());
+    redraw(&mut o);
+    redraw(&mut o);
+    assert_eq!(o.fetches.load(Ordering::SeqCst), 1, "the image was fetched");
+    let after = o.vcx.debug_bounds("reader-body-0").unwrap();
+    let grown = f32::from(after.size.height) - f32::from(before.size.height);
+    assert!(grown >= 290., "the layout grew by the image: {grown} pt");
+    // The link's new drawn spot opens it.
+    let y2 = f32::from(after.size.height) - 8. - 30.;
+    o.vcx.simulate_click(at(after, 30., y2), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/after"), "hit after the relayout");
+}
+
+/// A designed email's fixed 600 pt table, with a button near its right edge.
+const FIXED_600: &str = "<table width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:600px\"><tr><td style=\"height:200px\">Header</td></tr><tr><td><a href=\"https://example.org/button\" style=\"display:block;margin-left:400px;width:180px;height:60px;font-size:20px\">Button</a></td></tr></table>";
+
+#[gpui::test]
+fn rdr_fixed_width_email_shrinks_to_a_narrow_column_and_links_still_hit(cx: &mut TestAppContext) {
+    let raws = vec![html("Vendor <news@vendor.com>", "Fixed", "", FIXED_600)];
+    let mut o = open_retina(cx, &raws, "rdr-fixed", 1300.);
+    let col = column_width(&mut o);
+    assert!(col < 600.0, "the test needs a column narrower than the email: {col}");
+    let body = o.vcx.debug_bounds("reader-body-0").expect("body drawn");
+    let w = f32::from(body.size.width);
+    assert!((w - col).abs() <= 1.0, "the email is shrunk into its {col} pt column, not clipped: {w}");
+    // Laid out at the email's own width (the table plus the 8 pt body
+    // margins) and drawn at the column's: the button, at laid-out x 400..580
+    // and y 200..260 inside the margin, is clicked where it is drawn.
+    let zoom = w / 616.;
+    o.vcx.simulate_click(at(body, (8. + 490.) * zoom, (8. + 230.) * zoom), Modifiers::none());
+    redraw(&mut o);
+    assert_eq!(o.vcx.opened_url().as_deref(), Some("https://example.org/button"));
 }
