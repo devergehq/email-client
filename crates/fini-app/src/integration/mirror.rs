@@ -36,6 +36,7 @@ pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
         let _ = mb.registry.remove(id);
     }
     mirror_triage(&t, mb);
+    mb.notices = t.banners.clone();
     for a in &mut mb.accounts {
         if let Some(s) = status.get(a.id()) {
             a.health = shell_health(&s.state);

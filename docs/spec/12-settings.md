@@ -70,7 +70,7 @@ The left column is a Table of accounts (colour dot, short label, address, status
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Description | Text | the account's display name from the provider, for example "Patrick D'Orival" | `accounts[].name` |
+| Description | Text | `Personal` for gmail.com, otherwise the domain's first part with a capital (`Deverge`). The account's name: the sidebar's account rows and the reader's account chip show it (D158) | `accounts[].name` |
 | Short label | Text (2–4 chars) | first 3 letters of the domain, upper-case (`DEV`); `ME` for gmail.com | `accounts[].label` |
 | Colour | Swatches (the eight account colours in 13) | next unused colour in 13's order | `accounts[].color` |
 | Ownership | Radio: Mine / I administer this Workspace / Client's Workspace | Mine for gmail.com, otherwise asked during onboarding | `accounts[].ownership`; Client's Workspace sets the agent and signature defaults below |

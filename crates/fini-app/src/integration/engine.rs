@@ -256,14 +256,26 @@ pub fn badge_inputs(t: &Triage) -> (Vec<BadgeClass>, UnreadCounts) {
     (classes, counts)
 }
 
-/// One local change sent to the outbox, kept until sync acknowledges it so a
-/// refusal can be reverted.
+/// One local change sent to the outbox. It is kept while the outbox holds it,
+/// so a refusal can be reverted, and for [`STALE_ECHO_SYNCS`] syncs after the
+/// provider accepted it, laid over what sync reports, so a sync that still
+/// carries the old labels (Gmail's history lagging a `batchModify`) cannot
+/// undo it: a message opened and marked read must not turn unread again a
+/// moment later. The cache cannot tell an echo from the change itself: it
+/// took the change optimistically.
 #[derive(Clone, Debug)]
 struct Pending {
     message: MessageId,
     add: BTreeSet<Label>,
     remove: BTreeSet<Label>,
+    /// Syncs since the provider accepted it.
+    since_accepted: u8,
 }
+
+/// Syncs after the provider accepted a change during which a report of the
+/// old labels is taken for an echo; after them the provider's state wins
+/// again (a change made elsewhere, such as marked unread on the phone).
+pub const STALE_ECHO_SYNCS: u8 = 3;
 
 /// One account: its sync engine and what the integration remembers about it.
 pub struct Linked {
@@ -286,9 +298,29 @@ impl Linked {
         let names = self.names();
         for id in ids {
             if let Some(m) = self.store.message(&self.sync.account, id) {
-                self.seen.insert(id.clone(), labels_of(&m, &names));
+                let labels = self.overlaid(id, labels_of(&m, &names));
+                self.seen.insert(id.clone(), labels);
             }
         }
+    }
+
+    /// Provider labels with this message's pending local changes applied over
+    /// them, in the order they were made.
+    fn overlaid(&self, id: &str, mut labels: BTreeSet<Label>) -> BTreeSet<Label> {
+        for p in self.pending.iter().filter(|p| p.message.as_str() == id) {
+            labels.retain(|l| !p.remove.contains(l));
+            labels.extend(p.add.iter().cloned());
+        }
+        labels
+    }
+
+    /// Once the outbox is empty every pending change has been accepted: each
+    /// one ages a sync, and one older than [`STALE_ECHO_SYNCS`] is dropped.
+    fn age_pending(&mut self) {
+        for p in &mut self.pending {
+            p.since_accepted = p.since_accepted.saturating_add(1);
+        }
+        self.pending.retain(|p| p.since_accepted <= STALE_ECHO_SYNCS);
     }
 }
 
@@ -319,7 +351,7 @@ impl LabelSink for OutboxSink<'_> {
         op.message_ids = ids.iter().map(|m| m.0.clone()).collect();
         l.sync.apply_local(vec![op]);
         for m in ids {
-            l.pending.push(Pending { message: m.clone(), add: add.clone(), remove: remove.clone() });
+            l.pending.push(Pending { message: m.clone(), add: add.clone(), remove: remove.clone(), since_accepted: 0 });
         }
         let ids: Vec<String> = ids.iter().map(|m| m.0.clone()).collect();
         l.refresh_seen(&ids);
@@ -535,7 +567,7 @@ impl Integration {
             Self::revert(&self.hub, l, refused);
         }
         if l.sync.status().pending == 0 {
-            l.pending.clear();
+            l.age_pending();
         }
         // 2. Status for the sidebar and the inbox-zero state.
         let status = l.sync.status().clone();
@@ -555,7 +587,7 @@ impl Integration {
         let mut fresh = vec![];
         let mut changed: Vec<(MessageId, BTreeSet<Label>, BTreeSet<Label>)> = vec![];
         for m in &cached {
-            let now = labels_of(m, &names);
+            let now = l.overlaid(&m.provider_message_id, labels_of(m, &names));
             match l.seen.get(&m.provider_message_id) {
                 None => fresh.push(m.clone()),
                 Some(before) if *before != now => {
@@ -711,10 +743,12 @@ impl Integration {
         for r in refused {
             let mut threads: BTreeSet<ThreadKey> = BTreeSet::new();
             let mut revert = vec![];
+            let mut what = "the change";
             for id in &r.op.message_ids {
                 let mid = MessageId::new(id.clone());
                 let Some(pos) = l.pending.iter().rposition(|p| p.message == mid) else { continue };
                 let p = l.pending.remove(pos);
+                what = change_name(&p.add, &p.remove);
                 let inverse = LabelDelta { message: mid.clone(), add: p.remove.clone(), remove: p.add.clone() };
                 t.inbox.apply_delta(&account, &inverse);
                 if let Some(m) = t.inbox.message(&fini_triage::MessageKey { account: account.clone(), message: mid.clone() }) {
@@ -738,7 +772,7 @@ impl Integration {
             }
             l.refresh_seen(&r.op.message_ids);
             if !threads.is_empty() {
-                let rej = Rejection { op: 0, label: "the change".into(), status: r.status, message: r.message.clone(), threads: threads.into_iter().collect(), revert };
+                let rej = Rejection { op: 0, label: what.into(), status: r.status, message: r.message.clone(), threads: threads.into_iter().collect(), revert };
                 t.banners.push(rej.banner());
             }
         }
@@ -761,6 +795,19 @@ impl Integration {
 /// "Manually": no scheduled poll; a day stands in for never, and Refresh
 /// (`Cmd::PollNow`) still syncs at once.
 pub const MANUAL_POLL_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// What a refused change was, for its notice: "Couldn't apply Mark as Read…".
+fn change_name(add: &BTreeSet<Label>, remove: &BTreeSet<Label>) -> &'static str {
+    let only = |s: &BTreeSet<Label>, l: Label| s.len() == 1 && s.contains(&l);
+    match (add.is_empty(), remove.is_empty()) {
+        (true, false) if only(remove, Label::Unread) => "Mark as Read",
+        (false, true) if only(add, Label::Unread) => "Mark as Unread",
+        (false, true) if only(add, Label::Starred) => "Star",
+        (true, false) if only(remove, Label::Starred) => "Unstar",
+        (true, false) if only(remove, Label::Inbox) => "Done",
+        _ => "the change",
+    }
+}
 
 fn id_for(names: &HashMap<String, String>, l: &Label) -> Option<String> {
     let n = l.name();

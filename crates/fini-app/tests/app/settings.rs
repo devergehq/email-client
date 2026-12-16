@@ -598,3 +598,29 @@ fn agt_25_preview_lists_matching_cached_mail_and_changes_nothing() {
     let after: Vec<_> = cached.iter().map(|i| i.message.labels.clone()).collect();
     assert_eq!(before, after, "saving nothing leaves every label unchanged");
 }
+
+/// The account's name (Description) is the full label the design's sidebar
+/// shows ("Personal", "Deverge", "Client"); the 2–4 character short label stays
+/// for tight places (D158).
+#[test]
+fn set_07_account_name_defaults_and_shows_in_the_sidebar_short_label_stays_short() {
+    use fini_app::settings::accounts::{account_name, default_name, valid_label};
+    assert_eq!(default_name("pat@gmail.com"), "Personal");
+    assert_eq!(default_name("patrick.dorival@deverge.com.au"), "Deverge");
+    assert_eq!(default_name("pat@acme.example"), "Acme");
+    // What onboarding stored before D158 (the address, or nothing) is not a name.
+    assert_eq!(account_name("patrick.dorival@deverge.com.au", "patrick.dorival@deverge.com.au"), "Deverge");
+    assert_eq!(account_name("  ", "pat@gmail.com"), "Personal");
+    assert_eq!(account_name("Client", "pat@acme.example"), "Client");
+    // A Description that is only the sender's own name is not an account name.
+    let mut s = Settings::default();
+    s.add_account("g", ProviderKind::Gmail, "pat@gmail.com", "Patrick D'Orival", Ownership::Mine);
+    s.account_mut("g").unwrap().send_as = vec![fini_app::settings::model::Alias { address: "pat@gmail.com".into(), name: "Patrick D'Orival".into() }];
+    assert_eq!(s.account("g").unwrap().shown_name(), "Personal");
+    assert_eq!(s.core_account("g").unwrap().display_name, "Personal", "triage and the window get the name");
+    s.account_mut("g").unwrap().name = "Home".into();
+    assert_eq!(s.core_account("g").unwrap().display_name, "Home", "a name typed in Settings wins");
+    // The short label keeps its 2–4 rule; the name has none.
+    assert!(valid_label("DEV") && !valid_label("Deverge"));
+    assert_eq!(s.account("g").unwrap().label, "ME");
+}

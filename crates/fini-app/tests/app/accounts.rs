@@ -126,7 +126,9 @@ async fn prv_29_usr_25_google_tile_to_first_synced_row_shows_one_fini_screen_aft
     assert_eq!(flow.screens_after_consent(), [Screen::Confirm]);
     let form = flow.form_mut().expect("confirm screen");
     assert_eq!(form.address, "pat@example.com", "the primary send-as address");
-    assert_eq!(form.name, "Pat Example");
+    // The account's name defaults to a label from its domain, not the
+    // sender's name: the sidebar and the reader's chip show it (D158).
+    assert_eq!(form.name, "Example");
     assert_eq!(form.ownership, Ownership::Mine);
     form.name = "Pat at home".into();
     form.colour = 3;

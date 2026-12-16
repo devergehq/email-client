@@ -484,6 +484,10 @@ impl WindowModel {
         if let Some(text) = s.update.banner() {
             out.push(Banner { account: None, text, critical: false });
         }
+        // A change the provider refused was reverted: say so (REQ-TRI-24).
+        if let Some(n) = s.mailbox.notices.last() {
+            out.push(Banner { account: None, text: n.clone(), critical: false });
+        }
         if !s.mailbox.online {
             out.push(Banner { account: None, text: "You're offline. Changes are queued and sent when you reconnect.".into(), critical: false });
         }
@@ -690,12 +694,15 @@ impl WindowModel {
         for q in &s.mailbox.saved_searches {
             out.push((q.clone(), Some(View::Search(q.clone()))));
         }
+        // Account rows carry the account's name, as the sidebar frame does
+        // ("Personal", "Deverge", "Client"; D158).
         for a in &s.mailbox.accounts {
             let auth = if a.needs_reauth() { " ⚠ auth" } else { "" };
-            out.push((format!("{}{auth}", a.short_label), None));
+            let name = a.name();
+            out.push((format!("{name}{auth}"), None));
             if self.expanded_accounts.contains(a.id()) {
                 for f in ["Drafts", "Sent", "All Mail", "Spam", "Trash"].iter().map(|s| s.to_string()).chain(a.labels.iter().cloned()) {
-                    out.push((format!("{} › {f}", a.short_label), Some(View::Folder { account: a.id().clone(), folder: f })));
+                    out.push((format!("{name} › {f}"), Some(View::Folder { account: a.id().clone(), folder: f })));
                 }
             }
         }
@@ -1713,16 +1720,28 @@ impl WindowModel {
 
     pub fn click_banner(&mut self) {
         self.focus = Pane::Banner;
+        // Clicking dismisses the refused-change notices; they have been read.
+        if !self.shared.borrow().mailbox.notices.is_empty() {
+            if let Some(hub) = crate::inbox::live_hub() {
+                hub.triage.lock().unwrap().banners.clear();
+            }
+            self.shared.borrow_mut().mailbox.notices.clear();
+        }
     }
 
     /// The account a sidebar heading row names, if it is an account row.
     pub fn sidebar_account(&self, i: usize) -> Option<AccountId> {
-        let (label, view) = self.sidebar().get(i).cloned()?;
+        let entries = self.sidebar();
+        let (label, view) = entries.get(i).cloned()?;
         if view.is_some() {
             return None;
         }
-        let label = label.trim_end_matches(" ⚠ auth");
-        self.shared.borrow().mailbox.accounts.iter().find(|a| a.short_label == label).map(|a| a.id().clone())
+        let bare = |l: &str| l.trim_end_matches(" ⚠ auth").to_string();
+        let label = bare(&label);
+        // Two accounts may share a name (two "Personal" Gmail accounts): the
+        // n-th row with this name is the n-th account with it.
+        let nth = entries[..i].iter().filter(|(l, v)| v.is_none() && bare(l) == label).count();
+        self.shared.borrow().mailbox.accounts.iter().filter(|a| a.name() == label).nth(nth).map(|a| a.id().clone())
     }
 
     /// Clicking a view row opens it; clicking an account row's name applies

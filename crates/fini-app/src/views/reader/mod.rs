@@ -10,6 +10,7 @@ use crate::areas::Slot;
 use crate::reader::state::{plain_paragraphs, Card, Effect, ReaderState};
 use crate::reader::{raw_mode_label, ReaderArea, ORIGINAL_COLOURS};
 use crate::state::layout::READER_BODY_MAX;
+use crate::state::mailbox::ReaderChip;
 use crate::theme::{AccentRole, Appearance, Theme, RADIUS_CARD, RADIUS_CHIP, SPACING};
 use crate::views::main::model::{Placement, WindowModel};
 use crate::views::main::MainView;
@@ -85,6 +86,12 @@ fn mark_read(w: &WindowModel, ids: &[String]) -> bool {
     let Some(t) = w.focused_thread() else { return false };
     if ids.is_empty() {
         return false;
+    }
+    // Live mail: the change goes through triage, which queues it for Gmail
+    // and is what the window is mirrored from. Marking only the shell's
+    // mailbox sent nothing to Gmail, and the next mirror put UNREAD back.
+    if let Some(hub) = crate::inbox::live_hub() {
+        return crate::inbox::mark_read_quietly(&hub, w, &t);
     }
     match w.shared.try_borrow_mut() {
         Ok(mut s) => s.mailbox.mark_read_quietly(&[t]),
@@ -276,17 +283,26 @@ fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme, from_row: Option<A
     let subject = thread.map(|th| th.subject.clone()).unwrap_or_default();
     let link = t.accent_hsla(AccentRole::Link);
     let mut chips = div().id("reader-chips").debug_selector(|| "reader-chips".into()).self_start().flex().items_center().gap(px(8.));
-    if let Some(a) = thread.and_then(|th| mb.account(&th.account_id)) {
-        let dot = div().size(px(7.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(a.color)));
-        chips = chips.child(chip(t, dot.into_any_element(), a.account.display_name.clone()));
-    }
-    if mb.is_important(tid) {
-        chips = chips.child(chip(t, crate::icons::icon("zap", 12., link).into_any_element(), "Important"));
-    }
-    if mb.is_starred(tid) {
-        // "Starred by Bob" when an agent starred it (the thread-reading frame).
-        let l = mb.starred_by.get(tid).map(|who| format!("Starred by {who}")).unwrap_or_else(|| "Starred".into());
-        chips = chips.child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), l));
+    for c in mb.reader_chips(tid) {
+        chips = chips.child(match c {
+            // The account's name, as the design draws it ("Deverge"); the
+            // address is in the tooltip (D158).
+            ReaderChip::Account { name, email, color } => {
+                let dot = div().size(px(7.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color)));
+                div()
+                    .id("reader-account-chip")
+                    .debug_selector(|| "reader-account-chip".into())
+                    .tooltip(move |_, cx| cx.new(|_| crate::views::main::a11y::Tooltip(email.clone())).into())
+                    .child(chip(t, dot.into_any_element(), name))
+                    .into_any_element()
+            }
+            ReaderChip::Important => div().debug_selector(|| "reader-important-chip".into()).child(chip(t, crate::icons::icon("zap", 12., link).into_any_element(), "Important")).into_any_element(),
+            // "Starred by Bob" when an agent starred it (the thread-reading frame).
+            ReaderChip::Starred { by } => {
+                let l = by.map(|who| format!("Starred by {who}")).unwrap_or_else(|| "Starred".into());
+                div().child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), l)).into_any_element()
+            }
+        });
     }
     let mut head = div()
         .flex()

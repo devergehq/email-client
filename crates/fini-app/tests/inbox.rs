@@ -93,6 +93,8 @@ struct FakeGmail {
     raw_order: Mutex<Vec<String>>,
     raw_probe: Mutex<Option<Arc<Hub>>>,
     raw_model_sizes: Mutex<Vec<usize>>,
+    /// Every label operation Gmail accepted, in order.
+    accepted: Mutex<Vec<LabelOp>>,
 }
 
 impl FakeGmail {
@@ -244,6 +246,7 @@ impl Provider for FakeGmail {
                 s.history.push((h, Change::LabelsRemoved { provider_message_id: id.clone(), mailbox_ids: op.remove.clone() }));
             }
         }
+        self.accepted.lock().unwrap().extend(ops.iter().cloned());
         Ok(())
     }
     async fn ensure_label(&self, name: &str) -> ProviderResult<String> {
@@ -1599,5 +1602,119 @@ fn win_live_rows_span_the_column_and_truncate_inside_their_padding(cx: &mut Test
             }
         }
     }
+    integration::runtime::uninstall();
+}
+
+fn unread_in_triage(hub: &Hub, thread: &str) -> bool {
+    let k = fini_triage::ThreadKey { account: AccountId::new("dev"), thread: fini_core::ids::ThreadId::new(thread) };
+    hub.triage.lock().unwrap().inbox.is_unread(&k)
+}
+
+/// Mark-read ops Gmail accepted for message `id`.
+fn mark_read_ops(g: &FakeGmail, id: &str) -> usize {
+    g.accepted.lock().unwrap().iter().filter(|o| o.message_ids.iter().any(|m| m == id) && o.remove.iter().any(|l| l == "UNREAD") && o.add.is_empty()).count()
+}
+
+/// Opening a message marks it read through triage (REQ-RDR-29): the read
+/// survives a sync that still reports the old UNREAD label, Gmail gets one
+/// modify, and opening it again sends nothing. Before, the reader marked only
+/// the window's mirror: nothing reached Gmail and the next mirror put UNREAD
+/// back, so the message flipped to unread a moment after it was opened.
+#[gpui::test]
+fn rdr_29_opened_message_stays_read_through_a_stale_sync_and_is_sent_once(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    assert!(unread_in_triage(&hub, "th-a"));
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, cx| {
+        assert!(v.model.open_thread(&fini_core::ids::ThreadId::new("th-a")));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(!unread_in_triage(&hub, "th-a"), "opening marks it read in the triage model");
+    view.update(vcx, |v, _| assert!(!v.model.shared.borrow().mailbox.is_unread(&fini_core::ids::ThreadId::new("th-a")), "and in the window"));
+    assert!(!viewer(&hub).shared.borrow().mailbox.is_unread(&fini_core::ids::ThreadId::new("th-a")), "a fresh mirror agrees");
+    world.integ.flush(world.clock_ms());
+    let queued = {
+        use fini_sync::SyncStore;
+        let store = &world.accts[0].store;
+        store.outbox(&AccountId::new("dev")).iter().filter(|e| e.op.message_ids.iter().any(|m| m == "a") && e.op.remove.iter().any(|l| l == "UNREAD")).count()
+    };
+    assert_eq!(queued, 1, "exactly one modify queued for the opened message");
+    world.tick();
+    assert_eq!(mark_read_ops(world.gmail("dev"), "a"), 1, "Gmail got one modify");
+    assert!(!world.gmail("dev").label_names("a").contains("UNREAD"));
+
+    // The next sync still reports UNREAD (Gmail's history lagging the modify).
+    {
+        let g = world.gmail("dev");
+        let mut s = g.s.lock().unwrap();
+        s.hid += 1;
+        let h = s.hid;
+        s.messages.get_mut("a").unwrap().labels.insert("UNREAD".into());
+        s.history.push((h, Change::LabelsAdded { provider_message_id: "a".into(), mailbox_ids: vec!["UNREAD".into()] }));
+    }
+    world.tick();
+    assert!(!unread_in_triage(&hub, "th-a"), "a stale UNREAD does not undo the read");
+    assert!(!viewer(&hub).shared.borrow().mailbox.is_unread(&fini_core::ids::ThreadId::new("th-a")));
+    assert_eq!(mark_read_ops(world.gmail("dev"), "a"), 1, "not sent again");
+    // Clicking it again (after another message) sends nothing more.
+    view.update(vcx, |v, cx| {
+        assert!(v.model.open_thread(&fini_core::ids::ThreadId::new("th-b")));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    view.update(vcx, |v, cx| {
+        assert!(v.model.open_thread(&fini_core::ids::ThreadId::new("th-a")));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    world.tick();
+    assert_eq!(mark_read_ops(world.gmail("dev"), "a"), 1, "re-opening a read message sends nothing");
+    assert!(!unread_in_triage(&hub, "th-a"));
+
+    // Gmail keeps saying UNREAD for longer than an echo lasts: a change made
+    // elsewhere (marked unread on the phone) wins in the end.
+    for _ in 0..=fini_app::integration::engine::STALE_ECHO_SYNCS {
+        world.tick();
+    }
+    assert!(unread_in_triage(&hub, "th-a"), "Gmail's own state wins after the echo window");
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    integration::runtime::uninstall();
+}
+
+/// A mark-read Gmail refuses is reverted, and the window says so in a banner
+/// (REQ-TRI-24); clicking the banner dismisses it.
+#[gpui::test]
+fn rdr_29_mark_read_gmail_refuses_reverts_with_a_visible_notice(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    world.gmail("dev").s.lock().unwrap().refuse.insert("UNREAD".into());
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, cx| {
+        assert!(v.model.open_thread(&fini_core::ids::ThreadId::new("th-a")));
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(!unread_in_triage(&hub, "th-a"), "read at once");
+    world.tick();
+    assert!(unread_in_triage(&hub, "th-a"), "reverted after Gmail refused it");
+    assert_eq!(mark_read_ops(world.gmail("dev"), "a"), 0);
+    let mut w = viewer(&hub);
+    assert!(w.shared.borrow().mailbox.is_unread(&fini_core::ids::ThreadId::new("th-a")));
+    let banners: Vec<String> = w.banners().into_iter().map(|b| b.text).collect();
+    assert!(banners.iter().any(|b| b.contains("Mark as Read") && b.contains("refused") && b.contains("403")), "{banners:?}");
+    w.click_banner();
+    assert!(w.banners().iter().all(|b| !b.text.contains("refused")), "dismissed");
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
     integration::runtime::uninstall();
 }
