@@ -14,7 +14,7 @@ edits.
 | attachments | `src/attachments/` | `src/views/attachments/` | ATT |
 | settings | `src/settings/` | `src/views/settings/` | SET (12) |
 | reader view | `src/reader/` | `src/views/reader/` | RDR (04) |
-| inbox / triage views | `src/inbox/` | `src/views/inbox/` | TRI (03) |
+| inbox / triage views | `src/inbox/` | `src/views/main/` (`MainView::list`, the one list renderer) | TRI (03) |
 
 Each area's `mod.rs` defines one type implementing `areas::Area`. Add
 submodules inside your own directories only. Tests go in

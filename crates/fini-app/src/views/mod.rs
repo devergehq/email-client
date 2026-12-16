@@ -4,7 +4,6 @@
 pub mod activity;
 pub mod attachments;
 pub mod compose;
-pub mod inbox;
 pub mod main;
 pub mod reader;
 pub mod search;

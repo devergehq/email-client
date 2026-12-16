@@ -747,6 +747,11 @@ impl MainView {
         .flex_1()
         .min_h_0();
         let band: Vec<_> = rows.iter().filter(|r| r.critical_band).cloned().collect();
+        // An empty band collapses to one "No critical mail" line over every
+        // inbox view, so the user knows it was checked (REQ-TRI-31). Like the
+        // band card it sits outside the uniform list, which sizes every item
+        // like its first (the 0.1.7 overlap).
+        let no_critical = band.is_empty() && m.thread.is_none() && m.view.is_inbox_view() && !matches!(m.view, View::Search(_));
         // The Screener's cursor row grows its decision chips, so its rows are
         // not uniform; a new-senders list is short enough to lay out whole.
         let list = if m.view == View::Screener {
@@ -778,6 +783,7 @@ impl MainView {
                     .flex()
                     .flex_col()
                     .when(!band.is_empty(), |d| d.child(self.critical_band(t, &band, cx)))
+                    .when(no_critical, |d| d.child(self.no_critical(t)))
                     .child(list),
             )
             .child(self.list_footer(t))
@@ -960,6 +966,25 @@ impl MainView {
         card.into_any_element()
     }
 
+    /// The collapsed Critical band: one quiet line, no taller than a row (REQ-TRI-31).
+    fn no_critical(&self, t: &Theme) -> AnyElement {
+        let text = crate::inbox::present::NO_CRITICAL;
+        div()
+            .id("no-critical")
+            .debug_selector(|| "no-critical".into())
+            .role(Role::Label)
+            .aria_label(text)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .pb(px(6.))
+            .child(crate::icons::icon("circle-check", 12.0, h(t, "text.tertiary")))
+            .child(txt(t, text, 11.0, 500.0, h(t, "text.tertiary")))
+            .into_any_element()
+    }
+
     /// The empty list as the frame window-empty-loading-offline-states draws
     /// it (D149): centred eyebrow, icon, title, sentence and buttons, with
     /// 03's sync lines (REQ-WIN-19) quiet underneath.
@@ -1083,6 +1108,8 @@ impl MainView {
         let color = acc.map(|a| a.color).unwrap_or(0);
         let unread = mb.is_unread(&r.thread);
         let starred = mb.is_starred(&r.thread);
+        // Mail the rules could not clear as not critical (REQ-TRI-04's band takes the sure ones).
+        let possibly_critical = !r.critical_band && remote.is_none() && mb.possibly_critical.contains(&r.thread);
         let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&fini_core::label::Label::Draft));
         let aria = match remote {
             Some(_) => format!("{sender}, {subject}, {snippet}"),
@@ -1160,17 +1187,35 @@ impl MainView {
                 let (text, fg, bg) = if critical_tag { (format!("! {tag}"), h(t, "critical.text"), h(t, "bg.critical.tint")) } else { (tag, h(t, "text.secondary"), h(t, "bg.row.hover")) };
                 d.child(div().debug_selector(move || format!("row-tag-{i}")).flex_none().px(px(6.)).rounded(px(4.)).bg(bg).child(txt(t, text, 11.0, 400.0, fg)))
             })
+            .when(possibly_critical, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("row-possibly-critical-{i}"))
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(px(4.))
+                        .bg(h(t, "bg.critical.tint"))
+                        .child(txt(t, "Possibly critical", 11.0, 400.0, h(t, "critical.text"))),
+                )
+            })
             .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
             .child(div().flex_1())
             .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
             .child(div().debug_selector(move || format!("row-time-{i}")).child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary"))));
-        let mut main = div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(line1);
+        // Every line ends in an ellipsis inside the row's padding: min_w_0 and
+        // overflow_hidden all the way down, or a long subject pushes past the
+        // column into the reader (Patrick, 0.1.9).
+        let mut main = div().flex_1().min_w_0().overflow_hidden().flex().flex_col().gap(px(4.)).child(line1);
         if snippet_lines > 0 {
+            // The preview is the density's snippet lines (Settings › Appearance ›
+            // Density: Compact 0, Comfortable 1, Roomy 2), clamped with an ellipsis.
+            let snippet_el = label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
+            let snippet_el = if snippet_lines >= 2 { snippet_el.line_clamp(2) } else { snippet_el.whitespace_nowrap() };
             main = main
-                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
+                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-subject-{i}")))
                 // The snippet stops about two thirds across, as in the inbox
                 // frames, leaving the space under the time empty (D148).
-                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").max_w(gpui::relative(0.68)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-snippet-{i}")));
+                .child(snippet_el.max_w(gpui::relative(0.68)).debug_selector(move || format!("row-snippet-{i}")));
         }
         if !decisions.is_empty() {
             let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
@@ -1210,7 +1255,10 @@ impl MainView {
             .w_full()
             .when(m.view != View::Screener, |d| d.h(px(row_h)))
             .flex_none()
-            .p(px(12.))
+            .overflow_hidden()
+            .px(px(12.))
+            // Compact's 32 pt row holds one 16 pt line: its padding shrinks to fit.
+            .py(px(if snippet_lines > 0 || m.view == View::Screener { 12. } else { ((row_h - 16.) / 2.).clamp(0., 12.) }))
             .flex()
             .gap(px(12.))
             .items_start()
@@ -1227,15 +1275,19 @@ impl MainView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // The dot is the account marker (D133); its tooltip names the account.
+                    // The dot is the account marker (D133); the short name moved
+                    // into its tooltip, with the address (REQ-TRI-02).
                     .child(
                         div()
                             .id(("acct", i))
-                            .debug_selector(move || format!("row-dot-{i}"))
-                            .size(px(8.))
-                            .rounded_full()
-                            .bg(crate::theme::to_hsla(t.account_color(color)))
-                            .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into()),
+                            .debug_selector(move || format!("account-short-{i}"))
+                            .flex_none()
+                            .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into())
+                            .child(
+                                div().debug_selector(move || format!("account-marker-{i}")).size(px(8.)).child(
+                                    div().debug_selector(move || format!("row-dot-{i}")).size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))),
+                                ),
+                            ),
                     ),
             )
             .child(main)
