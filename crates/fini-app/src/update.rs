@@ -49,6 +49,8 @@ pub struct UpdateState {
     pub staged: Option<StagedUpdate>,
     /// A check is running; a second one (daily or "Check for Updates…") does not start.
     pub checking: bool,
+    /// "Install and Relaunch" was chosen: the install at quit reopens Fini.
+    pub relaunch: bool,
 }
 
 impl UpdateState {
@@ -59,7 +61,7 @@ impl UpdateState {
     /// The banner over the mail, if any.
     pub fn banner(&self) -> Option<String> {
         if let Some(s) = &self.staged {
-            return Some(format!("Fini {} is ready. It installs when you quit Fini.", s.version));
+            return Some(format!("Fini {} is ready. Click to install and relaunch, or it installs when you quit.", s.version));
         }
         match &self.status {
             Status::InstallFailed(why) => Some(format!("The last update did not install ({why}). Fini will try again.")),
@@ -73,7 +75,7 @@ impl UpdateState {
             return why.clone();
         }
         if let Some(s) = &self.staged {
-            return format!("Fini {} is ready. It installs when you quit Fini.", s.version);
+            return format!("Fini {} is ready to install.", s.version);
         }
         match &self.status {
             Status::Idle => "Checking for updates…".into(),
@@ -178,6 +180,11 @@ pub fn start(cx: &mut App, shared: SharedRef) {
     if let Some(why) = check::cache_root().and_then(|r| check::take_failure(&r)) {
         shared.borrow_mut().update.status = Status::InstallFailed(why);
     }
+    if let (Some(root), Some(current)) = (check::cache_root(), Version::current()) {
+        if let Some(u) = upgraded(&root, current) {
+            announce_upgrade(cx, u.from, current);
+        }
+    }
     install_at_quit(cx, shared.clone());
     cx.spawn(async move |cx| {
         cx.background_executor().timer(update::FIRST_CHECK_DELAY).await;
@@ -226,20 +233,123 @@ async fn run_check(cx: &mut AsyncApp, window: Option<gpui::WindowHandle<MainView
     let outcome = cx.background_executor().spawn(async move { check::run(team, current, staged) }).await;
     cx.update(|cx| {
         let shared = crate::app::shared(cx);
-        let text = {
+        let (text, ready) = {
             let mut s = shared.borrow_mut();
             s.update.apply(outcome, |p| p.is_dir());
-            s.update.result_text()
+            (s.update.result_text(), s.update.staged.is_some())
         };
         // Asked for by name (Check for Updates…): answer in an alert, as Mac apps do.
-        // A toast in one window's corner went unnoticed (Patrick's 0.1.2 report).
+        // A toast in one window's corner went unnoticed (Patrick's 0.1.2 report). With
+        // an update ready, the alert offers to install it now (as Allele does).
         if let Some(w) = window {
-            let _ = w.update(cx, |_, window, cx| {
-                let _ = window.prompt(gpui::PromptLevel::Info, &text, None, &["OK"], cx);
-            });
+            if ready {
+                offer_install(cx, w);
+            } else {
+                let _ = w.update(cx, |_, window, cx| {
+                    let _ = window.prompt(gpui::PromptLevel::Info, &text, None, &["OK"], cx);
+                });
+            }
         }
         cx.refresh_windows();
     });
+}
+
+/// The buttons of the alert that offers a ready update.
+pub const INSTALL_BUTTONS: [&str; 2] = ["Install and Relaunch", "Later"];
+
+/// Offer the staged update in `window`: "Install and Relaunch" quits, installs and reopens
+/// Fini; "Later" leaves it to install at quit. When unsaved compose text or unsent mail
+/// blocks installing, say so instead of quitting.
+pub fn offer_install(cx: &mut App, window: gpui::WindowHandle<MainView>) {
+    let Some(version) = crate::app::shared(cx).borrow().update.staged.as_ref().map(|s| s.version.clone()) else { return };
+    let answer = window.update(cx, |_, w, cx| {
+        w.prompt(
+            gpui::PromptLevel::Info,
+            &format!("Fini {version} is ready to install."),
+            Some("Fini will quit, install the update and open again. It takes a few seconds."),
+            &INSTALL_BUTTONS,
+            cx,
+        )
+    });
+    let Ok(answer) = answer else { return };
+    cx.spawn(async move |cx| {
+        if answer.await != Ok(0) {
+            return;
+        }
+        cx.update(|cx| {
+            let shared = crate::app::shared(cx);
+            match update::may_install(blockers(cx, &shared)) {
+                InstallDecision::Install => {
+                    shared.borrow_mut().update.relaunch = true;
+                    tracing::info!(%version, "update: install and relaunch chosen; quitting");
+                    cx.quit();
+                }
+                InstallDecision::Defer(why) => {
+                    let _ = window.update(cx, |_, w, cx| {
+                        let _ = w.prompt(
+                            gpui::PromptLevel::Warning,
+                            &format!("Fini {version} can't install yet"),
+                            Some(&format!("{}. It installs when you quit with nothing left unsent.", deferred_reason(why))),
+                            &["OK"],
+                            cx,
+                        );
+                    });
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// The reason `may_install` gave, as the start of a sentence.
+fn deferred_reason(why: &str) -> String {
+    let mut c = why.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The file holding the version Fini last ran as, in the updater's cache.
+pub const LAST_RUN_FILE: &str = "last-run-version";
+
+/// The first launch of a newer version: the version before it, when known.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Upgraded {
+    pub from: Option<Version>,
+}
+
+/// Record `current` as the version last run, and say whether this is the first launch of
+/// a newer version. With no record (0.1.6 and earlier kept none), an install the updater's
+/// helper logged (`update.log`) counts as an update from an unknown version; with neither,
+/// this is a fresh install and nothing is said. A record that cannot be read says nothing.
+pub fn upgraded(root: &std::path::Path, current: Version) -> Option<Upgraded> {
+    let file = root.join(LAST_RUN_FILE);
+    let text = std::fs::read_to_string(&file).ok();
+    let prev = text.as_deref().and_then(Version::parse);
+    if prev != Some(current) {
+        let _ = std::fs::create_dir_all(root);
+        let _ = std::fs::write(&file, current.to_string());
+    }
+    match (text, prev) {
+        (None, _) => root.join("update.log").is_file().then_some(Upgraded { from: None }),
+        (Some(_), Some(p)) if p < current => Some(Upgraded { from: Some(p) }),
+        _ => None,
+    }
+}
+
+/// On the first launch after an update, say so once, in the first main window.
+fn announce_upgrade(cx: &mut App, from: Option<Version>, to: Version) {
+    tracing::info!(from = ?from.map(|v| v.to_string()), %to, "update: first launch after updating");
+    let detail = from.map(|v| format!("You were on {v}."));
+    cx.spawn(async move |cx| {
+        // The main windows open just after the updater starts.
+        cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+        cx.update(|cx| {
+            let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<MainView>()) else { return };
+            let _ = w.update(cx, |_, window, cx| {
+                let _ = window.prompt(gpui::PromptLevel::Info, &format!("Fini updated to {to}"), detail.as_deref(), &["OK"], cx);
+            });
+        });
+    })
+    .detach();
 }
 
 /// At quit: swap in a staged update unless something blocks it.
@@ -249,7 +359,7 @@ fn install_at_quit(cx: &mut App, shared: SharedRef) {
         if let Some(StagedUpdate { version, app }) = staged {
             let decision = update::may_install(blockers(cx, &shared));
             match decision {
-                InstallDecision::Install => install(&app, &version),
+                InstallDecision::Install => install(&app, &version, shared.borrow().update.relaunch),
                 InstallDecision::Defer(why) => eprintln!("update: Fini {version} not installed at quit: {why}"),
             }
         }
@@ -258,7 +368,7 @@ fn install_at_quit(cx: &mut App, shared: SharedRef) {
     .detach();
 }
 
-fn install(staged: &std::path::Path, version: &str) {
+fn install(staged: &std::path::Path, version: &str, relaunch: bool) {
     let (Some(target), Some(root), Some(team)) = (running_bundle(), check::cache_root(), fini_platform::identity::team_id()) else {
         return;
     };
@@ -271,7 +381,7 @@ fn install(staged: &std::path::Path, version: &str) {
         pid: std::process::id(),
         target,
         staged: staged.to_path_buf(),
-        relaunch: false,
+        relaunch,
         script: root.join("apply-update.sh"),
         log: root.join("update.log"),
         failure: root.join(check::FAILURE_FILE),
@@ -304,7 +414,9 @@ mod tests {
     fn plt_14_a_staged_update_shows_the_install_at_quit_banner() {
         let s = ready("0.2.0");
         assert_eq!(s.staged, Some(StagedUpdate { version: "0.2.0".into(), app: PathBuf::from("/c/Fini.app") }));
-        assert_eq!(s.banner().as_deref(), Some("Fini 0.2.0 is ready. It installs when you quit Fini."));
+        assert_eq!(s.banner().as_deref(), Some("Fini 0.2.0 is ready. Click to install and relaunch, or it installs when you quit."));
+        assert_eq!(s.result_text(), "Fini 0.2.0 is ready to install.");
+        assert!(!s.relaunch, "relaunch only when chosen");
         assert_eq!(UpdateState::default().banner(), None);
     }
 
@@ -338,5 +450,30 @@ mod tests {
         assert_eq!(UpdateState::off("x".into()).result_text(), "x");
         let failed = UpdateState { status: Status::InstallFailed("disk full".into()), ..Default::default() };
         assert!(failed.banner().unwrap().contains("disk full"));
+    }
+
+    #[test]
+    fn plt_14_the_first_launch_after_an_update_is_announced_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let v = |t: &str| Version::parse(t).unwrap();
+        let from = |t: &str| Some(Upgraded { from: Some(v(t)) });
+        assert_eq!(upgraded(dir.path(), v("0.1.6")), None, "a fresh install says nothing");
+        assert_eq!(upgraded(dir.path(), v("0.1.6")), None, "the same version again says nothing");
+        assert_eq!(upgraded(dir.path(), v("0.1.7")), from("0.1.6"), "first launch of 0.1.7");
+        assert_eq!(upgraded(dir.path(), v("0.1.7")), None, "only once");
+        assert_eq!(upgraded(dir.path(), v("0.1.5")), None, "a downgrade is not announced");
+        std::fs::write(dir.path().join(LAST_RUN_FILE), "garbage").unwrap();
+        assert_eq!(upgraded(dir.path(), v("0.1.8")), None, "an unreadable record says nothing");
+        // No record yet, but the helper installed an update: the first 0.1.7 launch.
+        let old = tempfile::tempdir().unwrap();
+        std::fs::write(old.path().join("update.log"), "swapped").unwrap();
+        assert_eq!(upgraded(old.path(), v("0.1.7")), Some(Upgraded { from: None }));
+        assert_eq!(upgraded(old.path(), v("0.1.7")), None, "only once");
+    }
+
+    #[test]
+    fn plt_14_a_ready_update_offers_install_and_relaunch() {
+        assert_eq!(INSTALL_BUTTONS[0], "Install and Relaunch");
+        assert_eq!(deferred_reason("compose has unsaved changes"), "Compose has unsaved changes");
     }
 }
