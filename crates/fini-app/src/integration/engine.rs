@@ -606,13 +606,13 @@ impl Integration {
                     let p = provider.clone();
                     let mid = m.provider_message_id.clone();
                     let cached = raw_cache.get(&pid, &mid);
-                    // New mail, or inbox mail sync just loaded and has not classified,
-                    // whose source sync failed to fetch: fetch it now, so nothing is
+                    // Inbox mail, new or just loaded and not yet classified, whose source
+                    // sync failed to fetch: fetch it now, so nothing in the inbox is
                     // classified (for good) without its headers and body.
-                    let unclassified_inbox = arrived.contains(&mid)
-                        && m.mailboxes.contains("INBOX")
-                        && fini_core::class::class_of(&labels_of(m, &names)).is_none();
-                    let fetch = cached.is_none() && (new_mail.contains(&mid) || unclassified_inbox);
+                    // Inbox mail only (REQ-PRV-40): mail elsewhere is fetched when opened.
+                    let inbox = m.mailboxes.contains("INBOX");
+                    let unclassified = arrived.contains(&mid) && fini_core::class::class_of(&labels_of(m, &names)).is_none();
+                    let fetch = cached.is_none() && inbox && (new_mail.contains(&mid) || unclassified);
                     async move {
                         match (cached, fetch) {
                             (Some(r), _) => (Some(r), false),
