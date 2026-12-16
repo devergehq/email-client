@@ -1,0 +1,90 @@
+{
+ "scene": "settings-accounts",
+ "appearance": "dark",
+ "size": [
+  900,
+  647
+ ],
+ "window": "settings",
+ "nodes": {
+  "Settings Toolbar": "settings-toolbar",
+  "Settings Window Title": "settings-title",
+  "Pane Icons": "settings-panes",
+  "General Pane Tab": "pane-general",
+  "Accounts Pane Tab": "pane-accounts",
+  "Accounts Pane Label": "pane-label-accounts",
+  "General Pane Label": "pane-label-general",
+  "Advanced Pane Tab": "pane-advanced",
+  "Settings Body": "settings-body",
+  "Settings Body / Setting Row[0]": {
+   "selector": "set-row-description",
+   "check": "xyw"
+  },
+  "Setting Row[0] / Setting Label": "set-label-description",
+  "Settings Body / Setting Row[1]": {
+   "selector": "set-row-short-label",
+   "check": "xyw"
+  },
+  "Setting Row[1] / Setting Label": "set-label-short-label",
+  "Settings Body / Setting Row[2]": {
+   "selector": "set-row-colour",
+   "check": "xyw"
+  },
+  "Setting Row[2] / Setting Label": "set-label-colour",
+  "Settings Body / Setting Row[3]": {
+   "selector": "set-row-ownership",
+   "check": "xyw"
+  },
+  "Setting Row[3] / Setting Label": "set-label-ownership",
+  "Settings Body / Setting Row[4]": {
+   "selector": "set-row-include-in-unified-views",
+   "check": "xyw"
+  },
+  "Setting Row[4] / Setting Label": "set-label-include-in-unified-views",
+  "Settings Body / Setting Row[5]": {
+   "selector": "set-row-sync-this-account",
+   "check": "xyw"
+  },
+  "Setting Row[5] / Setting Label": "set-label-sync-this-account",
+  "Settings Body / Setting Row[6]": {
+   "selector": "set-row-send-as-addresses",
+   "check": "xyw"
+  },
+  "Setting Row[6] / Setting Label": "set-label-send-as-addresses",
+  "Settings Body / Setting Row[7]": {
+   "selector": "set-row-screen-first-time-senders",
+   "check": "xyw"
+  },
+  "Setting Row[7] / Setting Label": "set-label-screen-first-time-senders",
+  "Settings Body / Setting Row[8]": {
+   "selector": "set-row-default-from-address",
+   "check": "xyw"
+  },
+  "Setting Row[8] / Setting Label": "set-label-default-from-address",
+  "Settings Body / Setting Row[9]": {
+   "selector": "set-row-oauth-client",
+   "check": "xyw"
+  },
+  "Setting Row[9] / Setting Label": "set-label-oauth-client",
+  "Settings Body / Setting Row[10]": {
+   "selector": "set-row-status",
+   "check": "xyw"
+  },
+  "Setting Row[10] / Setting Label": "set-label-status",
+  "Settings Body / Setting Row[11]": {
+   "selector": "set-row-re-authenticate-",
+   "check": "xyw"
+  },
+  "Setting Row[11] / Setting Label": "set-label-re-authenticate-",
+  "Settings Body / Setting Row[12]": {
+   "selector": "set-row-full-resync-",
+   "check": "xyw"
+  },
+  "Setting Row[12] / Setting Label": "set-label-full-resync-",
+  "Settings Body / Setting Row[13]": {
+   "selector": "set-row-revoke-access-and-remove-",
+   "check": "xyw"
+  },
+  "Setting Row[13] / Setting Label": "set-label-revoke-access-and-remove-"
+ }
+}

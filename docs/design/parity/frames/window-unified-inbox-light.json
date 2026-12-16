@@ -1,0 +1,1440 @@
+{
+ "frame": "window-unified-inbox-light",
+ "pen_id": "vojRS",
+ "scene": "inbox",
+ "appearance": "light",
+ "window": "main",
+ "size": [
+  1440,
+  944
+ ],
+ "generated_by": "scripts/parity-manifest.py",
+ "nodes": [
+  {
+   "name": "Titlebar",
+   "path": "Window — Unified Inbox — Light / Titlebar",
+   "role": "region",
+   "bounds": [
+    0,
+    0,
+    1440,
+    44
+   ],
+   "selector": "toolbar",
+   "check": "xywh"
+  },
+  {
+   "name": "Toolbar View",
+   "path": "Window — Unified Inbox — Light / Titlebar / Toolbar Title / Toolbar View",
+   "role": "text",
+   "bounds": [
+    240,
+    14,
+    62,
+    16
+   ],
+   "selector": "view-title",
+   "check": "xyh",
+   "text": {
+    "content": "Important",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Toolbar Scope",
+   "path": "Window — Unified Inbox — Light / Titlebar / Toolbar Title / Toolbar Scope",
+   "role": "text",
+   "bounds": [
+    310,
+    14,
+    76,
+    16
+   ],
+   "selector": "toolbar-scope",
+   "check": "xyh",
+   "text": {
+    "content": "All accounts",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Toolbar Search",
+   "path": "Window — Unified Inbox — Light / Titlebar / Toolbar Search",
+   "role": "region",
+   "bounds": [
+    1040,
+    8,
+    320,
+    28
+   ],
+   "selector": "search",
+   "check": "xywh"
+  },
+  {
+   "name": "Toolbar Search Placeholder",
+   "path": "Window — Unified Inbox — Light / Titlebar / Toolbar Search / Toolbar Search Placeholder",
+   "role": "text",
+   "bounds": [
+    1072,
+    14.5,
+    263,
+    15
+   ],
+   "selector": "search-placeholder",
+   "check": "xyh",
+   "text": {
+    "content": "Search all accounts",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Sidebar",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar",
+   "role": "region",
+   "bounds": [
+    0,
+    44,
+    224,
+    863
+   ],
+   "selector": "sidebar",
+   "check": "xywh"
+  },
+  {
+   "name": "Brand Row",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Brand Row",
+   "role": "region",
+   "bounds": [
+    12,
+    64,
+    200,
+    18
+   ],
+   "selector": "sidebar-brand",
+   "check": "xywh"
+  },
+  {
+   "name": "App Name",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Brand Row / App Name",
+   "role": "text",
+   "bounds": [
+    20,
+    64,
+    38,
+    18
+   ],
+   "selector": "sidebar-app-name",
+   "check": "xyh",
+   "text": {
+    "content": "Riffle",
+    "size": 15,
+    "weight": 700,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inbox Zero Count",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Brand Row / Inbox Zero Count",
+   "role": "text",
+   "bounds": [
+    66,
+    65.5,
+    37,
+    15
+   ],
+   "selector": "sidebar-left",
+   "check": "xyh",
+   "text": {
+    "content": "30 left",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Views Heading",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Views Heading",
+   "role": "text",
+   "bounds": [
+    12,
+    106,
+    40,
+    13
+   ],
+   "selector": "sidebar-heading-views",
+   "check": "xyh",
+   "text": {
+    "content": "VIEWS",
+    "size": 11,
+    "weight": 600,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inbox Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item",
+   "role": "region",
+   "bounds": [
+    12,
+    129,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-inbox",
+   "check": "xywh"
+  },
+  {
+   "name": "Inbox Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Label",
+   "role": "text",
+   "bounds": [
+    44,
+    135,
+    107,
+    16
+   ],
+   "selector": "sidebar-label-inbox",
+   "check": "xyh",
+   "text": {
+    "content": "Inbox",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inbox Count",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Count",
+   "role": "text",
+   "bounds": [
+    161,
+    135.5,
+    13,
+    15
+   ],
+   "selector": "sidebar-countv-inbox",
+   "check": "xyh",
+   "text": {
+    "content": "12",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "accent-text",
+    "colour": "#1F5FD6"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Important Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Important Item",
+   "role": "region",
+   "bounds": [
+    12,
+    159,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-important",
+   "check": "xywh"
+  },
+  {
+   "name": "Important Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Important Item / Important Label",
+   "role": "text",
+   "bounds": [
+    58,
+    165,
+    129,
+    16
+   ],
+   "selector": "sidebar-label-important",
+   "check": "xyh",
+   "text": {
+    "content": "Important",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Other Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Other Item",
+   "role": "region",
+   "bounds": [
+    12,
+    189,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-other",
+   "check": "xywh"
+  },
+  {
+   "name": "Other Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Other Item / Other Label",
+   "role": "text",
+   "bounds": [
+    58,
+    195,
+    93,
+    16
+   ],
+   "selector": "sidebar-label-other",
+   "check": "xyh",
+   "text": {
+    "content": "Other",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Notifications Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Notifications Item",
+   "role": "region",
+   "bounds": [
+    12,
+    219,
+    200,
+    44
+   ],
+   "selector": "sidebar-item-notifications",
+   "check": "xywh"
+  },
+  {
+   "name": "Notifications Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Notifications Item / Notifications Label",
+   "role": "text",
+   "bounds": [
+    72,
+    225,
+    77,
+    32
+   ],
+   "selector": "sidebar-label-notifications",
+   "check": "xyh",
+   "text": {
+    "content": "Notifications",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Marketing Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Marketing Item",
+   "role": "region",
+   "bounds": [
+    12,
+    265,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-marketing",
+   "check": "xywh"
+  },
+  {
+   "name": "Marketing Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Marketing Item / Marketing Label",
+   "role": "text",
+   "bounds": [
+    72,
+    271,
+    114,
+    16
+   ],
+   "selector": "sidebar-label-marketing",
+   "check": "xyh",
+   "text": {
+    "content": "Marketing",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Screener Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Screener Item",
+   "role": "region",
+   "bounds": [
+    12,
+    295,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-screener",
+   "check": "xywh"
+  },
+  {
+   "name": "Screener Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Screener Item / Screener Label",
+   "role": "text",
+   "bounds": [
+    44,
+    301,
+    112,
+    16
+   ],
+   "selector": "sidebar-label-screener",
+   "check": "xyh",
+   "text": {
+    "content": "Screener",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Starred Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Starred Item",
+   "role": "region",
+   "bounds": [
+    12,
+    325,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-starred",
+   "check": "xywh"
+  },
+  {
+   "name": "Starred Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Starred Item / Starred Label",
+   "role": "text",
+   "bounds": [
+    44,
+    331,
+    130,
+    16
+   ],
+   "selector": "sidebar-label-starred",
+   "check": "xyh",
+   "text": {
+    "content": "Starred",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Snoozed Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Snoozed Item",
+   "role": "region",
+   "bounds": [
+    12,
+    355,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-snoozed",
+   "check": "xywh"
+  },
+  {
+   "name": "Snoozed Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Snoozed Item / Snoozed Label",
+   "role": "text",
+   "bounds": [
+    44,
+    361,
+    130,
+    16
+   ],
+   "selector": "sidebar-label-snoozed",
+   "check": "xyh",
+   "text": {
+    "content": "Snoozed",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Muted Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Muted Item",
+   "role": "region",
+   "bounds": [
+    12,
+    385,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-muted",
+   "check": "xywh"
+  },
+  {
+   "name": "Muted Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Muted Item / Muted Label",
+   "role": "text",
+   "bounds": [
+    44,
+    391,
+    160,
+    16
+   ],
+   "selector": "sidebar-label-muted",
+   "check": "xyh",
+   "text": {
+    "content": "Muted",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Accounts Heading",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Accounts Heading",
+   "role": "text",
+   "bounds": [
+    12,
+    437,
+    68,
+    13
+   ],
+   "selector": "sidebar-heading-accounts",
+   "check": "xyh",
+   "text": {
+    "content": "ACCOUNTS",
+    "size": 11,
+    "weight": 600,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "All accounts Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / All accounts Item",
+   "role": "region",
+   "bounds": [
+    12,
+    460,
+    200,
+    30
+   ],
+   "selector": "sidebar-all-accounts",
+   "check": "xywh"
+  },
+  {
+   "name": "All accounts Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / All accounts Item / All accounts Label",
+   "role": "text",
+   "bounds": [
+    45,
+    467,
+    134,
+    16
+   ],
+   "selector": "sidebar-label-all-accounts",
+   "check": "xyh",
+   "text": {
+    "content": "All accounts",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Personal Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Personal Item",
+   "role": "region",
+   "bounds": [
+    12,
+    492,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-personal",
+   "check": "xywh"
+  },
+  {
+   "name": "Personal Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Personal Item / Personal Label",
+   "role": "text",
+   "bounds": [
+    38,
+    499,
+    148,
+    16
+   ],
+   "selector": "sidebar-label-personal",
+   "check": "xyh",
+   "text": {
+    "content": "Personal",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Deverge Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Deverge Item",
+   "role": "region",
+   "bounds": [
+    12,
+    524,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-deverge",
+   "check": "xywh"
+  },
+  {
+   "name": "Deverge Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Deverge Item / Deverge Label",
+   "role": "text",
+   "bounds": [
+    38,
+    531,
+    144,
+    16
+   ],
+   "selector": "sidebar-label-deverge",
+   "check": "xyh",
+   "text": {
+    "content": "Deverge",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Client Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Client Item",
+   "role": "region",
+   "bounds": [
+    12,
+    556,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-client",
+   "check": "xywh"
+  },
+  {
+   "name": "Client Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Accounts Section / Client Item / Client Label",
+   "role": "text",
+   "bounds": [
+    38,
+    563,
+    148,
+    16
+   ],
+   "selector": "sidebar-label-client",
+   "check": "xyh",
+   "text": {
+    "content": "Client",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Agents Heading",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Agents Section / Agents Heading",
+   "role": "text",
+   "bounds": [
+    12,
+    610,
+    49,
+    13
+   ],
+   "selector": "sidebar-heading-agents",
+   "check": "xyh",
+   "text": {
+    "content": "AGENTS",
+    "size": 11,
+    "weight": 600,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Agent Activity",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Agents Section / Agent Activity",
+   "role": "region",
+   "bounds": [
+    12,
+    633,
+    200,
+    113
+   ],
+   "selector": "agent-card-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Message List",
+   "path": "Window — Unified Inbox — Light / Body / Message List",
+   "role": "region",
+   "bounds": [
+    224,
+    44,
+    600,
+    863
+   ],
+   "selector": "list",
+   "check": "xywh"
+  },
+  {
+   "name": "List Header",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header",
+   "role": "region",
+   "bounds": [
+    224,
+    44,
+    600,
+    46
+   ],
+   "selector": "list-header",
+   "check": "xywh"
+  },
+  {
+   "name": "Important Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab",
+   "role": "region",
+   "bounds": [
+    244,
+    60,
+    75,
+    30
+   ],
+   "selector": "list-tab-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Important Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Label",
+   "role": "text",
+   "bounds": [
+    244,
+    60,
+    62,
+    16
+   ],
+   "selector": "list-tab-label-0",
+   "check": "xyh",
+   "text": {
+    "content": "Important",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Important Tab Count",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Count",
+   "role": "text",
+   "bounds": [
+    312,
+    60.5,
+    7,
+    15
+   ],
+   "selector": "list-tab-count-0",
+   "check": "xyh",
+   "text": {
+    "content": "7",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "accent-text",
+    "colour": "#1F5FD6"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Other Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab",
+   "role": "region",
+   "bounds": [
+    339,
+    60,
+    56,
+    30
+   ],
+   "selector": "list-tab-1",
+   "check": "xywh"
+  },
+  {
+   "name": "Other Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Row / Other Tab Label",
+   "role": "text",
+   "bounds": [
+    339,
+    60,
+    35,
+    16
+   ],
+   "selector": "list-tab-label-1",
+   "check": "xyh",
+   "text": {
+    "content": "Other",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Agent drafts Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab",
+   "role": "region",
+   "bounds": [
+    415,
+    60,
+    90,
+    30
+   ],
+   "selector": "list-tab-2",
+   "check": "xywh"
+  },
+  {
+   "name": "Agent drafts Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Label",
+   "role": "text",
+   "bounds": [
+    415,
+    60,
+    76,
+    16
+   ],
+   "selector": "list-tab-label-2",
+   "check": "xyh",
+   "text": {
+    "content": "Agent drafts",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Agent drafts Tab Count",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Count",
+   "role": "text",
+   "bounds": [
+    497,
+    60.5,
+    8,
+    15
+   ],
+   "selector": "list-tab-count-2",
+   "check": "xyh",
+   "text": {
+    "content": "2",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Critical Band",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Critical Band",
+   "role": "region",
+   "bounds": [
+    232,
+    96,
+    584,
+    71
+   ],
+   "selector": "critical-band",
+   "check": "xywh"
+  },
+  {
+   "name": "Critical Band Title",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Critical Band / Critical Band Header / Critical Band Title",
+   "role": "text",
+   "bounds": [
+    265,
+    104,
+    75,
+    13
+   ],
+   "selector": "critical-band-title",
+   "check": "xyh",
+   "text": {
+    "content": "CRITICAL · 2",
+    "size": 11,
+    "weight": 700,
+    "colour_token": "accent-text",
+    "colour": "#1F5FD6"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Row 1",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 1",
+   "role": "region",
+   "bounds": [
+    232,
+    167,
+    584,
+    79
+   ],
+   "selector": "row-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Sender 1",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 1 / Row Main 1 / Row Line 1 / Sender 1",
+   "role": "text",
+   "bounds": [
+    266,
+    179,
+    89,
+    16
+   ],
+   "selector": "row-sender-0",
+   "check": "xyh",
+   "text": {
+    "content": "Harbour Legal",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Time 1",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 1 / Row Main 1 / Row Line 1 / Time 1",
+   "role": "text",
+   "bounds": [
+    714,
+    179.5,
+    24,
+    15
+   ],
+   "selector": "row-time-0",
+   "check": "ryh",
+   "text": {
+    "content": "9:41",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Subject 1",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 1 / Row Main 1 / Subject 1",
+   "role": "text",
+   "bounds": [
+    266,
+    199,
+    472,
+    16
+   ],
+   "selector": "row-subject-0",
+   "check": "xyh",
+   "text": {
+    "content": "Signed: Services Agreement v3 — countersign by Fri",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Snippet 1",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 1 / Row Main 1 / Snippet 1",
+   "role": "text",
+   "bounds": [
+    266,
+    219,
+    472,
+    15
+   ],
+   "selector": "row-snippet-0",
+   "check": "xyh",
+   "text": {
+    "content": "Both parties have signed except Deverge. Please countersign…",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Row 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2",
+   "role": "region",
+   "bounds": [
+    232,
+    246,
+    584,
+    79
+   ],
+   "selector": "row-1",
+   "check": "xywh"
+  },
+  {
+   "name": "Sender 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Row Line 2 / Sender 2",
+   "role": "text",
+   "bounds": [
+    266,
+    258,
+    74,
+    16
+   ],
+   "selector": "row-sender-1",
+   "check": "xyh",
+   "text": {
+    "content": "Sam Okafor",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Subject 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Subject 2",
+   "role": "text",
+   "bounds": [
+    266,
+    278,
+    538,
+    16
+   ],
+   "selector": "row-subject-1",
+   "check": "xyh",
+   "text": {
+    "content": "Re: Sprint 12 scope — one change on payments",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Row 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3",
+   "role": "region",
+   "bounds": [
+    232,
+    325,
+    584,
+    79
+   ],
+   "selector": "row-2",
+   "check": "xywh"
+  },
+  {
+   "name": "Sender 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Row Line 3 / Sender 3",
+   "role": "text",
+   "bounds": [
+    266,
+    337,
+    59,
+    16
+   ],
+   "selector": "row-sender-2",
+   "check": "xyh",
+   "text": {
+    "content": "Mia Chen",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text-2",
+    "colour": "#3A3A3F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Subject 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Subject 3",
+   "role": "text",
+   "bounds": [
+    266,
+    357,
+    538,
+    16
+   ],
+   "selector": "row-subject-2",
+   "check": "xyh",
+   "text": {
+    "content": "Dinner Saturday?",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text-2",
+    "colour": "#3A3A3F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Snippet 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet 3",
+   "role": "text",
+   "bounds": [
+    266,
+    377,
+    538,
+    15
+   ],
+   "selector": "row-snippet-2",
+   "check": "xyh",
+   "text": {
+    "content": "We could do the new place on Brunswick St, 7pm works for…",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "List Footer",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Footer",
+   "role": "region",
+   "bounds": [
+    224,
+    868,
+    600,
+    39
+   ],
+   "selector": "list-footer",
+   "check": "xywh"
+  },
+  {
+   "name": "Footer Text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Footer / Footer Text",
+   "role": "text",
+   "bounds": [
+    244,
+    880,
+    294,
+    15
+   ],
+   "selector": "list-footer-text",
+   "check": "xyh",
+   "text": {
+    "content": "7 important · 23 other · agent touched 15 since 8:00",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Reading Pane",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane",
+   "role": "region",
+   "bounds": [
+    824,
+    44,
+    616,
+    863
+   ],
+   "selector": "reader",
+   "check": "xywh"
+  },
+  {
+   "name": "Message Chips",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Header / Message Chips",
+   "role": "region",
+   "bounds": [
+    864,
+    72,
+    301,
+    23
+   ],
+   "selector": "reader-chips",
+   "check": "xywh"
+  },
+  {
+   "name": "Message Subject",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Header / Message Subject",
+   "role": "text",
+   "bounds": [
+    864,
+    107,
+    536,
+    54
+   ],
+   "selector": "reader-subject",
+   "check": "xyh",
+   "text": {
+    "content": "Signed: Services Agreement v3 — countersign by Fri",
+    "size": 22,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "From Row",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Header / From Row",
+   "role": "region",
+   "bounds": [
+    864,
+    173,
+    536,
+    33
+   ],
+   "selector": "reader-from-0",
+   "check": "xywh"
+  },
+  {
+   "name": "From Name",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Header / From Row / From Column / From Name",
+   "role": "text",
+   "bounds": [
+    904,
+    173,
+    320,
+    16
+   ],
+   "selector": "reader-from-name-0",
+   "check": "xyh",
+   "text": {
+    "content": "Harbour Legal  <contracts@harbourlegal.example>",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "To Line",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Header / From Row / From Column / To Line",
+   "role": "text",
+   "bounds": [
+    904,
+    191,
+    217,
+    15
+   ],
+   "selector": "reader-to-0",
+   "check": "xyh",
+   "text": {
+    "content": "to patrick@deverge.example · 9:41 am",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Body Para 1",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Body / Body Para 1",
+   "role": "text",
+   "bounds": [
+    864,
+    226,
+    536,
+    22
+   ],
+   "selector": "reader-para-0-0",
+   "check": "xy",
+   "text": {
+    "content": "Hi Patrick,",
+    "size": 14,
+    "weight": 400,
+    "colour_token": "body",
+    "colour": "#2A2A2E"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Attachment",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Message / Message Body / Attachment",
+   "role": "region",
+   "bounds": [
+    864,
+    458,
+    302,
+    36
+   ],
+   "selector": "attachment-0-0",
+   "check": "xyh"
+  },
+  {
+   "name": "Metadata Panel",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Metadata Panel",
+   "role": "region",
+   "bounds": [
+    824,
+    697,
+    616,
+    210
+   ],
+   "selector": "metadata-panel",
+   "check": "xywh"
+  },
+  {
+   "name": "Metadata Title",
+   "path": "Window — Unified Inbox — Light / Body / Reading Pane / Metadata Panel / Metadata Header / Metadata Title",
+   "role": "text",
+   "bounds": [
+    888,
+    713,
+    111,
+    15
+   ],
+   "selector": "metadata-title",
+   "check": "xyh",
+   "text": {
+    "content": "Message metadata",
+    "size": 12,
+    "weight": 600,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Shortcut Bar",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar",
+   "role": "region",
+   "bounds": [
+    0,
+    907,
+    1440,
+    37
+   ],
+   "selector": "footer",
+   "check": "xywh"
+  },
+  {
+   "name": "Done Shortcut",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar / Done Shortcut",
+   "role": "region",
+   "bounds": [
+    20,
+    916,
+    55,
+    19
+   ],
+   "selector": "footer-hint-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Done Shortcut Label",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar / Done Shortcut / Done Shortcut Label",
+   "role": "text",
+   "bounds": [
+    45,
+    918,
+    30,
+    15
+   ],
+   "selector": "footer-hint-label-0",
+   "check": "xyh",
+   "text": {
+    "content": "Done",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Commands Shortcut",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar / Commands Shortcut",
+   "role": "region",
+   "bounds": [
+    687,
+    916,
+    97,
+    19
+   ],
+   "selector": "footer-hint-8",
+   "check": "yh"
+  },
+  {
+   "name": "Sync Status",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar / Sync Status",
+   "role": "region",
+   "bounds": [
+    1151,
+    918,
+    269,
+    15
+   ],
+   "selector": "footer-status",
+   "check": "yh"
+  },
+  {
+   "name": "Sync Label",
+   "path": "Window — Unified Inbox — Light / Shortcut Bar / Sync Status / Sync Label",
+   "role": "text",
+   "bounds": [
+    1164,
+    918,
+    256,
+    15
+   ],
+   "selector": "footer-status-text",
+   "check": "yh",
+   "text": {
+    "content": "3 accounts synced · MCP: 1 agent connected",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  }
+ ]
+}

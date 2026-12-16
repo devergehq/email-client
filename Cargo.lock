@@ -2018,6 +2018,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "gpui_platform_apple",
  "image",
  "mail-auth",
  "mail-builder",

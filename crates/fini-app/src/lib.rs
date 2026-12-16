@@ -5,6 +5,7 @@
 pub mod app;
 pub mod icons;
 pub mod design_capture;
+pub mod launch;
 pub mod areas;
 pub mod commands;
 pub mod keymap;

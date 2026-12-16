@@ -1,0 +1,5 @@
+{
+ "extends": "window-thread-reading-light.map.json",
+ "appearance": "dark",
+ "nodes": {}
+}

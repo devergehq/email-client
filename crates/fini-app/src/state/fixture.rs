@@ -209,10 +209,13 @@ mod launch_tests {
     /// threads in the inbox, because `main.rs` still opened with `demo()`.
     #[test]
     fn win_a_real_launch_never_opens_with_demo_mail() {
+        // Every launch, the design capture's included, starts in launch.rs
+        // from an empty mailbox; mail arrives only through a provider.
         let main = include_str!("../main.rs");
-        let real_launch = &main[main.find("let dir = settings::support_dir();").expect("the real-launch path")..];
-        assert!(!real_launch.contains("fixture::demo"), "main.rs opens a real launch with the demo mailbox");
-        assert!(real_launch.contains("Mailbox::empty()"));
+        let launch = include_str!("../launch.rs");
+        let real_launch = &main[main.find("MailSource::Google").expect("the real-launch path")..];
+        assert!(!main.contains("fixture::") && !launch.contains("fixture::"), "a launch opens with the demo mailbox");
+        assert!(launch.contains("Mailbox::empty()"));
         assert!(real_launch.contains("open_add_account"), "no accounts must open the onboarding picker");
     }
 

@@ -11,6 +11,7 @@
 pub mod engine;
 pub mod item;
 pub mod mirror;
+pub mod offline;
 pub mod runtime;
 pub mod search;
 

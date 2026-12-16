@@ -140,7 +140,7 @@ impl Area for ReaderArea {
 /// The metadata panel's "Classified as" line (REQ-USR-12): the class and
 /// the deciding source (rule, sender memory, header heuristic, detector or
 /// agent) from `MessageMeta.classification.reason`. Without the integration
-/// the shell's mailbox knows only the class label.
+/// there is no line: the shell's mailbox is never a second source.
 pub fn classified_as(message: &fini_core::ids::MessageId, shell_class: Option<fini_core::class::MailClass>) -> Option<String> {
     if let Some(hub) = crate::integration::hub() {
         let t = hub.triage.lock().unwrap();
@@ -164,7 +164,8 @@ pub fn classified_as(message: &fini_core::ids::MessageId, shell_class: Option<fi
             }
         }
     }
-    shell_class.map(|c| format!("Classified as {} · label {}", c.short_name(), c.label_name()))
+    let _ = shell_class;
+    None
 }
 
 /// The raw view's two modes, for the toggle's label.

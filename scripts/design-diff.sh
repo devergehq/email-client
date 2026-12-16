@@ -8,6 +8,9 @@
 # Writes target/design-diff/<frame-slug>.{app,side}.png and prints one line:
 #   DESIGN-DIFF frame=<slug> size=<w>x<h> mean_abs_diff=<0..255> changed_px=<pct>%
 # Reference frames: docs/design/frames (exported from ~/Documents/email-client.pen).
+# This captures the screen, so it depends on the display (a 1024x768 CI runner
+# clamps the window); the gate itself is scripts/design-gate.sh, which renders
+# offscreen.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scene=${1:?scene}; frame=${2:?frame slug}; appearance=${3:-light}

@@ -503,8 +503,11 @@ mod calm {
         }
         // The allowed count indicators exist: sidebar unread counts and the
         // Dock badge (critical + important by default).
-        let m = super::viewer();
+        let shared = fini_app::design_capture::shared("inbox", false);
+        let m = fini_app::views::main::model::WindowModel::new(shared, fini_app::state::layout::WindowKind::Viewer);
         assert!(m.sidebar_counts().iter().any(|c| c.is_some_and(|n| n > 0)), "sidebar counts");
+        drop(m);
+        fini_app::integration::runtime::uninstall();
         let (classes, _) = fini_app::integration::engine::badge_inputs(&fini_triage::Triage::with_defaults());
         assert_eq!(classes.len(), 2, "Dock badge counts critical and important");
         // No gamification or celebration in the app's code.
@@ -886,7 +889,7 @@ mod budgets {
         let mut m = WindowModel::new(shared_with(mb), WindowKind::Viewer);
         m.width = 1300.0;
         // The list is drawn before ⌘K can be pressed, as in the app.
-        assert!(!m.rows().is_empty() && m.sidebar_counts().iter().any(Option::is_some));
+        assert!(!m.rows().is_empty() && m.sidebar_counts().len() == m.sidebar().len());
         let mut pal = vec![];
         for _ in 0..20 {
             let t0 = Instant::now();

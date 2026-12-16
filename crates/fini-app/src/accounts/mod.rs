@@ -300,18 +300,29 @@ pub fn commit(form: &ConfirmForm, c: &Connector, settings: &mut Settings, hub: &
     }
     settings.set_account_colour(&id, form.colour)?;
     let parts = google_account_parts(spec(c, &form.account, &form.address)?).map_err(|e| e.to_string())?;
-    let label = settings.account(&id).map(|a| a.label.clone()).unwrap_or_default();
-    let colour = settings.account_colour_token(&id).unwrap_or("account.1");
-    let core = settings.core_account(&id).ok_or("account not in settings")?;
-    hub.connect(NewAccount {
-        info: fini_triage::AccountInfo::new(core, &label, colour),
-        provider: parts.provider.clone(),
-        store: c.store.clone(),
-        auth: parts.auth.clone(),
-        clock: c.clock.clone(),
-    });
     let send = Arc::new(fini_send::GmailSendProvider::with_base_url(parts.tokens.api_base(), Arc::new(SendTokens(parts.tokens.clone()))));
-    compose.borrow_mut().register(form.account.clone(), Backend { drafts: parts.provider, send });
+    connect(&form.account, settings, hub, compose, Linked { provider: parts.provider, auth: parts.auth, store: c.store.clone(), clock: c.clock.clone(), send })
+}
+
+/// What an account syncs and sends through: Google's (`commit`) or the
+/// offline provider's (`integration::offline`).
+pub struct Linked {
+    pub provider: Arc<dyn fini_provider::Provider>,
+    pub auth: Arc<dyn fini_sync::auth::AccountAuth>,
+    pub store: Arc<dyn fini_sync::SyncStore>,
+    pub clock: Arc<dyn fini_sync::auth::Clock>,
+    pub send: Arc<dyn fini_core::SendProvider>,
+}
+
+/// Hand an account in Settings to sync and compose: its name, short label
+/// and colour come from Settings, whatever provider it syncs through.
+pub fn connect(account: &AccountId, settings: &Settings, hub: &Hub, compose: &EngineRef, l: Linked) -> Result<(), String> {
+    let id = account.as_str();
+    let label = settings.account(id).map(|a| a.label.clone()).unwrap_or_default();
+    let colour = settings.account_colour_token(id).unwrap_or("account.1");
+    let core = settings.core_account(id).ok_or("account not in settings")?;
+    hub.connect(NewAccount { info: fini_triage::AccountInfo::new(core, &label, colour), provider: l.provider.clone(), store: l.store, auth: l.auth, clock: l.clock });
+    compose.borrow_mut().register(account.clone(), Backend { drafts: l.provider, send: l.send });
     hub.bump();
     Ok(())
 }

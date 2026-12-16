@@ -1,0 +1,64 @@
+{
+ "scene": "reading",
+ "appearance": "light",
+ "size": [
+  1440,
+  944
+ ],
+ "window": "main",
+ "nodes": {
+  "Titlebar": "toolbar",
+  "Toolbar View": "view-title",
+  "Toolbar Scope": "toolbar-scope",
+  "Toolbar Search": "search",
+  "Sidebar": "sidebar",
+  "Brand Row": "sidebar-brand",
+  "App Name": "sidebar-app-name",
+  "Inbox Item": "sidebar-item-inbox",
+  "Inbox Label": "sidebar-label-inbox",
+  "Important Item": "sidebar-item-important",
+  "Important Label": "sidebar-label-important",
+  "Accounts Heading": "sidebar-heading-accounts",
+  "Personal Item": "sidebar-item-personal",
+  "Personal Label": "sidebar-label-personal",
+  "Deverge Item": "sidebar-item-deverge",
+  "Client Item": "sidebar-item-client",
+  "Agents Heading": "sidebar-heading-agents",
+  "Reading Pane": "reader",
+  "Message Header": {
+   "selector": "reader-header",
+   "check": "xyw"
+  },
+  "Message Chips": "reader-chips",
+  "Message Subject": "reader-subject",
+  "From Row": "reader-from-3",
+  "From Name": "reader-from-name-3",
+  "Agent Summary Card": "thread-summary",
+  "Thread Stack": "thread-stack",
+  "Thread Stack / Collapsed Message[0]": "reader-card-line-0",
+  "Thread Stack / Collapsed Message[1]": "reader-card-line-1",
+  "Thread Stack / Collapsed Message[2]": "reader-card-line-2",
+  "Message Body": {
+   "selector": "reader-body-3",
+   "check": "xyw"
+  },
+  "Body Para 1": {
+   "selector": "reader-para-3-0",
+   "check": "xy"
+  },
+  "Attachment": {
+   "selector": "attachment-3-0",
+   "check": "xyh"
+  },
+  "Inline Reply Prompt": "reply-prompt",
+  "Metadata Panel": "metadata-panel",
+  "Metadata Title": "metadata-title",
+  "Shortcut Bar": "footer",
+  "Done Shortcut": "footer-hint-0",
+  "Done Shortcut Label": "footer-hint-label-0",
+  "Sync Status": {
+   "selector": "footer-status",
+   "check": "yh"
+  }
+ }
+}

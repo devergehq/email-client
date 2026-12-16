@@ -1,0 +1,170 @@
+//! The design-parity gate, pixel half (docs/design/PARITY.md).
+//!
+//! Each frame in docs/design/parity/thresholds.json is rendered offscreen:
+//! the live offline path (the design's mail through the real hub), real
+//! Core Text shaping and GPUI's headless Metal renderer, at the frame's
+//! size and at 2x like a Retina screen. Nothing depends on the screen
+//! the test runs on. The render is box-averaged to the frame's 1x and
+//! compared with its PNG:
+//!
+//! - mean_abs_diff: the mean luma of the per-pixel difference (0..255);
+//! - changed_px: the share of pixels whose difference exceeds 24.
+//!
+//! Either one above the frame's stored maximum fails. The renders and
+//! side-by-sides go to target/design-diff/ (CI uploads them).
+
+use fini_app::views::main::MainView;
+use gpui::{px, size, AppContext, HeadlessAppContext};
+use image::{imageops, GrayImage, Rgb, RgbImage, RgbaImage};
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn thresholds() -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root().join("docs/design/parity/thresholds.json")).unwrap()).unwrap()
+}
+
+/// Render the frame's scene offscreen through the offline provider.
+fn render(frame: &str, scene: &str, dark: bool, window: &str, w: f32, h: f32) -> RgbaImage {
+    let mut cx = HeadlessAppContext::with_platform(Arc::new(gpui_platform_apple::AppleTextSystem::new()), Arc::new(fini_app::icons::Assets), || {
+        Ok(Some(Box::new(gpui_platform_apple::metal_renderer::MetalHeadlessRenderer::new()?) as Box<dyn gpui::PlatformHeadlessRenderer>))
+    });
+    let shared = fini_app::design_capture::shared(scene, dark);
+    let s2 = shared.clone();
+    cx.update(|cx| fini_app::app::init(cx, s2));
+    let handle: gpui::AnyWindowHandle = match window {
+        "settings" => {
+            let dir = std::env::temp_dir().join(format!("fini-pixels-{frame}-{}", std::process::id()));
+            std::fs::remove_dir_all(&dir).ok();
+            std::fs::create_dir_all(&dir).unwrap();
+            shared.borrow().settings.save(&dir).unwrap();
+            cx.update(|cx| fini_app::views::settings::init_in(cx, dir.clone(), dir.join("keymap.json")));
+            // At the frame's size, as the structural test lays it out: the
+            // app's own window is a fixed 680 pt wide (waiver P6).
+            cx.open_window(size(px(w), px(h)), |window, cx| cx.new(|cx| fini_app::views::settings::SettingsView::new(window, cx))).unwrap().into()
+        }
+        _ => {
+            fini_app::design_capture::prepare_reader(scene);
+            let scene = scene.to_string();
+            let s3 = shared.clone();
+            cx.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| MainView::new(fini_app::design_capture::scene_model(s3, &scene), None, window, cx)))
+                .unwrap()
+                .into()
+        }
+    };
+    cx.run_until_parked();
+    fini_app::design_capture::show_metadata();
+    cx.update_window(handle, |_, window, _| window.refresh()).unwrap();
+    cx.run_until_parked();
+    let img = cx.capture_screenshot(handle).expect("headless render");
+    cx.update_window(handle, |_, window, _| window.remove_window()).ok();
+    cx.run_until_parked();
+    fini_app::integration::runtime::uninstall();
+    img
+}
+
+fn compare(frame: &str) -> (f64, f64) {
+    let t = thresholds();
+    let v = &t[frame];
+    let (scene, dark, window) = (v["scene"].as_str().unwrap(), v["appearance"] == "dark", v["window"].as_str().unwrap_or("main"));
+    let reference = image::open(root().join(format!("docs/design/frames/{frame}.png"))).unwrap().to_rgb8();
+    let (rw, rh) = reference.dimensions();
+    let (w, h) = (v["size"][0].as_f64().unwrap() as f32, v["size"][1].as_f64().unwrap() as f32);
+    let app = render(frame, scene, dark, window, w, h);
+    // 2x down to the frame's 1x by averaging each 2x2 block: exact, and
+    // cheap enough not to slow the timing-budget tests running beside it.
+    let app = image::DynamicImage::ImageRgba8(app).to_rgb8();
+    let (aw, ah) = (app.width() / 2, app.height() / 2);
+    let app = RgbImage::from_fn(aw, ah, |x, y| {
+        let mut c = [0u32; 3];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let p = app.get_pixel(2 * x + dx, 2 * y + dy);
+            for i in 0..3 {
+                c[i] += p[i] as u32;
+            }
+        }
+        Rgb(c.map(|v| ((v + 2) / 4) as u8))
+    });
+    // The frames are exported 1 px wider and taller than the window (their
+    // outer stroke): compare the window's area.
+    let (rw, rh) = (rw.min(aw), rh.min(ah));
+    let mut diff = GrayImage::new(rw, rh);
+    let (mut sum, mut changed) = (0u64, 0u64);
+    for (x, y, q) in app.enumerate_pixels().filter(|(x, y, _)| *x < rw && *y < rh) {
+        let p = reference.get_pixel(x, y);
+        let d = |i: usize| (p[i] as i32 - q[i] as i32).unsigned_abs() as f64;
+        // Luma of the difference image, as PIL's convert("L").
+        let l = (d(0) * 299. + d(1) * 587. + d(2) * 114.) / 1000.;
+        let l = l.round() as u8;
+        diff.put_pixel(x, y, image::Luma([l]));
+        sum += l as u64;
+        if l > 24 {
+            changed += 1;
+        }
+    }
+    let n = (rw * rh) as f64;
+    let out = root().join("target/design-diff");
+    std::fs::create_dir_all(&out).unwrap();
+    app.save(out.join(format!("{frame}.app.png"))).unwrap();
+    let mut side = RgbImage::from_pixel(reference.width() + 20 + app.width(), reference.height(), Rgb([255, 255, 255]));
+    imageops::replace(&mut side, &reference, 0, 0);
+    imageops::replace(&mut side, &app, (reference.width() + 20) as i64, 0);
+    side.save(out.join(format!("{frame}.side.png"))).unwrap();
+    (sum as f64 / n, changed as f64 / n * 100.)
+}
+
+/// One frame renders at a time: the renders are heavy, and the timing
+/// budgets of REQ-USR-28 run in the same test binary.
+static RENDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gate(frame: &str) {
+    let _one = RENDER.lock().unwrap_or_else(|e| e.into_inner());
+    let t = thresholds();
+    let (max_mean, max_changed) = (t[frame]["max_mean_abs_diff"].as_f64().unwrap(), t[frame]["max_changed_px"].as_f64().unwrap());
+    let (mean, changed) = compare(frame);
+    let ok = mean <= max_mean && changed <= max_changed;
+    println!(
+        "DESIGN-GATE frame={frame} {} mean_abs_diff={mean:.1} (max {max_mean}) changed_px={changed:.1}% (max {max_changed}%)",
+        if ok { "PASS" } else { "FAIL" }
+    );
+    assert!(ok, "{frame}: mean_abs_diff {mean:.1} (max {max_mean}), changed_px {changed:.1}% (max {max_changed}%); see target/design-diff/{frame}.side.png");
+}
+
+#[test]
+fn pixels_window_unified_inbox_light() {
+    gate("window-unified-inbox-light");
+}
+
+#[test]
+fn pixels_window_unified_inbox_dark() {
+    gate("window-unified-inbox-dark");
+}
+
+#[test]
+fn pixels_window_thread_reading_light() {
+    gate("window-thread-reading-light");
+}
+
+#[test]
+fn pixels_window_thread_reading_dark() {
+    gate("window-thread-reading-dark");
+}
+
+#[test]
+fn pixels_settings_accounts() {
+    gate("settings-accounts");
+}
+
+/// Every thresholds entry has a test above, so a frame added to the gate is checked.
+#[test]
+fn pixels_every_threshold_has_a_test() {
+    let src = include_str!("pixels.rs");
+    for (frame, _) in thresholds().as_object().unwrap().iter().filter(|(k, _)| !k.starts_with('_')) {
+        let test = format!("fn pixels_{}(", frame.replace('-', "_"));
+        assert!(src.contains(&test), "thresholds.json has {frame} but tests/app/pixels.rs has no `{test}`");
+    }
+}
