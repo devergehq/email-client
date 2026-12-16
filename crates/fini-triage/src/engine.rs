@@ -67,6 +67,13 @@ struct Extras {
     markers: Vec<(MessageKey, Vec<KeywordHit>)>,
 }
 
+impl Extras {
+    /// The entry changed message labels only, so replaying its deltas redoes it.
+    fn is_empty(&self) -> bool {
+        self.overrides.is_empty() && self.memory.is_empty() && self.snoozes.is_empty() && self.decisions.is_empty() && self.markers.is_empty()
+    }
+}
+
 /// core's single undo stack, plus the local extras of each triage entry,
 /// kept in lockstep.
 #[derive(Debug)]
@@ -147,6 +154,9 @@ pub struct Triage {
     pub banners: Vec<String>,
     pub toast: Option<Toast>,
     undo: UndoLedger,
+    /// Undone label-only entries, newest last, for Redo (REQ-TRI-25). Any new
+    /// action clears it.
+    redo: Vec<UndoEntry>,
     pub(crate) pending_overrides: Vec<crate::state::ThreadOverride>,
     pub(crate) pending_local: Vec<crate::state::LocalLabels>,
 }
@@ -178,6 +188,7 @@ impl Triage {
             banners: vec![],
             toast: None,
             undo,
+            redo: vec![],
             pending_overrides: vec![],
             pending_local: vec![],
         }
@@ -320,6 +331,7 @@ impl Triage {
         let provider: Vec<(AccountId, LabelDelta)> = deltas.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
         self.queue.enqueue(label, deltas.clone(), provider, thread_of);
         self.undo.push(UndoEntry::Triage { action, deltas }, x);
+        self.redo.clear();
     }
 
     fn plan_threads(&self, action: &TriageAction, keys: &[ThreadKey]) -> (Vec<(AccountId, LabelDelta)>, HashMap<MessageId, ThreadKey>) {
@@ -359,7 +371,7 @@ impl Triage {
             }
             _ => {}
         }
-        if matches!(action, TriageAction::Done | TriageAction::DoneLabel | TriageAction::Reclassify(_) | TriageAction::ScreenIn | TriageAction::ScreenOut) {
+        if matches!(action, TriageAction::Done | TriageAction::DoneLabel | TriageAction::Reclassify(_) | TriageAction::ScreenIn | TriageAction::ScreenOut | TriageAction::Trash | TriageAction::Spam) {
             for k in keys {
                 self.clear_markers(k, &mut x);
             }
@@ -502,6 +514,14 @@ impl Triage {
     pub fn undo(&mut self, now_ms: i64) -> Option<(Toast, Option<UndoEntry>)> {
         let (entry, x) = self.undo.pop()?;
         let text = entry.describe();
+        // Redo replays label deltas only: an entry that also changed local
+        // state (a class override, sender memory, a snooze, a Screener
+        // decision) is not redoable, and nothing older may be redone past it.
+        if matches!(entry, UndoEntry::Triage { .. }) && x.is_empty() {
+            self.redo.push(entry.clone());
+        } else {
+            self.redo.clear();
+        }
         if let UndoEntry::Triage { .. } = &entry {
             let inverse = entry.inverse_deltas();
             let mut thread_of = HashMap::new();
@@ -540,9 +560,30 @@ impl Triage {
         Some((self.toast_for(text, now_ms), Some(entry)))
     }
 
+    /// Redo the most recently undone label-only action (REQ-TRI-25): its
+    /// label changes are applied and queued for the provider again, and it
+    /// goes back on the undo stack. `None` when there is nothing to redo.
+    pub fn redo(&mut self, now_ms: i64) -> Option<Toast> {
+        let entry = self.redo.pop()?;
+        let UndoEntry::Triage { action, deltas } = &entry else { return None };
+        let mut thread_of = HashMap::new();
+        for (a, d) in deltas {
+            self.inbox.apply_delta(a, d);
+            if let Some(m) = self.inbox.message(&MessageKey { account: a.clone(), message: d.message.clone() }) {
+                thread_of.insert(d.message.clone(), ThreadKey { account: a.clone(), thread: m.thread_id.clone() });
+            }
+        }
+        let provider = deltas.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
+        self.queue.enqueue(&action.toast_name(), deltas.clone(), provider, thread_of);
+        let text = format!("Redid {}", action.toast_name());
+        self.undo.push(entry, Extras::default());
+        Some(self.toast_for(text, now_ms))
+    }
+
     /// Push a non-triage entry (a held send, a discarded draft) on the one
     /// undo stack. Returns an evicted entry for its owner to finalise.
     pub fn push_undo(&mut self, e: UndoEntry) -> Option<UndoEntry> {
+        self.redo.clear();
         self.undo.push(e, Extras::default())
     }
 

@@ -354,6 +354,15 @@ impl LabelSink for OutboxSink<'_> {
         let probe = LabelDelta { message: ids[0].clone(), add: add.clone(), remove: remove.clone() };
         let mut op = l.sync.op_for_delta(&probe);
         op.message_ids = ids.iter().map(|m| m.0.clone()).collect();
+        // One line per change handed to the provider; "sync: change accepted"
+        // follows when Gmail takes it, "sync: change refused" when it does not.
+        tracing::info!(
+            account = %account.as_str(),
+            messages = ids.len(),
+            add = ?add.iter().map(Label::name).collect::<Vec<_>>(),
+            remove = ?remove.iter().map(Label::name).collect::<Vec<_>>(),
+            "triage: change queued"
+        );
         l.sync.apply_local(vec![op]);
         for m in ids {
             l.pending.push(Pending { message: m.clone(), add: add.clone(), remove: remove.clone(), since_accepted: 0 });
@@ -810,6 +819,8 @@ fn change_name(add: &BTreeSet<Label>, remove: &BTreeSet<Label>) -> &'static str 
         (false, true) if only(add, Label::Starred) => "Star",
         (true, false) if only(remove, Label::Starred) => "Unstar",
         (true, false) if only(remove, Label::Inbox) => "Done",
+        _ if add.contains(&Label::Trash) => "Move to Trash",
+        _ if add.contains(&Label::Spam) => "Report Spam",
         _ => "the change",
     }
 }

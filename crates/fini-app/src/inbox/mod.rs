@@ -72,13 +72,18 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
     let targets = w.targets();
     let mut t = hub.triage.lock().unwrap();
     let keys: Vec<ThreadKey> = targets.iter().filter_map(|id| key_for(&t, id)).collect();
-    const ON_THREADS: [&str; 14] = [
-        "fini.done", "fini.undone", "fini.star", "fini.mute", "fini.toggle_read", "fini.classify.critical",
+    const ON_THREADS: [&str; 16] = [
+        "fini.done", "fini.undone", "fini.star", "fini.mute", "fini.toggle_read", "fini.trash", "fini.spam", "fini.classify.critical",
         "fini.classify.important", "fini.classify.notification", "fini.classify.marketing", "fini.classify.sender",
         "fini.screener.allow", "fini.screener.block", "fini.screener.allow_notifications", "fini.screener.allow_marketing",
     ];
     if ON_THREADS.contains(&cmd) && keys.is_empty() {
         return Some(true);
+    }
+    if ON_THREADS.contains(&cmd) || matches!(cmd, "fini.undo" | "fini.redo") {
+        // One line per action, so fini.log shows what the user did before
+        // the queue and sync lines show what reached the provider.
+        tracing::info!(command = cmd, threads = keys.len(), "triage: action");
     }
     let toast = match cmd {
         // E follows Settings › Inbox › Done does (REQ-SET-09).
@@ -89,6 +94,10 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
         "fini.undone" => Some(t.act(TriageAction::MoveToInbox, &keys, now)),
         "fini.star" => Some(t.act(TriageAction::ToggleStar, &keys, now)),
         "fini.mute" => Some(t.act(TriageAction::Mute, &keys, now)),
+        // Delete and Report spam go through triage like every other change:
+        // queued for Gmail, laid over stale syncs, reverted if refused.
+        "fini.trash" => Some(t.act(TriageAction::Trash, &keys, now)),
+        "fini.spam" => Some(t.act(TriageAction::Spam, &keys, now)),
         "fini.toggle_read" => {
             let unread = keys.iter().any(|k| t.inbox.is_unread(k));
             Some(t.act(if unread { TriageAction::MarkRead } else { TriageAction::MarkUnread }, &keys, now))
@@ -123,6 +132,8 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
             }
         }
         "fini.undo" => t.undo(now).map(|(toast, _)| toast),
+        // The shell's own redo would replay into the mirror only.
+        "fini.redo" => t.redo(now),
         _ => return None,
     };
     drop(t);
@@ -130,9 +141,34 @@ pub fn run_triage(hub: &Hub, w: &mut WindowModel, cmd: &str, arg: Option<&str>) 
         w.toast = Some(toast.text);
     }
     after_change(hub, w);
-    if !matches!(cmd, "fini.undo") {
+    if !matches!(cmd, "fini.undo" | "fini.redo") {
         w.selection.clear();
     }
+    Some(true)
+}
+
+/// Run `action` on `threads` through triage when the integration is live
+/// (the Mark-all-done dialog, Send and Done): queued for the provider,
+/// undoable, mirrored into the window. Returns `None` without a live hub,
+/// for the caller's offline handling; otherwise whether anything changed.
+/// Changing only the window's mailbox would never reach Gmail, and the next
+/// mirror would put the old labels back.
+pub fn act_live(w: &mut WindowModel, action: TriageAction, threads: &[fini_core::ids::ThreadId]) -> Option<bool> {
+    let hub = live_hub()?;
+    let now = now_ms(w);
+    // E follows Settings › Inbox › Done does (REQ-SET-09).
+    let action = if action == TriageAction::Done { w.shared.borrow().settings.done_action() } else { action };
+    let toast = {
+        let mut t = hub.triage.lock().unwrap();
+        let keys: Vec<ThreadKey> = threads.iter().filter_map(|id| key_for(&t, id)).collect();
+        if keys.is_empty() {
+            return Some(false);
+        }
+        tracing::info!(action = %action.toast_name(), threads = keys.len(), "triage: action");
+        t.act(action, &keys, now)
+    };
+    w.toast = Some(toast.text);
+    after_change(&hub, w);
     Some(true)
 }
 

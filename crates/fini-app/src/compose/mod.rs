@@ -452,7 +452,11 @@ impl ComposeArea {
         let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
         let done = if and_done { thread.clone() } else { None };
         if let Some(t) = &done {
-            w.shared.borrow_mut().mailbox.triage(TriageAction::Done, std::slice::from_ref(t));
+            // Live mail: Done goes through triage, so it reaches Gmail; the
+            // window's mailbox alone is a mirror the next sync overwrites.
+            if crate::inbox::act_live(w, TriageAction::Done, std::slice::from_ref(t)).is_none() {
+                w.shared.borrow_mut().mailbox.triage(TriageAction::Done, std::slice::from_ref(t));
+            }
         }
         let held = eng.borrow_mut().hold(id, done.clone());
         let Some((key, release)) = held else { return true };

@@ -1752,3 +1752,223 @@ fn prv_26_accounts_listed_in_settings_order_not_id_order() {
     assert_eq!(names, ["Client", "Personal", "Deverge"]);
     integration::runtime::uninstall();
 }
+
+/// Operations Gmail accepted for message `id` that add `label`.
+fn ops_adding(g: &FakeGmail, id: &str, label: &str) -> usize {
+    g.accepted.lock().unwrap().iter().filter(|o| o.message_ids.iter().any(|m| m == id) && o.add.iter().any(|l| l == label)).count()
+}
+
+fn put_cursor_on(w: &mut WindowModel, thread: &str) {
+    w.cursor = row_ids(w).iter().position(|t| t == thread).unwrap_or_else(|| panic!("{thread} not listed"));
+}
+
+/// Gmail's history reports `id` back in the Inbox and out of `label`, as a
+/// sync lagging the change does.
+fn stale_echo(g: &FakeGmail, id: &str, label: &str) {
+    let mut s = g.s.lock().unwrap();
+    s.hid += 1;
+    let h = s.hid;
+    let m = s.messages.get_mut(id).unwrap();
+    m.labels.insert("INBOX".into());
+    m.labels.remove(label);
+    s.history.push((h, Change::LabelsAdded { provider_message_id: id.into(), mailbox_ids: vec!["INBOX".into()] }));
+    s.history.push((h, Change::LabelsRemoved { provider_message_id: id.into(), mailbox_ids: vec![label.into()] }));
+}
+
+/// Delete (`fini.trash`) moves the thread to Gmail's Trash (REQ-TRI-24): it
+/// leaves the list at once, one change is queued, Gmail gets it at the next
+/// sync, and a sync that still reports the old Inbox label does not bring it
+/// back. Before, Delete changed only the window's mirror: nothing reached
+/// Gmail and the next mirror put the thread back a moment later.
+#[test]
+fn tri_trash_reaches_gmail_and_a_stale_sync_does_not_resurrect_it() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    put_cursor_on(&mut w, "th-a");
+    assert!(w.run("fini.trash"));
+    assert!(!row_ids(&w).contains(&"th-a".to_string()), "gone from the list at once");
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "a fresh mirror agrees: the triage model has it trashed");
+    world.integ.flush(world.clock_ms());
+    let queued = {
+        use fini_sync::SyncStore;
+        let store = &world.accts[0].store;
+        store.outbox(&AccountId::new("dev")).iter().filter(|e| e.op.message_ids.iter().any(|m| m == "a") && e.op.add.iter().any(|l| l == "TRASH")).count()
+    };
+    assert_eq!(queued, 1, "one trash queued for Gmail");
+    world.tick();
+    assert_eq!(ops_adding(world.gmail("dev"), "a", "TRASH"), 1, "Gmail got the trash");
+    let labels = world.gmail("dev").label_names("a");
+    assert!(labels.contains("TRASH") && !labels.contains("INBOX"), "{labels:?}");
+    assert!(world.gmail("dev").label_names("b").contains("INBOX"), "only the cursor's thread");
+
+    // The next sync still reports it in the Inbox (Gmail's history lagging).
+    stale_echo(world.gmail("dev"), "a", "TRASH");
+    world.tick();
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "a stale sync does not resurrect it");
+    assert_eq!(ops_adding(world.gmail("dev"), "a", "TRASH"), 1, "not sent again");
+    integration::runtime::uninstall();
+}
+
+/// A trash Gmail refuses is reverted: the row comes back and the window
+/// shows the existing refused-change banner naming Move to Trash (REQ-TRI-24).
+#[test]
+fn tri_trash_gmail_refuses_restores_the_row_with_a_banner() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    world.gmail("dev").s.lock().unwrap().refuse.insert("TRASH".into());
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    put_cursor_on(&mut w, "th-a");
+    assert!(w.run("fini.trash"));
+    assert!(!row_ids(&w).contains(&"th-a".to_string()));
+    world.tick();
+    let w = viewer(&hub);
+    assert!(row_ids(&w).contains(&"th-a".to_string()), "restored after Gmail refused it");
+    assert_eq!(ops_adding(world.gmail("dev"), "a", "TRASH"), 0);
+    let banners: Vec<String> = w.banners().into_iter().map(|b| b.text).collect();
+    assert!(banners.iter().any(|b| b.contains("Move to Trash") && b.contains("refused") && b.contains("403")), "{banners:?}");
+    integration::runtime::uninstall();
+}
+
+/// Report spam (`fini.spam`) had the same gap as Delete: it reaches Gmail.
+#[test]
+fn tri_spam_reaches_gmail_and_a_stale_sync_does_not_resurrect_it() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    put_cursor_on(&mut w, "th-a");
+    assert!(w.run("fini.spam"));
+    assert!(!row_ids(&w).contains(&"th-a".to_string()));
+    world.tick();
+    assert_eq!(ops_adding(world.gmail("dev"), "a", "SPAM"), 1, "Gmail got the spam report");
+    assert!(!world.gmail("dev").label_names("a").contains("INBOX"));
+    stale_echo(world.gmail("dev"), "a", "SPAM");
+    world.tick();
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()));
+    integration::runtime::uninstall();
+}
+
+/// "Mark all in view done", confirmed in its dialog, reaches Gmail; before,
+/// the dialog marked only the window's mirror.
+#[test]
+fn tri_27_mark_all_done_confirmed_reaches_gmail() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.deliver("dev", "b", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    assert!(w.run("fini.done_all_in_view"));
+    assert!(w.dialog_confirm());
+    world.tick();
+    for id in ["a", "b"] {
+        assert!(!world.gmail("dev").label_names(id).contains("INBOX"), "{id} archived in Gmail");
+    }
+    assert!(row_ids(&viewer(&hub)).is_empty(), "and stays out of the list");
+    integration::runtime::uninstall();
+}
+
+/// Redo after Undo reaches Gmail (REQ-TRI-25); before, live redo replayed
+/// only the window's mirror, which the next mirror undid.
+#[test]
+fn tri_25_redo_after_undo_reaches_gmail() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    put_cursor_on(&mut w, "th-a");
+    assert!(w.run("fini.trash"));
+    assert!(w.run("fini.undo"));
+    assert!(row_ids(&w).contains(&"th-a".to_string()), "undo brings it back");
+    assert!(w.run("fini.redo"));
+    assert!(!row_ids(&w).contains(&"th-a".to_string()), "redo trashes it again");
+    world.tick();
+    let labels = world.gmail("dev").label_names("a");
+    assert!(labels.contains("TRASH") && !labels.contains("INBOX"), "{labels:?}");
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()));
+    integration::runtime::uninstall();
+}
+
+/// Every triage change leaves a trail in fini.log: the action, the change
+/// queued for Gmail, and Gmail accepting it (or refusing it). 0.1.11's
+/// Delete left nothing, so the log could not show that it never reached
+/// Gmail.
+#[test]
+fn trash_is_logged_when_queued_and_when_gmail_accepts_it() {
+    // tracing's callsite interest is process-wide: a test on another thread,
+    // with no subscriber, can register these callsites as never enabled while
+    // this one is collecting them. Run alone.
+    let _alone = timing_exclusive();
+    let dir = tempfile::tempdir().unwrap();
+    let ring = fini_platform::log::ActivityRing::new(500);
+    let sub = fini_platform::log::subscriber_with(fini_platform::log::RotatingRedactedWriter::new(dir.path()).unwrap(), ring.clone());
+    tracing::subscriber::with_default(sub, || {
+        tracing::callsite::rebuild_interest_cache();
+        let mut world = World::new(&[("dev", "DEV")]);
+        world.deliver("dev", "a", MailClass::Important);
+        world.deliver("dev", "b", MailClass::Important);
+        world.tick();
+        world.gmail("dev").s.lock().unwrap().refuse.insert("STARRED".into());
+        let hub = world.hub();
+        let mut w = viewer(&hub);
+        put_cursor_on(&mut w, "th-a");
+        assert!(w.run("fini.trash"));
+        let mut w = viewer(&hub);
+        put_cursor_on(&mut w, "th-b");
+        assert!(w.run("fini.star"));
+        world.tick();
+        integration::runtime::uninstall();
+    });
+    let lines: Vec<String> = ring.lines().into_iter().map(|l| l.text).collect();
+    let has = |want: &[&str]| lines.iter().any(|l| want.iter().all(|w| l.contains(w)));
+    assert!(has(&["triage: action", "fini.trash", "threads=1"]), "{lines:#?}");
+    assert!(has(&["triage: change queued", "account=dev", "TRASH", "INBOX"]), "{lines:#?}");
+    assert!(has(&["sync: change accepted", "account=dev", "TRASH"]), "{lines:#?}");
+    assert!(has(&["sync: change refused", "STARRED", "403"]), "{lines:#?}");
+    assert!(!has(&["sync: change accepted", "STARRED"]), "a refused change is not logged as accepted");
+    // The same lines reach the log file.
+    let file: String = std::fs::read_dir(dir.path()).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+    assert!(file.contains("sync: change accepted"), "{file}");
+}
+
+/// Send and Done on live mail archives the thread in Gmail: Done goes
+/// through triage, not only the window's mirror. Nothing is sent: the reply
+/// stays in its undo hold and no send backend exists.
+#[test]
+fn cmp_30_send_and_done_archives_the_thread_in_gmail() {
+    let _shared = timing_shared();
+    fini_app::compose::install_human(fini_core::HumanCaller::for_tests());
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "a", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let mut w = viewer(&hub);
+    put_cursor_on(&mut w, "th-a");
+    assert!(w.run("fini.open"));
+    assert!(w.run("fini.reply"));
+    if let Some(h) = w.compose.as_mut() {
+        h.draft.focus = fini_app::state::compose::ComposeFocus::Body;
+    }
+    w.edit(Some("Thanks, all done"));
+    w.run("fini.compose.tick");
+    assert!(w.run("fini.send_and_done"));
+    assert!(w.compose.is_none(), "handed to the send hold: {:?}", w.toast);
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "Done in the triage model");
+    world.tick();
+    assert!(!world.gmail("dev").label_names("a").contains("INBOX"), "archived in Gmail");
+    assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "and stays out after a sync");
+    integration::runtime::uninstall();
+}

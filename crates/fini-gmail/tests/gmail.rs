@@ -273,6 +273,53 @@ async fn prv_20_done_star_label_translate_to_gmail_label_ops() {
     assert!(!mock.labels_of(id).contains("STARRED"));
 }
 
+/// Move to Trash goes to Gmail as `messages.trash`, the call Gmail's own Delete makes,
+/// and its undo as `messages.untrash`; the rest of each operation (INBOX) stays a
+/// `batchModify`. Before, Fini had no trash call at all.
+#[tokio::test]
+async fn trash_and_its_undo_use_messages_trash_and_untrash() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let id = "18c1a0000000a001";
+    assert!(mock.labels_of(id).contains("INBOX"));
+    mock.clear_requests();
+    let trash = LabelOp { message_ids: vec![id.into()], add: vec!["TRASH".into()], remove: vec!["INBOX".into()] };
+    p.apply_label_ops(std::slice::from_ref(&trash)).await.unwrap();
+    assert_eq!(mock.count("POST", &format!("messages/{id}/trash")), 1, "one messages.trash");
+    assert_eq!(mock.count("POST", "messages/batchModify"), 1, "INBOX off in one batchModify");
+    let labels = mock.labels_of(id);
+    assert!(labels.contains("TRASH") && !labels.contains("INBOX"), "{labels:?}");
+
+    mock.clear_requests();
+    let undo = LabelOp { message_ids: vec![id.into()], add: vec!["INBOX".into()], remove: vec!["TRASH".into()] };
+    p.apply_label_ops(&[undo]).await.unwrap();
+    assert_eq!(mock.count("POST", &format!("messages/{id}/untrash")), 1, "one messages.untrash");
+    let labels = mock.labels_of(id);
+    assert!(!labels.contains("TRASH") && labels.contains("INBOX"), "{labels:?}");
+}
+
+/// Other operations around a trash keep their order: a Star queued before the trash
+/// is sent before it, a Done after it after it.
+#[tokio::test]
+async fn trash_keeps_the_order_of_surrounding_label_ops() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let id = "18c1a0000000a001";
+    mock.clear_requests();
+    let ops = [
+        p.translate(id, &TriageVerb::Star),
+        LabelOp { message_ids: vec![id.into()], add: vec!["TRASH".into()], remove: vec![] },
+        p.translate(id, &TriageVerb::Done),
+    ];
+    p.apply_label_ops(&ops).await.unwrap();
+    let posts: Vec<String> = mock.with(|s| s.requests.iter().filter(|r| r.method == "POST").map(|r| r.path.clone()).collect());
+    let trash_at = posts.iter().position(|p| p.ends_with("/trash")).expect("trash sent");
+    assert!(posts[..trash_at].iter().any(|p| p.ends_with("batchModify")), "star before: {posts:?}");
+    assert!(posts[trash_at..].iter().any(|p| p.ends_with("batchModify")), "done after: {posts:?}");
+    let labels = mock.labels_of(id);
+    assert!(labels.contains("STARRED") && labels.contains("TRASH") && !labels.contains("INBOX"), "{labels:?}");
+}
+
 // ---------------- REQ-PRV-28 (batching) ----------------
 
 #[tokio::test]

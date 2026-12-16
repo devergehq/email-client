@@ -703,6 +703,13 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
             }
             ok(&s.msg_ref(&id))
         }
+        ("POST", ["messages", id, "untrash"]) => {
+            let id = id.to_string();
+            if !s.modify(&id, &[], &["TRASH".into()]) {
+                return json(404, fixtures::ERROR_404);
+            }
+            ok(&s.msg_ref(&id))
+        }
         ("GET", ["messages", id]) => {
             let Some(m) = s.messages.get(*id).cloned() else { return json(404, fixtures::ERROR_404) };
             let mut out = Message {
