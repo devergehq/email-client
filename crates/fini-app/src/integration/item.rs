@@ -53,7 +53,8 @@ pub fn message_of(account: &AccountId, meta: &MessageMeta, names: &HashMap<Strin
         to: meta.to.iter().map(address).collect(),
         cc: meta.cc.iter().map(address).collect(),
         subject: meta.subject.clone().unwrap_or_default(),
-        snippet: meta.snippet.clone(),
+        // Gmail's snippet is HTML-escaped; decoded once, here (D162).
+        snippet: crate::state::text::decode_entities(&meta.snippet),
         date_ms: meta.internal_date_ms,
         labels: labels_of(meta, names),
         history_id: None,

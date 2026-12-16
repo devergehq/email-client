@@ -94,7 +94,8 @@ impl ProviderSource {
             date_ms: m.internal_date_ms,
             subject: m.subject.clone().unwrap_or_default(),
             from,
-            snippet: m.snippet.clone(),
+            // HTML-escaped by Gmail, like the mirrored snippet (D162).
+            snippet: crate::state::text::decode_entities(&m.snippet),
         }
     }
 }

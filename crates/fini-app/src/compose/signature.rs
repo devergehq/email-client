@@ -1,50 +1,11 @@
 //! Signatures (05 D3): the alias's HTML signature, sanitised like the reader,
 //! and its plain-text form for the `text/plain` part (REQ-CMP-41/42).
 
+use crate::state::text::{decode_entities, entity};
+
 /// The signature as it goes into the HTML part: through the reader's sanitiser.
 pub fn sanitize(html: &str) -> String {
     fini_render::sanitize::sanitize(html).html
-}
-
-fn entity(s: &str) -> Option<(char, usize)> {
-    let end = s.find(';')?;
-    if end > 10 {
-        return None;
-    }
-    let name = &s[1..end];
-    let c = match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" | "#39" => '\'',
-        "nbsp" => ' ',
-        "mdash" => '—',
-        "ndash" => '–',
-        n if n.starts_with("#x") => char::from_u32(u32::from_str_radix(&n[2..], 16).ok()?)?,
-        n if n.starts_with('#') => char::from_u32(n[1..].parse().ok()?)?,
-        _ => return None,
-    };
-    Some((c, end + 1))
-}
-
-/// Decode the common HTML entities.
-pub fn decode_entities(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i..].chars().next().unwrap();
-        if c == '&' {
-            if let Some((d, n)) = entity(&s[i..]) {
-                out.push(d);
-                i += n;
-                continue;
-            }
-        }
-        out.push(c);
-        i += c.len_utf8();
-    }
-    out
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
