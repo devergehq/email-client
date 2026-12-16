@@ -33,10 +33,31 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-/// GPUI images of painted bodies, by message and render generation.
+/// GPUI images of painted bodies, by message and render generation: one
+/// image per tile, top to bottom.
 #[derive(Default)]
 pub struct ImageCache {
-    map: HashMap<(MessageId, u64), Arc<RenderImage>>,
+    map: HashMap<(MessageId, u64), Vec<(Arc<RenderImage>, u32)>>,
+}
+
+/// Rows of device pixels in one body tile. A long newsletter at full height
+/// is taller than a GPU texture may be (16384 px on Apple silicon), so the
+/// bitmap is drawn as a column of images no taller than this.
+pub const TILE_ROWS: u32 = 4096;
+
+/// A bitmap as tiles of at most [`TILE_ROWS`] rows, each with its height in
+/// device pixels.
+pub fn to_render_tiles(b: &Bitmap) -> Vec<(Arc<RenderImage>, u32)> {
+    let row = b.width as usize * 4;
+    (0..b.height)
+        .step_by(TILE_ROWS as usize)
+        .map(|y0| {
+            let h = TILE_ROWS.min(b.height - y0);
+            let start = y0 as usize * row;
+            let tile = Bitmap { width: b.width, height: h, rgba: b.rgba[start..start + h as usize * row].to_vec() };
+            (to_render_image(&tile), h)
+        })
+        .collect()
 }
 
 /// Premultiplied RGBA → the BGRA GPUI images hold.
@@ -140,6 +161,10 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     let pane_w = w.width - w.layout.sidebar_drawn(w.width);
     let pad_x = if wide { t.metrics().reader_padding_x.max((pane_w - THREAD_COLUMN) / 2.0) } else { t.metrics().reader_padding_x };
     let body_max = if wide { THREAD_COLUMN } else { READER_BODY_MAX };
+    // An HTML body fills the column (the email's own max-width centres it,
+    // as in Apple Mail); 0 until the reader's width is first measured.
+    let reader_w = area.state.borrow().reader_w;
+    let html_w = if reader_w > 0.0 { (reader_w - 2.0 * pad_x).max(0.0) } else { 0.0 };
     let scroll = area.state.borrow().scroll.clone();
     let mut col = div()
         .id("reader-scroll")
@@ -175,7 +200,7 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
             // The thread-reading frame: the newest message's from-row under
             // the subject, the summary, the earlier messages, then its body.
             let lift = n > 0 && area.state.borrow().cards[n - 1].state == CardState::Expanded;
-            let from_row = lift.then(|| card(area, n - 1, &t, dark, clock, body_max, Part::Header, cx));
+            let from_row = lift.then(|| card(area, n - 1, &t, dark, clock, (body_max, html_w), Part::Header, cx));
             col = col.child(message_header(w, tid, &t, from_row));
             let summary = w.shared.borrow().mailbox.summaries.get(tid).cloned();
             if let Some(sm) = summary {
@@ -185,12 +210,12 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
             if earlier > 0 {
                 let mut stack = div().id("thread-stack").debug_selector(|| "thread-stack".into()).flex().flex_col().gap(px(8.));
                 for i in 0..earlier {
-                    stack = stack.child(card(area, i, &t, dark, clock, body_max, Part::Whole, cx));
+                    stack = stack.child(card(area, i, &t, dark, clock, (body_max, html_w), Part::Whole, cx));
                 }
                 col = col.child(stack);
             }
             if lift {
-                col = col.child(card(area, n - 1, &t, dark, clock, body_max, Part::Body, cx));
+                col = col.child(card(area, n - 1, &t, dark, clock, (body_max, html_w), Part::Body, cx));
             }
             // The full-width thread's reply prompt; the inbox frame's
             // reading pane draws none (D140).
@@ -217,6 +242,24 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     } else {
         area.state.borrow_mut().scrolled_for = None;
     }
+    // Measure the pane: when its width changes, lay HTML bodies out again
+    // on the next frame (fit_width in body_view).
+    let st = area.state.clone();
+    let measure = canvas(
+        move |b, window, cx| {
+            let w = f32::from(b.size.width);
+            let mut s = st.borrow_mut();
+            if (s.reader_w - w).abs() >= 0.5 {
+                s.reader_w = w;
+                window.defer(cx, |window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
     let mut root = div()
         .id("reader")
         .debug_selector(|| "reader".into())
@@ -226,6 +269,7 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         .size_full()
         .flex()
         .flex_col()
+        .child(measure)
         .child(col);
     if let Some(p) = panel {
         root = root.child(p);
@@ -257,6 +301,8 @@ fn chip(t: &Theme, lead: AnyElement, label: impl Into<SharedString>) -> gpui::Di
 
 /// The thread-reading frame's content column (D140).
 const THREAD_COLUMN: f32 = 976.0;
+/// The focused card's left rule and indent in a thread (2 pt rule, 12 pt pad).
+const FOCUS_RING_INDENT: f32 = 14.0;
 
 /// Which part of a message card to draw: the whole card, or (for the newest
 /// message under the subject) its from-row and the rest apart.
@@ -392,7 +438,9 @@ fn ensure_quit_hook(cx: &mut Context<MainView>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), body_max: f32, part: Part, cx: &mut Context<MainView>) -> AnyElement {
+/// `widths` is (text body max, HTML column width or 0 before the first measure).
+fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), widths: (f32, f32), part: Part, cx: &mut Context<MainView>) -> AnyElement {
+    let (body_max, html_w) = widths;
     let st = area.state.clone();
     let mut s = area.state.borrow_mut();
     let focus = s.focus;
@@ -512,7 +560,7 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), b
         .flex_col()
         .gap(px(20.))
         .when(i == 0 && part == Part::Whole, |d| d.mt(px(-8.)))
-        .when(multi && i == focus && part == Part::Whole, |d| d.pl(px(12.)).border_l_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+        .when(multi && i == focus && part == Part::Whole, |d| d.pl(px(FOCUS_RING_INDENT - 2.)).border_l_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
         .when(part == Part::Whole, |d| d.child(header));
     if has_actions {
         card = card.child(actions);
@@ -557,7 +605,10 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), b
         );
     }
     let body_text = c.body_text();
-    let body = body_view(&mut s, i, t, area, body_text, body_max, cx);
+    // In a thread every card keeps room for the focus ring's indent, so
+    // moving focus never lays an email out again.
+    let html_w = if multi && html_w > 0.0 { html_w - FOCUS_RING_INDENT } else { html_w };
+    let body = body_view(&mut s, i, t, area, body_text, (body_max, html_w), cx);
     drop(s);
     let mut body_col = div().flex().flex_col().gap(px(14.)).child(body);
     if !atts.is_empty() {
@@ -591,29 +642,44 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), b
     card.into_any_element()
 }
 
-fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_text: String, body_max: f32, cx: &mut Context<MainView>) -> AnyElement {
+fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_text: String, widths: (f32, f32), cx: &mut Context<MainView>) -> AnyElement {
+    let (body_max, html_w) = widths;
     let base = div()
         .id(("reader-body", i))
         .debug_selector(move || format!("reader-body-{i}"))
         .role(Role::Document)
         .aria_label("Message body")
-        .aria_value(body_text.clone())
-        .max_w(px(body_max));
+        .aria_value(body_text.clone());
+    if html_w > 0.0 && s.cards[i].is_html() {
+        s.fit_width(i, html_w);
+    }
     let c: &Card = &s.cards[i];
     let (id, gen) = (c.id.clone(), c.generation);
+    // The column the body was laid out for; an email wider than it was laid
+    // out at its own width and is drawn shrunk to this.
+    let fit_w = c.body.as_ref().map(|b| b.width() as f32).unwrap_or(f32::MAX);
     match c.body.as_ref().map(|b| &b.body) {
+        // Drawn at its full laid-out size: the card is as tall as the email
+        // and scrolls with the reader; there is no inner scroll or clip.
         Some(Body::Html(_)) => {
             let Some(bitmap) = s.ensure_bitmap(i) else { return base.into_any_element() };
             let scale = crate::reader::shared().borrow().scale.max(0.01);
-            let (w_px, h_px) = (bitmap.width as f32 / scale, bitmap.height as f32 / scale);
-            let image = {
+            let laid_w = bitmap.width as f32 / scale;
+            // Logical px drawn per laid-out px: 1, or less for a shrunk email.
+            let zoom = if laid_w > fit_w { fit_w / laid_w } else { 1.0 };
+            let (w_px, h_px) = (laid_w * zoom, bitmap.height as f32 / scale * zoom);
+            let tiles = {
                 let mut cache = area.images.borrow_mut();
                 if !cache.map.contains_key(&(id.clone(), gen)) {
                     cache.map.retain(|(m, _), _| *m != id);
-                    cache.map.insert((id.clone(), gen), to_render_image(bitmap));
+                    cache.map.insert((id.clone(), gen), to_render_tiles(bitmap));
                 }
                 cache.map[&(id.clone(), gen)].clone()
             };
+            let mut column = div().flex().flex_col().w(px(w_px));
+            for (image, rows) in tiles {
+                column = column.child(img(ImageSource::Render(image)).w(px(w_px)).h(px(rows as f32 / scale * zoom)));
+            }
             let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::new(Cell::new(Bounds::default()));
             let b2 = bounds.clone();
             let st = area.state.clone();
@@ -621,13 +687,13 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
                 .w(px(w_px))
                 .h(px(h_px))
                 .cursor_pointer()
-                .child(img(ImageSource::Render(image)).w(px(w_px)).h(px(h_px)))
+                .child(column)
                 .child(canvas(move |b, _, _| b2.set(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         let b = bounds.get();
-                        let (x, y) = (f32::from(e.position.x - b.origin.x), f32::from(e.position.y - b.origin.y));
+                        let (x, y) = (f32::from(e.position.x - b.origin.x) / zoom, f32::from(e.position.y - b.origin.y) / zoom);
                         let eff = st.borrow_mut().click(i, x, y);
                         apply(this, eff, window, cx);
                     }),
@@ -636,12 +702,12 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
         }
         Some(Body::Simplified(_)) => {
             let hl = s.highlights(&body_text);
-            base.child(crate::views::main::label_hl(t, body_text, hl, "text.primary", "font.reader.body")).into_any_element()
+            base.max_w(px(body_max)).child(crate::views::main::label_hl(t, body_text, hl, "text.primary", "font.reader.body")).into_any_element()
         }
         Some(Body::Plain(blocks)) => {
             // A text body is one paragraph per line: lines sit flush and a
             // blank line is the 14 pt gap between paragraphs (D134).
-            let mut d = base.flex().flex_col();
+            let mut d = base.max_w(px(body_max)).flex().flex_col();
             for (j, (depth, p)) in plain_paragraphs(blocks).into_iter().enumerate() {
                 if depth == 0 && p.trim().is_empty() {
                     d = d.child(selectable(&*s, area, i, j, div().h(px(14.)).into_any_element(), t, cx));
@@ -654,7 +720,7 @@ fn body_view(s: &mut ReaderState, i: usize, t: &Theme, area: &ReaderArea, body_t
             }
             d.into_any_element()
         }
-        None => base.into_any_element(),
+        None => base.max_w(px(body_max)).into_any_element(),
     }
 }
 

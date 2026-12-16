@@ -180,6 +180,30 @@ impl OpenedBody {
         }
     }
 
+    /// The layout width in logical px.
+    pub fn width(&self) -> u32 {
+        self.settings.width
+    }
+
+    /// Lay the body out at `width` logical px, the reader column it is drawn
+    /// in. The renderer relayouts in place, so nothing is fetched again; an
+    /// engine that cannot is rendered afresh. True if anything changed.
+    pub fn set_width(&mut self, width: u32, policy: &RemotePolicy, svc: &Services) -> bool {
+        if width == self.settings.width {
+            return false;
+        }
+        self.settings.width = width;
+        match &mut self.body {
+            Body::Html(r) => {
+                if !r.resize(width) {
+                    self.refresh(policy, svc);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The sanitised HTML handed to the renderer (for tests and "Open in browser").
     pub fn sanitized(&self) -> Option<&Sanitized> {
         self.sanitized.as_ref()

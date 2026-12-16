@@ -233,7 +233,13 @@ pub struct ReaderState {
     selected: Option<(usize, std::ops::RangeInclusive<usize>)>,
     /// Search terms to highlight in text bodies (REQ-SRC-12).
     pub highlight: Vec<String>,
+    /// The reader pane's drawn width in logical px, measured each frame; 0
+    /// until the first layout. HTML bodies are laid out to fill its column.
+    pub reader_w: f32,
 }
+
+/// The narrowest an HTML body is laid out, in logical px.
+pub const MIN_BODY_WIDTH: f32 = 280.0;
 
 fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
     ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline }
@@ -389,7 +395,7 @@ impl ReaderState {
         if let Some(t) = self.tracker.as_mut() {
             t.thread_closed();
         }
-        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, dark: Some(dark), highlight: std::mem::take(&mut self.highlight), metadata: shared().borrow().metadata_on_open, ..ReaderState::default() };
+        *self = ReaderState { tracker: self.tracker.take(), paints: self.paints, reader_w: self.reader_w, dark: Some(dark), highlight: std::mem::take(&mut self.highlight), metadata: shared().borrow().metadata_on_open, ..ReaderState::default() };
         self.thread = thread.clone();
         let Some(thread) = thread else { return vec![] };
         let sh = shared();
@@ -501,6 +507,22 @@ impl ReaderState {
             }
         }
         self.cards.get(i)?.bitmap.as_ref()
+    }
+
+    /// Lay card `i`'s HTML body out at `width` logical px, the column it is
+    /// drawn in, so the email's own `max-width` decides how wide it is and
+    /// the reader never clips it narrower. A relayout in place: nothing is
+    /// fetched again. New messages open at this width.
+    pub fn fit_width(&mut self, i: usize, width: f32) {
+        let width = width.floor().max(MIN_BODY_WIDTH) as u32;
+        shared().borrow_mut().width = width;
+        let Some(c) = self.cards.get(i) else { return };
+        if !c.is_html() || c.body.as_ref().is_some_and(|b| b.width() == width) {
+            return;
+        }
+        self.with_body(i, |b, p, s| {
+            b.set_width(width, p, s);
+        });
     }
 
     /// A click at a logical point inside card `i`'s body (REQ-RDR-17, REQ-RDR-18).
