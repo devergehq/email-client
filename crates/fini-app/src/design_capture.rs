@@ -8,6 +8,8 @@
 //! - `FINI_CAPTURE=<out.png>` turns capture mode on.
 //! - `FINI_SCENE=<name>` picks the scene (default `inbox`).
 //! - `FINI_APPEARANCE=light|dark` (default `light`).
+//! - `FINI_STAY=1` keeps the scene open for interactive use instead of
+//!   capturing and quitting (the real-app run in PR #51).
 
 use crate::integration::offline::{Letter, OfflineMail};
 use crate::launch::FixedClock;
@@ -25,6 +27,8 @@ pub struct CaptureRequest {
     pub out: PathBuf,
     pub scene: String,
     pub dark: bool,
+    /// Keep the window open for interactive use: no capture, no quit.
+    pub stay: bool,
 }
 
 impl CaptureRequest {
@@ -32,7 +36,8 @@ impl CaptureRequest {
         let out = PathBuf::from(std::env::var("FINI_CAPTURE").ok()?);
         let scene = std::env::var("FINI_SCENE").unwrap_or_else(|_| "inbox".into());
         let dark = std::env::var("FINI_APPEARANCE").is_ok_and(|a| a == "dark");
-        Some(CaptureRequest { out, scene, dark })
+        let stay = std::env::var("FINI_STAY").is_ok_and(|v| v == "1");
+        Some(CaptureRequest { out, scene, dark, stay })
     }
 
     pub fn theme(&self) -> ThemeMode {
@@ -683,6 +688,9 @@ fn capture_after(cx: &mut App, req: CaptureRequest, metadata: bool) {
             }
             cx.refresh_windows();
         });
+        if req.stay {
+            return;
+        }
         cx.background_executor().timer(Duration::from_millis(1500)).await;
         let _ = cx.update(|cx| {
             let n = fini_platform::capture::own_window_numbers();
