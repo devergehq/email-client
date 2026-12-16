@@ -537,7 +537,8 @@
    "x": 120,
    "y": 685.5,
    "w": 86,
-   "h": 15
+   "h": 15,
+   "hidden": true
   },
   {
    "path": "Compose — New Message — Dark / Compose Footer / Send later Compose Action / Send later Compose Key",
@@ -548,6 +549,7 @@
    "y": 685.5,
    "w": 22,
    "h": 15,
+   "hidden": true,
    "fontSize": 11,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -563,6 +565,7 @@
    "y": 685.5,
    "w": 58,
    "h": 15,
+   "hidden": true,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
@@ -574,7 +577,7 @@
    "name": "Attach Compose Action",
    "type": "frame",
    "depth": 2,
-   "x": 218,
+   "x": 120,
    "y": 685.5,
    "w": 63,
    "h": 15
@@ -584,7 +587,7 @@
    "name": "Attach Compose Key",
    "type": "text",
    "depth": 3,
-   "x": 218,
+   "x": 120,
    "y": 685.5,
    "w": 20,
    "h": 15,
@@ -599,7 +602,7 @@
    "name": "Attach Compose Label",
    "type": "text",
    "depth": 3,
-   "x": 244,
+   "x": 146,
    "y": 685.5,
    "w": 37,
    "h": 15,
@@ -617,7 +620,8 @@
    "x": 293,
    "y": 685.5,
    "w": 86,
-   "h": 15
+   "h": 15,
+   "hidden": true
   },
   {
    "path": "Compose — New Message — Dark / Compose Footer / Markdown Compose Action / Markdown Compose Key",
@@ -628,6 +632,7 @@
    "y": 685.5,
    "w": 20,
    "h": 15,
+   "hidden": true,
    "fontSize": 11,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -643,6 +648,7 @@
    "y": 685.5,
    "w": 60,
    "h": 15,
+   "hidden": true,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
@@ -654,9 +660,9 @@
    "name": "Compose Footer Spacer",
    "type": "frame",
    "depth": 2,
-   "x": 391,
+   "x": 195,
    "y": 692.5,
-   "w": 302,
+   "w": 498,
    "h": 1
   },
   {
