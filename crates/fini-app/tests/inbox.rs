@@ -1605,6 +1605,87 @@ fn win_live_rows_span_the_column_and_truncate_inside_their_padding(cx: &mut Test
     integration::runtime::uninstall();
 }
 
+/// Patrick's 0.1.11 ask: the list reads like Apple Mail. The sender leads, larger or
+/// heavier than the snippet and the subject, unread heavier than read; the gaps under
+/// it are the tokens' (sender → 4 → subject → 6 → snippet), inside the density's row
+/// padding; a hairline divider separates unselected rows and stops at the selection.
+#[gpui::test]
+fn win_row_hierarchy_sender_leads_and_gaps_match_tokens(cx: &mut TestAppContext) {
+    use fini_app::views::probe;
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..5 {
+        world.deliver_text("dev", &format!("h{i}"), &format!("Subject {i}"), "A short preview of the message body");
+    }
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    // Row 2 read, the rest as delivered (unread), so both sender styles are drawn.
+    view.update(vcx, |v, cx| {
+        v.model.go(View::Inbox);
+        v.model.cursor = 0;
+        let t = v.model.rows()[2].thread.clone();
+        v.model.shared.borrow_mut().mailbox.mark_read_quietly(&[t]);
+        cx.notify();
+    });
+    for density in [fini_app::theme::Density::Comfortable, fini_app::theme::Density::Roomy, fini_app::theme::Density::Compact] {
+        probe::clear();
+        view.update(vcx, |v, cx| {
+            v.model.shared.borrow_mut().settings.density = density;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let (t, unread, cursor) = view.update(vcx, |v, _| {
+            let s = v.model.shared.borrow();
+            let rows = v.model.rows();
+            (s.theme(), rows.iter().take(5).map(|r| s.mailbox.is_unread(&r.thread)).collect::<Vec<_>>(), v.model.cursor)
+        });
+        assert!(unread.contains(&true) && unread.contains(&false), "{density:?}: both read and unread rows drawn: {unread:?}");
+        let m = t.metrics();
+        let snippet_tok = t.font("font.list.snippet");
+        for i in 0..5 {
+            let sel = |k: &str| -> &'static str { Box::leak(format!("{k}-{i}").into_boxed_str()) };
+            let row = vcx.debug_bounds(sel("row")).unwrap_or_else(|| panic!("row-{i} drawn"));
+            let sender = vcx.debug_bounds(sel("row-sender")).unwrap_or_else(|| panic!("row-sender-{i} drawn"));
+            let st = probe::text_style(sel("row-sender")).expect("sender probed");
+            let (size, weight) = (st.size.unwrap(), st.weight.unwrap());
+            let tok = t.font(if unread[i] { "font.list.sender.unread" } else { "font.list.sender" });
+            assert_eq!((size, weight), (tok.size, tok.weight as f32), "{density:?} row {i}: sender drawn at its token");
+            assert!((sender.size.height - px(tok.line)).abs() < px(0.5), "{density:?} row {i}: sender line {tok:?}: {sender:?}");
+            // The sender sits on the row's padding.
+            assert!((sender.origin.y - row.origin.y - px(m.list_row_padding_y)).abs() < px(0.5), "{density:?} row {i}: padding {}: {sender:?} in {row:?}", m.list_row_padding_y);
+            assert!((row.size.height - px(m.list_row_height)).abs() < px(0.5), "{density:?} row {i} height");
+            // The divider: on every row but the selected one, at its foot, from the text column.
+            let div = vcx.debug_bounds(sel("row-divider"));
+            if i == cursor {
+                assert!(div.is_none(), "{density:?}: no divider on the selected row");
+            } else if i + 1 != cursor {
+                let d = div.unwrap_or_else(|| panic!("{density:?} row {i}: divider drawn"));
+                assert!((d.size.height - px(1.)).abs() < px(0.1), "{density:?} hairline: {d:?}");
+                assert!((d.origin.y + d.size.height - row.origin.y - row.size.height).abs() < px(0.5), "{density:?} divider at the row's foot: {d:?} {row:?}");
+                assert!((d.origin.x - sender.origin.x).abs() < px(0.5), "{density:?} divider starts at the text column: {d:?} {sender:?}");
+            }
+            if m.snippet_lines == 0 {
+                // Compact: one line; the sender still outranks the snippet's token.
+                assert!(size > snippet_tok.size || weight > snippet_tok.weight as f32, "{density:?}: sender outranks snippet");
+                continue;
+            }
+            let subject = vcx.debug_bounds(sel("row-subject")).expect("subject drawn");
+            let snippet = vcx.debug_bounds(sel("row-snippet")).expect("snippet drawn");
+            let sn = probe::text_style(sel("row-snippet")).expect("snippet probed");
+            let sj = probe::text_style(sel("row-subject")).expect("subject probed");
+            assert!(size > sn.size.unwrap() || weight > sn.weight.unwrap(), "{density:?} row {i}: sender {st:?} outranks snippet {sn:?}");
+            assert!(size > sj.size.unwrap() || weight > sj.weight.unwrap(), "{density:?} row {i}: sender {st:?} outranks subject {sj:?}");
+            let gap1 = subject.origin.y - (sender.origin.y + sender.size.height);
+            let gap2 = snippet.origin.y - (subject.origin.y + subject.size.height);
+            assert!((gap1 - px(m.list_line_gap)).abs() < px(0.5), "{density:?} row {i}: sender→subject gap {gap1:?}, token {}", m.list_line_gap);
+            assert!((gap2 - px(m.list_snippet_gap)).abs() < px(0.5), "{density:?} row {i}: subject→snippet gap {gap2:?}, token {}", m.list_snippet_gap);
+            assert!(snippet.origin.y + snippet.size.height <= row.origin.y + row.size.height - px(m.list_row_padding_y) + px(0.5), "{density:?} row {i}: snippet inside the bottom padding");
+        }
+    }
+    integration::runtime::uninstall();
+}
+
 fn unread_in_triage(hub: &Hub, thread: &str) -> bool {
     let k = fini_triage::ThreadKey { account: AccountId::new("dev"), thread: fini_core::ids::ThreadId::new(thread) };
     hub.triage.lock().unwrap().inbox.is_unread(&k)

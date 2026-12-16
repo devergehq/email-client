@@ -152,6 +152,13 @@ pub enum AccentRole {
 pub struct Metrics {
     pub list_row_height: f32,
     pub list_row_padding_x: f32,
+    /// Above the sender and below the last line (Compact 8, Comfortable 10, Roomy 12).
+    pub list_row_padding_y: f32,
+    /// Sender line → subject.
+    pub list_line_gap: f32,
+    /// Subject → snippet: a little more than the line gap, so the preview reads as a
+    /// separate, quieter block (Patrick, 0.1.11).
+    pub list_snippet_gap: f32,
     pub sidebar_row_height: f32,
     pub toolbar_height: f32,
     pub footer_height: f32,
@@ -298,14 +305,17 @@ impl Theme {
     }
 
     pub fn metrics(&self) -> Metrics {
-        let (row, pad, side, foot, reader, snippet) = match self.density {
-            Density::Compact => (32.0, 12.0, 24.0, 24.0, 24.0, 0),
-            Density::Comfortable => (79.0, 16.0, 28.0, 37.0, 40.0, 1),
-            Density::Roomy => (98.0, 20.0, 32.0, 37.0, 48.0, 2),
+        let (row, pad, pad_y, side, foot, reader, snippet) = match self.density {
+            Density::Compact => (32.0, 12.0, 8.0, 24.0, 24.0, 24.0, 0),
+            Density::Comfortable => (79.0, 16.0, 10.0, 28.0, 37.0, 40.0, 1),
+            Density::Roomy => (98.0, 20.0, 12.0, 32.0, 37.0, 48.0, 2),
         };
         Metrics {
             list_row_height: self.sc(row),
             list_row_padding_x: self.sc(pad),
+            list_row_padding_y: self.sc(pad_y),
+            list_line_gap: self.sc(4.0),
+            list_snippet_gap: self.sc(6.0),
             sidebar_row_height: self.sc(side),
             toolbar_height: TOOLBAR_HEIGHT,
             footer_height: self.sc(foot),
@@ -328,6 +338,12 @@ impl Theme {
         match name {
             "font.ui" => self.type_token(13.0, 18.0, 400),
             "font.ui.emphasis" => self.type_token(13.0, 18.0, 600),
+            // The row's lead line: 14 / 18 where the row has a subject under it,
+            // 13 / 16 in Compact's one-line row. Read 600, unread 700 (0.1.11).
+            "font.list.sender" | "font.list.sender.unread" => {
+                let (size, line) = if self.density == Density::Compact { (13.0, 16.0) } else { (14.0, 18.0) };
+                self.type_token(size, line, if name.ends_with(".unread") { 700 } else { 600 })
+            }
             "font.list.subject" => self.type_token(13.0, 16.0, 400),
             "font.list.subject.unread" => self.type_token(13.0, 16.0, 600),
             "font.list.snippet" => self.type_token(12.0, 15.0, 400),

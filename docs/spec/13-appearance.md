@@ -49,7 +49,7 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 |---|---|---|---|---|
 | `text.primary` | `#1D1D1F` | `#F2F2F4` | text | Subjects, body, labels |
 | `text.secondary` | `#5F5F66` | `#A8A8AF` | text | Snippets, help text, class 3 and 4 rows, badge text |
-| `text.sender.read` | `#3A3A3F` | `#D4D4D9` | text | A read sender in the list (D133); unread senders use `text.primary` at weight 600 |
+| `text.sender.read` | `#3A3A3F` | `#D4D4D9` | text | A read sender in the list (D133); unread senders use `text.primary` (weights in `font.list.sender`) |
 | `text.tertiary` | `#66666C` | `#9E9EA5` | text | Timestamps, counts, footer status |
 | `accent.text` | from the accent set (`text`) | from the accent set (`text`) | text | Links |
 | `accent.on` | `#FFFFFF` | `#FFFFFF` | text | Text on `accent.fill` (default button) |
@@ -202,8 +202,9 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Fini Blue, and Orange 
 | Token | macOS | Windows | Size / line / weight at the 13 pt base |
 |---|---|---|---|
 | `font.ui` | Inter, bundled (D130) | Inter, bundled | 13 / 18 / 400 |
-| `font.ui.emphasis` | same | same | 13 / 18 / 600 (unread sender, selected view) |
-| `font.list.subject` | same | same | 13 / 16 / 400 (D133) |
+| `font.ui.emphasis` | same | same | 13 / 18 / 600 (selected view) |
+| `font.list.sender` | same | same | 14 / 18; 13 / 16 in Compact. Read 600 in `text.sender.read`, unread 700 in `text.primary`: the row's lead line, larger or heavier than everything under it |
+| `font.list.subject` | same | same | 13 / 16, `text.primary`; 500 when unread, 400 when read (D133). Reason chips sit at the end of this line |
 | `font.list.snippet` | same | same | 12 / 15 / 400, `text.secondary` (D133) |
 | `font.list.meta` | same, tabular numerals | same | 11 / 14 / 400, `text.tertiary` |
 | `font.reader.body` | System UI, or New York if "Serif reader" is on | Segoe UI Variable / Georgia | 14 / 22 / 400 |
@@ -226,13 +227,18 @@ Values at the 13 pt base; each scales by `f` except `toolbar.height`.
 |---|---|---|---|
 | `list.row.height` | 32 pt (one line: sender · subject · snippet) | 79 pt (the design's card: sender and time, subject, one snippet line; D133) | 98 pt (two snippet lines) |
 | `list.row.padding.x` | 12 | 16 | 20 |
+| `list.row.padding.y` | 8 | 10 | 12 |
+| `list.row.gap` (sender → subject, subject → snippet) | — | 4, 6 | 4, 6 |
+| `list.row.divider` | 1 pt `border.subtle` from the text column to the right padding, not on the selected row or the row above it | same | same |
 | `sidebar.row.height` | 24 | 28 | 32 |
 | `toolbar.height` | 44 (fixed) | 44 (fixed) | 44 (fixed) |
 | `footer.height` | 24 | 37 | 37 (D133) |
 | `reader.padding.x` | 24 | 40 | 48 (D134) |
 | Snippet lines | 0 (inline after subject) | 1 | 2 |
 
-Example at 18 pt (`f` = 1.385): Comfortable rows are 109 pt, Compact 44 pt, Roomy 136 pt; the Comfortable subject is 18 / 22 pt and the snippet 17 / 21 pt, so the two lines take 43 pt inside a 109 pt row.
+Each row's stack adds up to its height: Comfortable is 10 + 18 (sender) + 4 + 16 (subject) + 6 + 15 (snippet) + 10 = 79, Roomy 12 + 18 + 4 + 16 + 6 + 30 + 12 = 98, and Compact 8 + 16 + 8 = 32.
+
+Example at 18 pt (`f` = 1.385): Comfortable rows are 109 pt, Compact 44 pt, Roomy 136 pt; the Comfortable sender is 19 / 25 pt, the subject 18 / 22 pt and the snippet 17 / 21 pt.
 
 The toolbar is 44 pt in every density (D96, D129): GPUI takes `traffic_light_position` from `WindowOptions` only at window creation, so a toolbar that changed height with density would leave the traffic lights off-centre until the window was recreated. Snippet lines are fixed per density; there is no separate snippet control (SET), because a free value would break the fixed row heights that list virtualisation relies on.
 

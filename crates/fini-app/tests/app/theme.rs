@@ -194,6 +194,47 @@ fn app_09_density_heights_and_fixed_toolbar() {
     assert!(need <= m.list_row_height, "{need} > {}", m.list_row_height);
 }
 
+/// The inbox row's hierarchy (Patrick, 0.1.11; window-unified-inbox): the sender
+/// leads, larger or heavier than everything under it, and the row's stack (padding,
+/// sender line, gap, subject, gap, snippet lines, padding) adds up to the density's
+/// fixed row height, so nothing is clipped and virtualisation keeps its heights.
+#[test]
+fn app_09b_inbox_row_tokens_stack_to_the_row_height() {
+    let mut t = Theme::default();
+    // (density, sender size/line, row padding y)
+    let want = [(Density::Compact, 13.0, 16.0, 8.0), (Density::Comfortable, 14.0, 18.0, 10.0), (Density::Roomy, 14.0, 18.0, 12.0)];
+    for (d, size, line, pad) in want {
+        t.density = d;
+        let m = t.metrics();
+        let read = t.font("font.list.sender");
+        let unread = t.font("font.list.sender.unread");
+        assert_eq!((read.size, read.line, read.weight), (size, line, 600), "{d:?} read sender");
+        assert_eq!((unread.size, unread.line, unread.weight), (size, line, 700), "{d:?} unread sender");
+        assert_eq!(m.list_row_padding_y, pad, "{d:?} row padding");
+        assert_eq!((m.list_line_gap, m.list_snippet_gap), (4.0, 6.0), "{d:?} gaps");
+        let snippet = t.font("font.list.snippet");
+        assert!(read.size > snippet.size || read.weight > snippet.weight, "{d:?}: the sender outranks the snippet");
+        let stack = if m.snippet_lines == 0 {
+            pad + read.line + pad
+        } else {
+            pad + read.line + m.list_line_gap + t.font("font.list.subject").line + m.list_snippet_gap + m.snippet_lines as f32 * snippet.line + pad
+        };
+        assert_eq!(stack, m.list_row_height, "{d:?}: the row's stack is its height");
+    }
+    // At 18 pt everything scales with f and still fits the scaled row.
+    for d in Density::ALL {
+        let t = Theme { font_size: 18.0, density: d, ..Theme::default() };
+        let m = t.metrics();
+        let s = t.font("font.list.sender");
+        let stack = if m.snippet_lines == 0 {
+            2. * m.list_row_padding_y + s.line
+        } else {
+            2. * m.list_row_padding_y + s.line + m.list_line_gap + t.font("font.list.subject").line + m.list_snippet_gap + m.snippet_lines as f32 * t.font("font.list.snippet").line
+        };
+        assert!((stack - m.list_row_height).abs() <= 2.0, "{d:?} at 18 pt: stack {stack} vs row {}", m.list_row_height);
+    }
+}
+
 #[test]
 fn app_10_system_ui_and_mono_fonts() {
     let t = Theme { windows: false, ..Theme::default() };
