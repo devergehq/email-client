@@ -7,6 +7,7 @@ mod accounts;
 mod activity;
 mod attachments;
 mod compose;
+mod compose_ui;
 mod keymap;
 mod menus;
 mod parity;

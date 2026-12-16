@@ -119,6 +119,45 @@ pub fn take_file_picker_request(w: &WindowModel) -> bool {
     std::mem::take(&mut engine(&w.shared).borrow_mut().want_file_picker)
 }
 
+/// Which part of the window's composer has key focus: "from", "to", "cc",
+/// "bcc", "subject", "body" or "quote"; None when the composer does not
+/// (accessibility and the interaction tests read this, never set it).
+pub fn focused_field(w: &WindowModel) -> Option<&'static str> {
+    let host = w.compose.as_ref().filter(|_| w.focus == Pane::Compose)?;
+    Some(match host.draft.focus {
+        ComposeFocus::Body => "body",
+        ComposeFocus::Quote => "quote",
+        ComposeFocus::From => "from",
+        ComposeFocus::Recipients => {
+            let eng = engine(&w.shared);
+            let e = eng.borrow();
+            let f = e.hosts.get(&host.draft.id).and_then(|id| e.get(*id)).map(|c| c.field).unwrap_or(Field::To);
+            match f {
+                Field::To => "to",
+                Field::Cc => "cc",
+                Field::Bcc => "bcc",
+                Field::Subject => "subject",
+            }
+        }
+    })
+}
+
+/// The Subject of the window's composer.
+pub fn subject(w: &WindowModel) -> Option<String> {
+    let host = w.compose.as_ref()?;
+    let eng = engine(&w.shared);
+    let e = eng.borrow();
+    e.hosts.get(&host.draft.id).and_then(|id| e.get(*id)).map(|c| c.subject.clone())
+}
+
+/// The From address of the window's composer.
+pub fn from_address(w: &WindowModel) -> Option<String> {
+    let host = w.compose.as_ref()?;
+    let eng = engine(&w.shared);
+    let e = eng.borrow();
+    e.hosts.get(&host.draft.id).and_then(|id| e.get(*id)).map(|c| c.from.clone())
+}
+
 pub fn host_draft(c: &composer::Composer) -> HostDraft {
     let mut d = HostDraft::new(c.account.clone(), c.reply_thread.clone());
     d.body = TextBuffer::new(&c.body);
@@ -487,7 +526,10 @@ impl ComposeArea {
             PickerKind::From => e.identities.picker().into_iter().map(|(_, a)| a.email).collect(),
             PickerKind::Recipients => {
                 let Some(c) = e.get(p.composer) else { return vec![] };
-                let typed = c.field_text(c.field).rsplit([',', ';']).next().unwrap_or("").trim().to_string();
+                let typed = addr::split_pending(c.field_text(c.field)).1.trim().to_string();
+                if typed.is_empty() || c.field == Field::Subject {
+                    return vec![];
+                }
                 let book = e.contacts(&w.shared.borrow().mailbox);
                 book.suggest(&typed, 8).into_iter().map(|k| addr::display(&k.address)).collect()
             }
@@ -542,6 +584,9 @@ impl ComposeArea {
                             }
                         }
                     }
+                } else if p.kind == PickerKind::Recipients {
+                    // Nothing to accept: Enter commits what was typed.
+                    self.commit_pending(w, eng);
                 }
                 self.close_picker(w);
                 self.push(w, eng);
@@ -561,11 +606,84 @@ impl ComposeArea {
     }
 
     fn switch_field(&self, w: &mut WindowModel, eng: &EngineRef, f: Field) {
+        let name = match f {
+            Field::To => "to",
+            Field::Cc => "cc",
+            Field::Bcc => "bcc",
+            Field::Subject => "subject",
+        };
+        self.focus_field(w, eng, name);
+    }
+
+    /// Commit what is typed in the recipient field being edited (comma,
+    /// Enter, Tab or leaving it): it becomes a token, judged from then on.
+    fn commit_pending(&self, w: &mut WindowModel, eng: &EngineRef) {
         let Some(id) = self.active.get() else { return };
-        eng.borrow_mut().field_focus(id, f);
+        if !matches!(focused_field(w), Some("to" | "cc" | "bcc")) {
+            return;
+        }
+        {
+            let mut e = eng.borrow_mut();
+            let Some(c) = e.get_mut(id) else { return };
+            let f = c.field;
+            let done = addr::commit(c.field_text(f));
+            if done != c.field_text(f) {
+                c.set_field(f, done);
+            }
+        }
         self.push(w, eng);
+    }
+
+    /// Move key focus to a part of the composer: "from", "to", "cc", "bcc",
+    /// "subject" or "body". Leaving a recipient field commits it; leaving an
+    /// empty Cc or Bcc hides it again behind its hint.
+    fn focus_field(&self, w: &mut WindowModel, eng: &EngineRef, target: &str) {
+        let Some(id) = self.active.get() else { return };
+        let from = focused_field(w);
+        if from != Some(target) {
+            self.commit_pending(w, eng);
+        }
+        eng.borrow_mut().picker = None;
+        {
+            let mut e = eng.borrow_mut();
+            if let Some(c) = e.get_mut(id) {
+                if target != "cc" && c.cc.trim().is_empty() {
+                    c.show_cc = false;
+                }
+                if target != "bcc" && c.bcc.trim().is_empty() {
+                    c.show_bcc = false;
+                }
+            }
+        }
+        let field = match target {
+            "to" => Some(Field::To),
+            "cc" => Some(Field::Cc),
+            "bcc" => Some(Field::Bcc),
+            "subject" => Some(Field::Subject),
+            _ => None,
+        };
+        match field {
+            Some(f) => {
+                {
+                    let mut e = eng.borrow_mut();
+                    e.field_focus(id, f);
+                    // Text already in the field (a reply's To) is committed:
+                    // only what is typed now is shown plain.
+                    if let Some(c) = e.get_mut(id).filter(|_| f != Field::Subject) {
+                        let done = addr::commit(c.field_text(f));
+                        c.set_field(f, done);
+                    }
+                }
+                self.push(w, eng);
+            }
+            None => self.push(w, eng),
+        }
         if let Some(h) = w.compose.as_mut() {
-            h.draft.focus = ComposeFocus::Recipients;
+            h.draft.focus = match target {
+                "from" => ComposeFocus::From,
+                "body" => ComposeFocus::Body,
+                _ => ComposeFocus::Recipients,
+            };
             h.draft.autocomplete_open = false;
         }
         w.focus = Pane::Compose;
@@ -740,13 +858,33 @@ impl ComposeArea {
                 true
             }
             "fini.compose.field" => {
-                let f = match arg {
-                    Some("cc") => Field::Cc,
-                    Some("bcc") => Field::Bcc,
-                    Some("subject") => Field::Subject,
-                    _ => Field::To,
+                if self.active.get().is_none() {
+                    return false;
+                }
+                // Tab order: From, To, Cc, Bcc, Subject, the body (and round).
+                const ORDER: [&str; 6] = ["from", "to", "cc", "bcc", "subject", "body"];
+                let target = match arg {
+                    Some("commit") => {
+                        self.commit_pending(w, &eng);
+                        return true;
+                    }
+                    Some(d @ ("next" | "previous")) => {
+                        // A suggestion picked with the arrows is taken first.
+                        if eng.borrow().picker.as_ref().is_some_and(|p| p.kind == PickerKind::Recipients) {
+                            self.picker_cmd(w, &eng, "autocomplete.accept");
+                        }
+                        let cur = match focused_field(w) {
+                            Some("quote") | None => "body",
+                            Some(f) => f,
+                        };
+                        let i = ORDER.iter().position(|f| *f == cur).unwrap_or(5);
+                        let n = ORDER.len();
+                        ORDER[if d == "next" { (i + 1) % n } else { (i + n - 1) % n }]
+                    }
+                    Some(f) if ORDER.contains(&f) => f,
+                    _ => "to",
                 };
-                self.switch_field(w, &eng, f);
+                self.focus_field(w, &eng, target);
                 true
             }
             "fini.compose.from" => {
@@ -756,21 +894,29 @@ impl ComposeArea {
                     let from = e.get(id).map(|c| c.from.clone()).unwrap_or_default();
                     e.identities.picker().iter().position(|(_, a)| addr::same(&a.email, &from)).unwrap_or(0)
                 };
+                self.focus_field(w, &eng, "from");
                 eng.borrow_mut().picker = Some(Picker { composer: id, kind: PickerKind::From, index });
                 if let Some(h) = w.compose.as_mut() {
                     // The picker list uses the Autocomplete context's keys.
-                    h.draft.focus = ComposeFocus::Recipients;
                     h.draft.autocomplete_open = true;
                 }
-                w.focus = Pane::Compose;
                 true
             }
             "fini.compose.from.choose" => {
+                // A click on an option of the From list.
                 let (Some(id), Some(email)) = (self.active.get(), arg) else { return false };
                 eng.borrow_mut().set_from(id, email);
+                eng.borrow_mut().picker = None;
+                self.focus_field(w, &eng, "from");
                 true
             }
-            "autocomplete.next" | "autocomplete.previous" | "autocomplete.accept" | "autocomplete.dismiss" => self.picker_cmd(w, &eng, cmd),
+            "autocomplete.next" | "autocomplete.previous" | "autocomplete.accept" | "autocomplete.dismiss" => {
+                // A click on a suggestion accepts that one.
+                if let (Some(i), Some(p)) = (arg.and_then(|a| a.parse::<usize>().ok()), eng.borrow_mut().picker.as_mut()) {
+                    p.index = i;
+                }
+                self.picker_cmd(w, &eng, cmd)
+            }
             "fini.compose.bold" | "fini.compose.italic" | "fini.compose.link" => {
                 let how = match cmd {
                     "fini.compose.bold" => markdown::Wrap::Bold,

@@ -10,7 +10,10 @@ use fini_core::ids::{AccountId, ThreadId};
 pub enum ComposeFocus {
     #[default]
     Body,
+    /// A header field: the composer's `field` says which (To, Cc, Bcc, Subject).
     Recipients,
+    /// The From control: Enter, Space or Down opens its list.
+    From,
     /// The collapsed quote block (REQ-CMP-20).
     Quote,
 }
@@ -65,7 +68,7 @@ impl Draft {
     pub fn context(&self) -> &'static str {
         match self.focus {
             ComposeFocus::Quote => "QuoteBlock",
-            ComposeFocus::Recipients if self.autocomplete_open => "Autocomplete",
+            ComposeFocus::Recipients | ComposeFocus::From if self.autocomplete_open => "Autocomplete",
             _ => "ComposeText",
         }
     }
@@ -101,7 +104,7 @@ impl Draft {
                 self.autocomplete_open = !self.recipients.is_empty();
             }
             ComposeFocus::Body => self.body.insert(s),
-            ComposeFocus::Quote => {}
+            ComposeFocus::Quote | ComposeFocus::From => {}
         }
     }
 }

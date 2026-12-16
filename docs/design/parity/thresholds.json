@@ -54,5 +54,38 @@
    900,
    647
   ]
+ },
+ "compose-new-message-light": {
+  "scene": "compose",
+  "appearance": "light",
+  "max_mean_abs_diff": 4.0,
+  "max_changed_px": 5.0,
+  "window": "compose",
+  "size": [
+   820,
+   720
+  ]
+ },
+ "compose-new-message-dark": {
+  "scene": "compose",
+  "appearance": "dark",
+  "max_mean_abs_diff": 3.9,
+  "max_changed_px": 3.7,
+  "window": "compose",
+  "size": [
+   820,
+   720
+  ]
+ },
+ "compose-reply-inline": {
+  "scene": "reply",
+  "appearance": "dark",
+  "max_mean_abs_diff": 10.5,
+  "max_changed_px": 8.3,
+  "window": "main",
+  "size": [
+   1440,
+   944
+  ]
  }
 }

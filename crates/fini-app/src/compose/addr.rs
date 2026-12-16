@@ -85,6 +85,49 @@ fn parse_one(t: &str) -> Token {
     }
 }
 
+/// Byte index just past the last separator outside quotes and angle brackets.
+fn pending_start(s: &str) -> usize {
+    let (mut q, mut angle, mut at) = (false, false, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => q = !q,
+            '<' if !q => angle = true,
+            '>' if !q => angle = false,
+            ',' | ';' | '\n' | '\r' if !q && !angle => at = i + c.len_utf8(),
+            _ => {}
+        }
+    }
+    at
+}
+
+/// A recipient field as it is edited: the committed list (tokens) and the
+/// text still being typed after it, which is never judged until committed.
+pub fn split_pending(s: &str) -> (&str, &str) {
+    s.split_at(pending_start(s))
+}
+
+/// Commit what is being typed (comma, Enter, Tab or leaving the field): the
+/// field then ends in a separator, so every address in it is a token.
+pub fn commit(s: &str) -> String {
+    let (_, pending) = split_pending(s);
+    if pending.trim().is_empty() {
+        return s.to_string();
+    }
+    format!("{}, ", s.trim_end())
+}
+
+/// Backspace with nothing typed: the field without its last token, or None
+/// when there is typed text (Backspace edits it) or no token to remove.
+pub fn drop_last_token(s: &str) -> Option<String> {
+    let (committed, pending) = split_pending(s);
+    if !pending.trim().is_empty() {
+        return None;
+    }
+    let mut tokens = split(committed);
+    tokens.pop()?;
+    Some(if tokens.is_empty() { String::new() } else { format!("{}, ", tokens.join(", ")) })
+}
+
 /// Parse a pasted or typed recipient list into tokens.
 pub fn parse_list(s: &str) -> Vec<Token> {
     split(s).iter().map(|t| parse_one(t)).collect()

@@ -47,6 +47,10 @@ fn render(frame: &str, scene: &str, dark: bool, window: &str, w: f32, h: f32) ->
             // app's window is 900 pt wide too (P6, D159).
             cx.open_window(size(px(w), px(h)), |window, cx| cx.new(|cx| fini_app::views::settings::SettingsView::new(window, cx))).unwrap().into()
         }
+        "compose" => {
+            let s3 = shared.clone();
+            cx.open_window(size(px(w), px(h)), move |window, cx| cx.new(|cx| MainView::new(fini_app::design_capture::compose_window(&s3), None, window, cx))).unwrap().into()
+        }
         _ => {
             fini_app::design_capture::prepare_reader(scene);
             let scene = scene.to_string();
@@ -152,6 +156,21 @@ fn pixels_window_thread_reading_light() {
 #[test]
 fn pixels_window_thread_reading_dark() {
     gate("window-thread-reading-dark");
+}
+
+#[test]
+fn pixels_compose_new_message_light() {
+    gate("compose-new-message-light");
+}
+
+#[test]
+fn pixels_compose_new_message_dark() {
+    gate("compose-new-message-dark");
+}
+
+#[test]
+fn pixels_compose_reply_inline() {
+    gate("compose-reply-inline");
 }
 
 #[test]

@@ -1,0 +1,477 @@
+{
+ "frame": "compose-new-message-dark",
+ "pen_id": "GqY3W",
+ "scene": "compose",
+ "appearance": "dark",
+ "window": "compose",
+ "size": [
+  820,
+  720
+ ],
+ "generated_by": "scripts/parity-manifest.py",
+ "nodes": [
+  {
+   "name": "Compose Titlebar",
+   "path": "Compose — New Message — Dark / Compose Titlebar",
+   "role": "region",
+   "bounds": [
+    0,
+    0,
+    820,
+    44
+   ],
+   "selector": "toolbar",
+   "check": "xywh"
+  },
+  {
+   "name": "Compose Window Title",
+   "path": "Compose — New Message — Dark / Compose Titlebar / Compose Window Title",
+   "role": "text",
+   "bounds": [
+    84,
+    14,
+    598,
+    16
+   ],
+   "selector": "view-title",
+   "check": "yh",
+   "text": {
+    "content": "New message",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Compose Draft State",
+   "path": "Compose — New Message — Dark / Compose Titlebar / Compose Draft State",
+   "role": "text",
+   "bounds": [
+    698,
+    14.5,
+    106,
+    15
+   ],
+   "selector": "draft-status",
+   "check": "ryh",
+   "text": {
+    "content": "Draft saved 9:52",
+    "size": 11,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "From Field",
+   "path": "Compose — New Message — Dark / Compose Fields / From Field",
+   "role": "region",
+   "bounds": [
+    24,
+    48,
+    772,
+    42
+   ],
+   "selector": "compose-from-row",
+   "check": "xywh"
+  },
+  {
+   "name": "From Field Label",
+   "path": "Compose — New Message — Dark / Compose Fields / From Field / From Field Label",
+   "role": "text",
+   "bounds": [
+    24,
+    61,
+    64,
+    16
+   ],
+   "selector": "compose-label-from",
+   "check": "xyh",
+   "text": {
+    "content": "From",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "From Picker",
+   "path": "Compose — New Message — Dark / Compose Fields / From Field / From Picker",
+   "role": "region",
+   "bounds": [
+    100,
+    58,
+    329,
+    22
+   ],
+   "selector": "compose-from",
+   "check": "xywh"
+  },
+  {
+   "name": "From Address",
+   "path": "Compose — New Message — Dark / Compose Fields / From Field / From Picker / From Address",
+   "role": "text",
+   "bounds": [
+    124,
+    61,
+    277,
+    16
+   ],
+   "selector": "compose-from-address",
+   "check": "xyh",
+   "text": {
+    "content": "Patrick D'Orival <patrick@deverge.example>",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "To Field",
+   "path": "Compose — New Message — Dark / Compose Fields / To Field",
+   "role": "region",
+   "bounds": [
+    24,
+    90,
+    772,
+    41
+   ],
+   "selector": "compose-to",
+   "check": "xywh"
+  },
+  {
+   "name": "To Field Label",
+   "path": "Compose — New Message — Dark / Compose Fields / To Field / To Field Label",
+   "role": "text",
+   "bounds": [
+    24,
+    102.5,
+    64,
+    16
+   ],
+   "selector": "compose-label-to",
+   "check": "xyh",
+   "text": {
+    "content": "To",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "To Field / Recipient Chip[0]",
+   "path": "Compose — New Message — Dark / Compose Fields / To Field / Recipient Chip[0]",
+   "role": "region",
+   "bounds": [
+    100,
+    100,
+    80,
+    21
+   ],
+   "selector": "compose-to-token-0",
+   "check": "xywh"
+  },
+  {
+   "name": "To Field / Recipient Chip[0] / Recipient Name",
+   "path": "Compose — New Message — Dark / Compose Fields / To Field / Recipient Chip[0] / Recipient Name",
+   "role": "text",
+   "bounds": [
+    108,
+    103,
+    64,
+    15
+   ],
+   "selector": "compose-to-token-text-0",
+   "check": "xyh",
+   "text": {
+    "content": "Jordan Lee",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "To Field / Recipient Chip[1]",
+   "path": "Compose — New Message — Dark / Compose Fields / To Field / Recipient Chip[1]",
+   "role": "region",
+   "bounds": [
+    192,
+    100,
+    83,
+    21
+   ],
+   "selector": "compose-to-token-1",
+   "check": "xywh"
+  },
+  {
+   "name": "Cc Field",
+   "path": "Compose — New Message — Dark / Compose Fields / Cc Field",
+   "role": "region",
+   "bounds": [
+    24,
+    131,
+    772,
+    36
+   ],
+   "selector": "compose-cc-hint",
+   "check": "xywh"
+  },
+  {
+   "name": "Cc Field Label",
+   "path": "Compose — New Message — Dark / Compose Fields / Cc Field / Cc Field Label",
+   "role": "text",
+   "bounds": [
+    24,
+    141,
+    64,
+    16
+   ],
+   "selector": "compose-label-cc",
+   "check": "xyh",
+   "text": {
+    "content": "Cc",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Cc Placeholder",
+   "path": "Compose — New Message — Dark / Compose Fields / Cc Field / Cc Placeholder",
+   "role": "text",
+   "bounds": [
+    100,
+    141.5,
+    170,
+    15
+   ],
+   "selector": "compose-cc-hint-text",
+   "check": "xyh",
+   "text": {
+    "content": "⌘⇧C add Cc · ⌘⇧B add Bcc",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Subject Field",
+   "path": "Compose — New Message — Dark / Compose Fields / Subject Field",
+   "role": "region",
+   "bounds": [
+    24,
+    167,
+    772,
+    36
+   ],
+   "selector": "compose-subject",
+   "check": "xywh"
+  },
+  {
+   "name": "Subject Field Label",
+   "path": "Compose — New Message — Dark / Compose Fields / Subject Field / Subject Field Label",
+   "role": "text",
+   "bounds": [
+    24,
+    177,
+    64,
+    16
+   ],
+   "selector": "compose-label-subject",
+   "check": "xyh",
+   "text": {
+    "content": "Subject",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Subject Value",
+   "path": "Compose — New Message — Dark / Compose Fields / Subject Field / Subject Value",
+   "role": "text",
+   "bounds": [
+    100,
+    177,
+    169,
+    16
+   ],
+   "selector": "compose-subject-value",
+   "check": "xyh",
+   "text": {
+    "content": "Re: Services Agreement v3",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Editor Text",
+   "path": "Compose — New Message — Dark / Compose Editor / Editor Text",
+   "role": "text",
+   "bounds": [
+    24,
+    225,
+    772,
+    110
+   ],
+   "selector": "compose-body-text",
+   "check": "xywh",
+   "text": {
+    "content": "Hi Jordan,\n\nCountersigned — you should have the completed en",
+    "size": 14,
+    "weight": 400,
+    "colour_token": "body",
+    "colour": "#E4E4E8"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Signature Block",
+   "path": "Compose — New Message — Dark / Compose Editor / Signature Block",
+   "role": "region",
+   "bounds": [
+    24,
+    347,
+    772,
+    67
+   ],
+   "selector": "compose-signature",
+   "check": "xyw"
+  },
+  {
+   "name": "Signature Label",
+   "path": "Compose — New Message — Dark / Compose Editor / Signature Block / Signature Label",
+   "role": "text",
+   "bounds": [
+    24,
+    357,
+    171,
+    13
+   ],
+   "selector": "compose-signature-caption",
+   "check": "xyh",
+   "text": {
+    "content": "Signature · Deverge (from Gmail)",
+    "size": 11,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Compose Attachment",
+   "path": "Compose — New Message — Dark / Compose Editor / Compose Attachments / Compose Attachment",
+   "role": "region",
+   "bounds": [
+    24,
+    426,
+    335,
+    27
+   ],
+   "selector": "attachment-Services_Agreement_v3_countersigned.pdf",
+   "check": "xyh"
+  },
+  {
+   "name": "Compose Footer",
+   "path": "Compose — New Message — Dark / Compose Footer",
+   "role": "region",
+   "bounds": [
+    0,
+    666,
+    820,
+    54
+   ],
+   "selector": "compose-actions",
+   "check": "xywh"
+  },
+  {
+   "name": "Send Button",
+   "path": "Compose — New Message — Dark / Compose Footer / Send Button",
+   "role": "region",
+   "bounds": [
+    24,
+    678,
+    84,
+    30
+   ],
+   "selector": "compose-send",
+   "check": "xywh"
+  },
+  {
+   "name": "Send Label",
+   "path": "Compose — New Message — Dark / Compose Footer / Send Button / Send Label",
+   "role": "text",
+   "bounds": [
+    38,
+    685,
+    33,
+    16
+   ],
+   "selector": "compose-send-label",
+   "check": "xyh",
+   "text": {
+    "content": "Send",
+    "size": 13,
+    "weight": 600,
+    "colour_token": null,
+    "colour": "#FFFFFF"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Attach Compose Action",
+   "path": "Compose — New Message — Dark / Compose Footer / Attach Compose Action",
+   "role": "region",
+   "bounds": [
+    120,
+    685.5,
+    63,
+    15
+   ],
+   "selector": "compose-hint-attach",
+   "check": "yh"
+  },
+  {
+   "name": "Undo Send Note",
+   "path": "Compose — New Message — Dark / Compose Footer / Undo Send Note",
+   "role": "text",
+   "bounds": [
+    705,
+    685.5,
+    91,
+    15
+   ],
+   "selector": "compose-undo",
+   "check": "ryh",
+   "text": {
+    "content": "Undo send: 10 s",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  }
+ ]
+}

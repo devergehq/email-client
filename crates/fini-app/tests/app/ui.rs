@@ -640,7 +640,9 @@ fn inline_reply_follows_the_reply_frame(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("compose-to").is_some(), "To row while editing recipients");
-    assert!(vcx.debug_bounds("compose-inline-header").is_none());
+    // The reply line stays above the rows: it carries pop-out and the close
+    // control, which must always be reachable (D163).
+    assert!(vcx.debug_bounds("compose-close").is_some(), "close control while editing recipients");
 }
 
 /// D148: a Critical band item from a sender still waiting in the Screener is

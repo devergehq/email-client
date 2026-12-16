@@ -121,6 +121,11 @@ fn run(cx: &mut TestAppContext, frame: &str) {
             let handle = cx.update(|cx| fini_app::views::settings::window(cx)).expect("settings window");
             VisualTestContext::from_window(handle.into(), cx)
         }
+        "compose" => {
+            let s3 = shared.clone();
+            let handle = cx.add_window(move |window, cx| MainView::new(fini_app::design_capture::compose_window(&s3), None, window, cx));
+            VisualTestContext::from_window(handle.into(), cx)
+        }
         _ => {
             fini_app::design_capture::prepare_reader(scene);
             let s3 = shared.clone();
@@ -207,6 +212,21 @@ fn parity_window_thread_reading_light() {
 #[test]
 fn parity_window_thread_reading_dark() {
     real_text("window-thread-reading-dark");
+}
+
+#[test]
+fn parity_compose_new_message_light() {
+    real_text("compose-new-message-light");
+}
+
+#[test]
+fn parity_compose_new_message_dark() {
+    real_text("compose-new-message-dark");
+}
+
+#[test]
+fn parity_compose_reply_inline() {
+    real_text("compose-reply-inline");
 }
 
 #[test]

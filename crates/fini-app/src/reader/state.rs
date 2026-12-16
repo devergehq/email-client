@@ -208,6 +208,9 @@ pub struct ReaderState {
     /// into view for (an opened reply shows whole, D145).
     pub scroll: gpui::ScrollHandle,
     pub scrolled_for: Option<u64>,
+    /// Whether the reply's header rows were showing at that scroll: they
+    /// grow the card, so showing or hiding them scrolls again (D163).
+    pub scrolled_rows: bool,
     pub thread: Option<ThreadId>,
     pub cards: Vec<Card>,
     /// The focused card (REQ-RDR-01).
@@ -490,6 +493,14 @@ impl ReaderState {
         if let Some(c) = self.cards.get_mut(i) {
             c.state = CardState::Expanded;
             c.open(dark);
+            self.focus = i;
+        }
+    }
+
+    /// Collapse an open card back to its line (a click on its header).
+    pub fn collapse(&mut self, i: usize) {
+        if let Some(c) = self.cards.get_mut(i) {
+            c.state = CardState::Collapsed;
             self.focus = i;
         }
     }

@@ -9,6 +9,9 @@ const frames = {
   "window-thread-reading-light": "j9gvwy",
   "window-thread-reading-dark": "H8FuH",
   "settings-accounts": "ysfUV",
+  "compose-new-message-light": "FBFUO",
+  "compose-new-message-dark": "GqY3W",
+  "compose-reply-inline": "HmJgX",
 };
 for (const [slug, id] of Object.entries(frames)) {
   const rows = [];
