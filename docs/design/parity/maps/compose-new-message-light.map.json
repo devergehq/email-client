@@ -1,0 +1,62 @@
+{
+ "scene": "compose",
+ "appearance": "light",
+ "size": [
+  820,
+  720
+ ],
+ "window": "compose",
+ "nodes": {
+  "Compose Titlebar": "toolbar",
+  "Compose Window Title": {
+   "selector": "view-title",
+   "check": "yh"
+  },
+  "Compose Draft State": {
+   "selector": "draft-status",
+   "check": "ryh"
+  },
+  "From Field": "compose-from-row",
+  "From Field Label": "compose-label-from",
+  "From Picker": "compose-from",
+  "From Address": "compose-from-address",
+  "To Field": "compose-to",
+  "To Field Label": "compose-label-to",
+  "To Field / Recipient Chip[0]": "compose-to-token-0",
+  "To Field / Recipient Chip[0] / Recipient Name": "compose-to-token-text-0",
+  "To Field / Recipient Chip[1]": "compose-to-token-1",
+  "Cc Field": "compose-cc-hint",
+  "Cc Field Label": "compose-label-cc",
+  "Cc Placeholder": "compose-cc-hint-text",
+  "Subject Field": "compose-subject",
+  "Subject Field Label": "compose-label-subject",
+  "Subject Value": {
+   "selector": "compose-subject-value",
+   "check": "xyh"
+  },
+  "Editor Text": {
+   "selector": "compose-body-text",
+   "check": "xywh"
+  },
+  "Signature Block": {
+   "selector": "compose-signature",
+   "check": "xyw"
+  },
+  "Signature Label": "compose-signature-caption",
+  "Compose Attachment": {
+   "selector": "attachment-Services_Agreement_v3_countersigned.pdf",
+   "check": "xyh"
+  },
+  "Compose Footer": "compose-actions",
+  "Send Button": "compose-send",
+  "Send Label": "compose-send-label",
+  "Attach Compose Action": {
+   "selector": "compose-hint-attach",
+   "check": "yh"
+  },
+  "Undo Send Note": {
+   "selector": "compose-undo",
+   "check": "ryh"
+  }
+ }
+}

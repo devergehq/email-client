@@ -28,8 +28,13 @@ pub struct MainView {
     cmd_held: bool,
     pub cmd_hints: bool,
     cmd_gen: u64,
+    /// The caret's blink task is running (only while a composer has focus).
+    blinking: bool,
     _subs: Vec<Subscription>,
 }
+
+/// Half a caret blink, as macOS text fields.
+pub const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
 /// How long ⌘ must be held alone before the sidebar shows its shortcut
 /// hints (D161): long enough that a ⌘-shortcut never flashes them.
@@ -74,6 +79,7 @@ impl MainView {
             cmd_held: false,
             cmd_hints: false,
             cmd_gen: 0,
+            blinking: false,
             _subs: vec![appearance, bounds, activation],
         }
     }
@@ -125,8 +131,47 @@ impl MainView {
         self.theme()
     }
 
+    /// Blink the caret while a composer in this window has focus; the task
+    /// ends when it loses focus, so no window wakes for nothing.
+    fn ensure_blink(&mut self, cx: &mut Context<Self>) {
+        if self.blinking || self.model.focus != Pane::Compose || self.model.compose.is_none() {
+            return;
+        }
+        self.blinking = true;
+        cx.spawn(async move |this, cx| {
+            let mut seen = u64::MAX;
+            loop {
+                cx.background_executor().timer(CARET_BLINK).await;
+                let go = this
+                    .update(cx, |v, cx| {
+                        if v.model.focus != Pane::Compose || v.model.compose.is_none() {
+                            v.blinking = false;
+                            v.model.caret_on = true;
+                            return false;
+                        }
+                        if v.model.caret_epoch == seen {
+                            v.model.caret_on = !v.model.caret_on;
+                            cx.notify();
+                        } else {
+                            // Typed or clicked since the last beat: stay on one more.
+                            seen = v.model.caret_epoch;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !go {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Called after every state change: run requests, retitle, refresh menus.
     pub fn after_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.caret_on = true;
+        self.model.caret_epoch += 1;
+        self.ensure_blink(cx);
         app::handle_requests(self, window, cx);
         if crate::compose::take_file_picker_request(&self.model) {
             crate::views::compose::pick_files(window, cx);
@@ -219,6 +264,7 @@ impl Render for MainView {
         let t = self.theme();
         window.set_window_title(&self.model.title());
         self.model.refresh_derived();
+        self.ensure_blink(cx);
         let kind = self.model.kind;
         let mut root = div()
             .id("fini-root")
@@ -359,7 +405,7 @@ impl MainView {
                 .relative()
                 .child(div().absolute().inset_0().flex().items_center().justify_center().child(text(title, h(t, "text.primary"), 600.0).probe("view-title")))
                 .child(div().flex_1())
-                .when_some(status, |d, s| d.child(div().debug_selector(|| "draft-status".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(s)))
+                .when_some(status, |d, s| d.child(div().font_family(mono).text_size(px(11.)).line_height(px(15.)).font_weight(gpui::FontWeight(400.)).text_color(h(t, "text.tertiary")).probe("draft-status").child(s)))
                 .into_any_element();
         }
         // The title starts over the list column: the sidebar (and its divider) or

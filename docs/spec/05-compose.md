@@ -42,6 +42,8 @@ The compose window follows the design frames compose-new-message-light and -dark
 
 The inline reply follows the design frame compose-reply-inline (D145). It is a card at the foot of the thread, in the focus colour. While writing, one line reads "Reply to <name> · from <address>" with the pop-out key at its right, and the header rows return when recipients are being edited. Send and a key line sit under the body. When a reply opens, the reader scrolls its card into view, and the message being answered stays expanded above it.
 
+Both composers edit the same way (D163). The caret blinks in the focused field. Tab and Shift-Tab move through From, To, Cc, Bcc (when shown), Subject and the body, and a click focuses any of them. Typed recipient text stays plain until a comma, Enter, Tab or leaving the field commits it as a token, and only then is it judged valid or invalid. The From list opens under its control and is chosen by keys or click and dismissed by Esc or an outside click. The inline reply's line keeps a close control, and Esc closes the reply keeping the draft.
+
 **Rejected:**
 - *Always a separate window (Apple Mail).* Each reply covers the thread it answers and adds a window to manage. It is slower for the short replies that make up most of Patrick's writing.
 - *Always inline or modal over the reader (Superhuman).* While writing a new message you cannot look at another thread, which you often need to do (finding an invoice number, copying a link).

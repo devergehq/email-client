@@ -141,11 +141,39 @@ pub fn window_options(kind: WindowKind, bounds: Bounds<gpui::Pixels>) -> WindowO
     }
 }
 
+/// Where a compose window opens: over the window it was opened from,
+/// centred across it and near its top, each further compose window open
+/// stepping down and right so none hides another (Apple Mail's cascade).
+pub fn compose_frame(over: Bounds<gpui::Pixels>, w: f32, h: f32, open: usize) -> Bounds<gpui::Pixels> {
+    const STEP: f32 = 24.0;
+    let n = (open % 8) as f32;
+    let (ox, oy, ow) = (f32::from(over.origin.x), f32::from(over.origin.y), f32::from(over.size.width));
+    let x = ox + ((ow - w) / 2.0).max(0.0) + n * STEP;
+    let y = oy + 48.0 + n * STEP;
+    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+}
+
+/// The compose windows open now.
+fn compose_windows(cx: &mut App) -> usize {
+    cx.windows()
+        .into_iter()
+        .filter_map(|w| w.downcast::<MainView>())
+        .filter(|h| h.read(cx).is_ok_and(|v| v.model.kind == WindowKind::Compose))
+        .count()
+}
+
 pub fn open(cx: &mut App, model: impl FnOnce(SharedRef) -> WindowModel + 'static, origin: Option<gpui::AnyWindowHandle>) {
     let shared = shared(cx);
     let m = model(shared);
     let (w, h) = m.kind.default_size();
-    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    let over = origin.and_then(|o| o.update(cx, |_, window, _| window.bounds()).ok());
+    let bounds = match over {
+        Some(b) if m.kind == WindowKind::Compose => {
+            let n = compose_windows(cx);
+            compose_frame(b, w, h, n)
+        }
+        _ => Bounds::centered(None, size(px(w), px(h)), cx),
+    };
     let opts = window_options(m.kind, bounds);
     cx.open_window(opts, move |window, cx| cx.new(|cx| MainView::new(m, origin, window, cx))).detach_and_log_err(cx);
 }

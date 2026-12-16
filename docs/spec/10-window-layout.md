@@ -90,7 +90,7 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 |---|---|---|---|
 | Main (viewer) | 640 × 480 pt | 1280 × 800 pt, centred on the active screen | 640 pt fits stacked mode with a 300 pt list and 340 pt of margins and toolbar |
 | Thread window | 480 × 400 pt | 820 × 760 pt | Reader-only, 720 pt body plus padding |
-| Compose window | 520 × 400 pt | 720 × 640 pt | Recipient fields plus 8 body lines at 14 pt |
+| Compose window | 520 × 400 pt | 820 × 720 pt | The compose-new-message frame (D163); opens over the window it came from, cascading 24 pt |
 | Settings | 900 × 480 pt (fixed width) | 900 × content height | macOS settings convention: fixed width, height per pane |
 
 ## Compose: window and inline

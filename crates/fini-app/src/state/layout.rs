@@ -170,7 +170,7 @@ impl WindowKind {
         match self {
             WindowKind::Viewer => (1280.0, 800.0),
             WindowKind::Thread => (820.0, 760.0),
-            WindowKind::Compose => (720.0, 640.0),
+            WindowKind::Compose => (820.0, 720.0),
             WindowKind::Settings => (680.0, 480.0),
         }
     }

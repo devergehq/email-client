@@ -1,0 +1,402 @@
+//! Compose, inline reply and thread reading, driven the way a person drives
+//! them: real keystrokes (`simulate_keystrokes`) and real clicks at the
+//! drawn bounds of each control (`simulate_click` at `debug_bounds`). The
+//! tests only *read* state; nothing here sets a field, a focus or a flag.
+//!
+//! The windows show the design's offline mail (design_capture), laid out
+//! with the macOS text system. No network: the offline provider stands in
+//! for Gmail, and nothing is sent.
+
+use fini_app::views::main::model::{Pane, Placement, WindowModel};
+use fini_app::views::main::MainView;
+use gpui::{point, px, size, AnyWindowHandle, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Run `f` in a test app whose text is laid out by Core Text (as the app ships).
+fn real_text(f: impl FnOnce(&mut TestAppContext)) {
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, text);
+    f(&mut cx);
+    fini_app::integration::runtime::uninstall();
+    cx.quit();
+}
+
+/// The main window on a design scene ("inbox" or "reading"), 1440 × 944.
+fn main_window(cx: &mut TestAppContext, scene: &str) -> (Entity<MainView>, AnyWindowHandle) {
+    let shared = fini_app::design_capture::shared(scene, false);
+    let s2 = shared.clone();
+    cx.update(|cx| fini_app::app::init(cx, s2));
+    fini_app::design_capture::prepare_reader(scene);
+    let scene = scene.to_string();
+    let handle = cx.add_window(move |window, cx| MainView::new(fini_app::design_capture::scene_model(shared, &scene), None, window, cx));
+    let view = handle.root(cx).unwrap();
+    let any: AnyWindowHandle = handle.into();
+    let mut vcx = VisualTestContext::from_window(any, cx);
+    vcx.simulate_resize(size(px(1440.), px(944.)));
+    vcx.run_until_parked();
+    (view, any)
+}
+
+fn vcx(cx: &mut TestAppContext, h: AnyWindowHandle) -> VisualTestContext {
+    VisualTestContext::from_window(h, cx)
+}
+
+fn model<R>(view: &Entity<MainView>, cx: &mut VisualTestContext, f: impl FnOnce(&WindowModel) -> R) -> R {
+    view.read_with(cx, |v, _| f(&v.model))
+}
+
+fn focused(view: &Entity<MainView>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    model(view, cx, fini_app::compose::focused_field)
+}
+
+fn bounds(cx: &mut VisualTestContext, sel: &'static str) -> Bounds<Pixels> {
+    cx.run_until_parked();
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.debug_bounds(sel).unwrap_or_else(|| panic!("`{sel}` is not drawn"))
+}
+
+fn drawn(cx: &mut VisualTestContext, sel: &'static str) -> bool {
+    cx.run_until_parked();
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.debug_bounds(sel).is_some()
+}
+
+fn click(cx: &mut VisualTestContext, sel: &'static str) {
+    let b = bounds(cx, sel);
+    cx.simulate_click(b.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// A click near the left edge of a control (a field row's value, not its label).
+fn click_at(cx: &mut VisualTestContext, sel: &'static str, dx: f32) {
+    let b = bounds(cx, sel);
+    cx.simulate_click(point(b.origin.x + px(dx), b.center().y), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn keys(cx: &mut VisualTestContext, k: &str) {
+    cx.simulate_keystrokes(k);
+    cx.run_until_parked();
+}
+
+fn type_text(cx: &mut VisualTestContext, s: &str) {
+    cx.simulate_input(s);
+    cx.run_until_parked();
+}
+
+/// Every compose window open, oldest first.
+fn compose_windows(cx: &mut TestAppContext) -> Vec<(Entity<MainView>, AnyWindowHandle)> {
+    let mut out = vec![];
+    for w in cx.windows() {
+        if let Some(h) = w.downcast::<MainView>() {
+            let v = h.root(cx).unwrap();
+            if v.read_with(cx, |v, _| v.model.kind == fini_app::state::layout::WindowKind::Compose) {
+                out.push((v, w));
+            }
+        }
+    }
+    out
+}
+
+/// The inbox's main window and one compose window opened from it with `C`.
+fn open_compose(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MainView>, AnyWindowHandle) {
+    let (_, main) = main_window(cx, "inbox");
+    let mut m = vcx(cx, main);
+    keys(&mut m, "c");
+    cx.run_until_parked();
+    let (v, h) = compose_windows(cx).pop().expect("C opens a compose window");
+    vcx(cx, h).run_until_parked();
+    (main, v, h)
+}
+
+fn window_bounds(cx: &mut TestAppContext, h: AnyWindowHandle) -> Bounds<Pixels> {
+    vcx(cx, h).update(|w, _| w.bounds())
+}
+
+// ------------------------------------------------------------- window placement
+
+#[test]
+fn ui_compose_window_opens_over_the_main_window_and_cascades() {
+    real_text(|cx| {
+        let (main, _, first) = open_compose(cx);
+        let mb = window_bounds(cx, main);
+        let fb = window_bounds(cx, first);
+        assert!(mb.contains(&fb.origin), "compose window origin {:?} is not over the main window {:?}", fb.origin, mb);
+        let drop = f32::from(fb.origin.y - mb.origin.y);
+        assert!((0.0..=120.0).contains(&drop), "the compose window opens near the main window's top, {drop} pt down");
+        let off = f32::from(fb.center().x - mb.center().x).abs();
+        assert!(off <= 2.0, "the compose window is centred across the main window ({off} pt off)");
+        let mut m = vcx(cx, main);
+        keys(&mut m, "c");
+        cx.run_until_parked();
+        let all = compose_windows(cx);
+        assert_eq!(all.len(), 2, "a second C opens a second window");
+        let sb = window_bounds(cx, all[1].1);
+        assert!(sb.origin.x > fb.origin.x && sb.origin.y > fb.origin.y, "second window {:?} does not cascade from the first {:?}", sb.origin, fb.origin);
+        assert!(mb.contains(&sb.origin), "second compose window is not over the main window");
+    });
+}
+
+// ------------------------------------------------------------- caret
+
+#[test]
+fn ui_caret_blinks_and_typing_shows_it() {
+    real_text(|cx| {
+        let (_, _, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        assert!(drawn(&mut c, "compose-caret"), "a focused field draws its caret");
+        let mut seen = vec![];
+        for _ in 0..4 {
+            c.executor().advance_clock(Duration::from_millis(530));
+            seen.push(drawn(&mut c, "compose-caret"));
+        }
+        assert!(seen.contains(&true) && seen.contains(&false), "the caret should blink as time passes, saw {seen:?}");
+        // Find a moment it is hidden, then type: it shows at once.
+        for _ in 0..3 {
+            if !drawn(&mut c, "compose-caret") {
+                break;
+            }
+            c.executor().advance_clock(Duration::from_millis(530));
+        }
+        type_text(&mut c, "j");
+        assert!(drawn(&mut c, "compose-caret"), "typing shows the caret");
+    });
+}
+
+// ------------------------------------------------------------- Tab order
+
+#[test]
+fn ui_tab_and_shift_tab_cycle_every_field() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        assert_eq!(focused(&v, &mut c), Some("to"), "a new message starts in To");
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("from"));
+        let order = ["to", "cc", "bcc", "subject", "body"];
+        for want in order {
+            keys(&mut c, "tab");
+            assert_eq!(focused(&v, &mut c), Some(want), "Tab should reach {want}");
+        }
+        for want in ["subject", "bcc", "cc", "to", "from"] {
+            keys(&mut c, "shift-tab");
+            assert_eq!(focused(&v, &mut c), Some(want), "Shift-Tab should reach {want}");
+        }
+    });
+}
+
+// ------------------------------------------------------------- clicks focus fields
+
+#[test]
+fn ui_click_focuses_each_field() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        click_at(&mut c, "compose-subject", 140.);
+        assert_eq!(focused(&v, &mut c), Some("subject"), "a click in Subject focuses it");
+        type_text(&mut c, "Hello");
+        assert_eq!(model(&v, &mut c, |w| w.compose.as_ref().unwrap().draft.recipients.text.clone()), "Hello", "typing lands in Subject");
+        keys(&mut c, "tab");
+        assert_eq!(model(&v, &mut c, fini_app::compose::subject).as_deref(), Some("Hello"), "leaving Subject keeps what was typed");
+        click(&mut c, "compose-body");
+        assert_eq!(focused(&v, &mut c), Some("body"), "a click in the body focuses it");
+        type_text(&mut c, "Hi");
+        assert!(model(&v, &mut c, |w| w.compose.as_ref().unwrap().draft.body.text.clone()).starts_with("Hi"));
+        click_at(&mut c, "compose-to", 140.);
+        assert_eq!(focused(&v, &mut c), Some("to"), "a click in To focuses it");
+        click(&mut c, "compose-cc-hint");
+        assert_eq!(focused(&v, &mut c), Some("cc"), "a click on the Cc row shows and focuses Cc");
+        assert!(drawn(&mut c, "compose-cc"));
+        click_at(&mut c, "compose-to", 140.);
+        assert_eq!(focused(&v, &mut c), Some("to"));
+    });
+}
+
+// ------------------------------------------------------------- recipients
+
+#[test]
+fn ui_recipients_become_tokens_only_on_commit() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        type_text(&mut c, "kjjkhdf");
+        assert!(!drawn(&mut c, "compose-to-token-0-invalid"), "text being typed is not judged");
+        assert!(!drawn(&mut c, "compose-to-token-0"), "text being typed is not a token yet");
+        assert!(drawn(&mut c, "compose-to-input"), "typed text shows as plain input");
+        // Comma commits.
+        keys(&mut c, "backspace backspace backspace backspace backspace backspace backspace");
+        type_text(&mut c, "jordan@harbourlegal.example,");
+        assert!(drawn(&mut c, "compose-to-token-0"), "a comma commits a token");
+        // Enter commits; an invalid one is marked only now.
+        type_text(&mut c, "nope");
+        assert!(!drawn(&mut c, "compose-to-token-1-invalid"));
+        keys(&mut c, "enter");
+        assert!(drawn(&mut c, "compose-to-token-1-invalid"), "Enter commits, and a bad address is marked once committed");
+        // Backspace on empty input takes the last token back off.
+        keys(&mut c, "backspace");
+        assert!(!drawn(&mut c, "compose-to-token-1-invalid"), "Backspace on an empty input removes the last token");
+        assert!(drawn(&mut c, "compose-to-token-0"));
+        // Tab commits too, then moves on.
+        type_text(&mut c, "sam@deverge.example");
+        keys(&mut c, "tab");
+        assert!(drawn(&mut c, "compose-to-token-1"), "Tab commits");
+        assert_eq!(focused(&v, &mut c), Some("cc"));
+        // Blur (a click elsewhere) commits.
+        keys(&mut c, "shift-tab");
+        type_text(&mut c, "lee@example.com");
+        click(&mut c, "compose-body");
+        assert!(drawn(&mut c, "compose-to-token-2"), "leaving the field commits");
+    });
+}
+
+// ------------------------------------------------------------- From picker
+
+#[test]
+fn ui_from_picker_is_anchored_and_selects_by_keys() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        let before = model(&v, &mut c, fini_app::compose::from_address).unwrap();
+        click(&mut c, "compose-from");
+        let from = bounds(&mut c, "compose-from");
+        let list = bounds(&mut c, "compose-picker");
+        let gap = f32::from(list.origin.y - from.bottom());
+        assert!((0.0..=8.0).contains(&gap), "the list should open just under its control: control bottom {:?}, list top {:?}", from.bottom(), list.origin.y);
+        assert!((f32::from(list.origin.x) - f32::from(from.origin.x)).abs() <= 2.0, "the list lines up with its control");
+        assert!(list.origin.y < bounds(&mut c, "compose-subject").origin.y, "the list overlays the fields below, not after Subject");
+        keys(&mut c, "down");
+        keys(&mut c, "enter");
+        assert!(!drawn(&mut c, "compose-picker"), "Enter chooses and closes the list");
+        let after = model(&v, &mut c, fini_app::compose::from_address).unwrap();
+        assert_ne!(before, after, "Down then Enter picks another address");
+    });
+}
+
+#[test]
+fn ui_from_picker_click_selects_and_dismisses() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        let before = model(&v, &mut c, fini_app::compose::from_address).unwrap();
+        click(&mut c, "compose-from");
+        click(&mut c, "compose-picker-option-1");
+        assert!(!drawn(&mut c, "compose-picker"), "a click on an option closes the list");
+        let after = model(&v, &mut c, fini_app::compose::from_address).unwrap();
+        assert_ne!(before, after, "a click on an option picks it");
+        // Esc dismisses without closing anything else.
+        click(&mut c, "compose-from");
+        keys(&mut c, "escape");
+        assert!(!drawn(&mut c, "compose-picker"), "Esc closes the list");
+        assert!(model(&v, &mut c, |w| w.compose.is_some()), "Esc on the list keeps the message");
+        // A click outside dismisses.
+        click(&mut c, "compose-from");
+        click(&mut c, "compose-body");
+        assert!(!drawn(&mut c, "compose-picker"), "a click outside closes the list");
+        assert_eq!(model(&v, &mut c, fini_app::compose::from_address).unwrap(), after, "dismissing changes nothing");
+    });
+}
+
+// ------------------------------------------------------------- inline reply
+
+fn reader(cx: &mut TestAppContext) -> (Entity<MainView>, VisualTestContext) {
+    let (v, h) = main_window(cx, "reading");
+    let c = vcx(cx, h);
+    (v, c)
+}
+
+fn inline_open(v: &Entity<MainView>, c: &mut VisualTestContext) -> bool {
+    model(v, c, |w| w.compose.as_ref().is_some_and(|h| h.placement == Placement::Inline))
+}
+
+#[test]
+fn ui_inline_reply_opens_on_r_and_closes_on_esc() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        assert!(inline_open(&v, &mut c), "R opens the reply under the thread");
+        assert_eq!(focused(&v, &mut c), Some("body"), "the reply starts in its body");
+        assert!(drawn(&mut c, "compose-caret"), "the body shows its caret");
+        type_text(&mut c, "Thanks");
+        keys(&mut c, "escape");
+        assert!(!inline_open(&v, &mut c), "Esc closes the reply");
+        assert_eq!(model(&v, &mut c, |w| w.focus), Pane::Reader, "focus returns to the thread");
+    });
+}
+
+#[test]
+fn ui_inline_reply_close_control_and_attach() {
+    real_text(|cx| {
+        let picked = Rc::new(RefCell::new(0));
+        let p2 = picked.clone();
+        fini_app::views::compose::set_file_picker(Rc::new(move |_, _, _| *p2.borrow_mut() += 1));
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        click(&mut c, "compose-close");
+        assert!(!inline_open(&v, &mut c), "the close control closes the reply");
+        keys(&mut c, "r");
+        keys(&mut c, "cmd-shift-a");
+        assert_eq!(*picked.borrow(), 1, "⇧⌘A in the reply opens the file picker");
+        click(&mut c, "compose-hint-attach");
+        assert_eq!(*picked.borrow(), 2, "the attach control opens the file picker");
+    });
+}
+
+#[test]
+fn ui_inline_reply_fields_reachable() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        click(&mut c, "compose-inline-header");
+        assert!(drawn(&mut c, "compose-to"), "a click on the reply line shows the header fields");
+        let (subject, panel) = (bounds(&mut c, "compose-subject"), bounds(&mut c, "metadata-panel"));
+        assert!(subject.bottom() <= panel.top(), "the grown reply scrolls clear of the metadata panel: subject {subject:?}, panel {panel:?}");
+        click_at(&mut c, "compose-subject", 140.);
+        assert_eq!(focused(&v, &mut c), Some("subject"));
+        keys(&mut c, "tab");
+        assert_eq!(focused(&v, &mut c), Some("body"));
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("subject"));
+        click(&mut c, "compose-from");
+        assert!(drawn(&mut c, "compose-picker"), "the reply's From opens its list");
+        click(&mut c, "compose-picker-option-1");
+        assert!(!drawn(&mut c, "compose-picker"), "and an option closes it");
+    });
+}
+
+// ------------------------------------------------------------- thread reading
+
+#[test]
+fn ui_thread_message_collapses_and_expands_on_click() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        let n = model(&v, &mut c, |w| w.focused_thread().map(|t| w.shared.borrow().mailbox.thread_messages(&t).len())).unwrap();
+        assert!(n > 1, "the scene's thread has several messages");
+        let last: &'static str = Box::leak(format!("reader-from-{}", n - 1).into_boxed_str());
+        let line: &'static str = Box::leak(format!("reader-card-line-{}", n - 1).into_boxed_str());
+        assert!(drawn(&mut c, last), "the newest message is open");
+        click(&mut c, last);
+        assert!(drawn(&mut c, line), "a click on an open message's header collapses it");
+        click(&mut c, line);
+        assert!(drawn(&mut c, last), "a click on a collapsed message opens it");
+        // An earlier message opened and closed again.
+        click(&mut c, "reader-card-line-0");
+        assert!(drawn(&mut c, "reader-from-0"));
+        click(&mut c, "reader-from-0");
+        assert!(drawn(&mut c, "reader-card-line-0"), "an earlier message collapses again");
+    });
+}
+
+#[test]
+fn ui_thread_draws_reply_affordance_and_r_hint() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        assert!(drawn(&mut c, "reply-prompt"), "the thread ends in a Reply to … line");
+        assert!(drawn(&mut c, "footer-hint-2"), "the shortcut bar shows R Reply");
+        click(&mut c, "reply-prompt");
+        assert!(inline_open(&v, &mut c), "the Reply to … line opens the reply");
+    });
+}

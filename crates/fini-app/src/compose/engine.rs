@@ -228,6 +228,7 @@ impl ComposeEngine {
             out.push(AccountIdentity {
                 account: a.id().clone(),
                 label: a.short_label.clone(),
+                name: a.name(),
                 colour: a.color,
                 primary: a.account.email.clone(),
                 display_name: a.account.display_name.clone(),

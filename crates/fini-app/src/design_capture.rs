@@ -383,7 +383,11 @@ pub fn compose_window(shared: &SharedRef) -> WindowModel {
         c.signature_html = Some("Patrick D'Orival<br>Director, Deverge Consulting".into());
         c.attachments.push(crate::compose::original::Attachment { name: "Services_Agreement_v3_countersigned.pdf".into(), mime: "application/pdf".into(), bytes: vec![0; 418 * 1024], inline_cid: None });
         c.field = crate::compose::composer::Field::To;
-        let d = crate::compose::host_draft(c);
+        c.to = crate::compose::addr::commit(&c.to);
+        let mut d = crate::compose::host_draft(c);
+        // The frame shows To being edited, its caret after the chips.
+        d.focus = crate::state::compose::ComposeFocus::Recipients;
+        d.recipients = crate::state::text::TextBuffer::new(&c.to);
         e.hosts.clear();
         e.hosts.insert(d.id, id);
         d

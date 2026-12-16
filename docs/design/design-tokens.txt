@@ -24,6 +24,7 @@ danger.fill #C0291D #C4352A
 danger.on #FFFFFF #FFFFFF
 focus.ring #1F5FD6 #7EA6F8
 success.text #17693A #6CCB8F
+text.body #2A2A2E #E4E4E8
 text.primary #1D1D1F #F2F2F4
 text.secondary #5F5F66 #A8A8AF
 text.sender.read #3A3A3F #D4D4D9

@@ -37,6 +37,8 @@ pub const STATIC_TOKENS: &[ColorToken] = &[
     // A read sender in the list: one step down from primary, as the design draws it (D133).
     t("text.sender.read", 0x3A3A3F, 0xD4D4D9),
     t("text.tertiary", 0x66666C, 0x9E9EA5),
+    // Text being written in a composer: the design's $body, a step softer than primary (D163).
+    t("text.body", 0x2A2A2E, 0xE4E4E8),
     t("accent.on", 0xFFFFFF, 0xFFFFFF),
     t("critical.text", 0xB42318, 0xFF8A80),
     t("warning.text", 0x8A4B00, 0xF2B45A),

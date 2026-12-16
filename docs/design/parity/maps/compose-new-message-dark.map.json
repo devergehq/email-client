@@ -1,0 +1,5 @@
+{
+ "extends": "compose-new-message-light.map.json",
+ "appearance": "dark",
+ "nodes": {}
+}

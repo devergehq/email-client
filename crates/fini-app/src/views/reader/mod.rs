@@ -242,9 +242,11 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
         }
         // A reply just opened: bring its card, Send included, into view.
         let draft = w.compose.as_ref().map(|c| c.draft.id);
+        let rows = w.compose.as_ref().is_some_and(|c| matches!(c.draft.focus, crate::state::compose::ComposeFocus::Recipients | crate::state::compose::ComposeFocus::From));
         let mut st = area.state.borrow_mut();
-        if st.scrolled_for != draft {
+        if st.scrolled_for != draft || st.scrolled_rows != rows {
             st.scrolled_for = draft;
+            st.scrolled_rows = rows;
             st.scroll.scroll_to_bottom();
         }
     } else {
@@ -503,9 +505,19 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), w
     let name_line = if email.is_empty() { c.sender.clone() } else { format!("{}  <{email}>", c.sender) };
     let time = crate::timefmt::reader_time(c.date_ms, clock.0, clock.1);
     let to_line = if to.is_empty() { time } else { format!("to {to} · {time}") };
+    // A click on an open message's header folds it back to its line.
+    let st_fold = st.clone();
     let mut header = div()
         .id(("reader-from", i))
         .debug_selector(move || format!("reader-from-{i}"))
+        .role(Role::Button)
+        .aria_label(format!("{}, open; collapse", c.sender))
+        .aria_expanded(true)
+        .cursor_pointer()
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            st_fold.borrow_mut().collapse(i);
+            cx.notify();
+        }))
         .w_full()
         .flex()
         .flex_row()

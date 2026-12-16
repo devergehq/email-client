@@ -13,6 +13,8 @@ pub struct AccountIdentity {
     pub account: AccountId,
     /// Short label (`DEV`) and the account colour index (REQ-APP-08).
     pub label: String,
+    /// The account's name in full ("Deverge", D158), as the frames name it.
+    pub name: String,
     pub colour: usize,
     pub primary: String,
     pub display_name: String,

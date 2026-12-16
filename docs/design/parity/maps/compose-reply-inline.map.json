@@ -1,0 +1,47 @@
+{
+ "scene": "reply",
+ "appearance": "dark",
+ "size": [
+  1440,
+  944
+ ],
+ "window": "main",
+ "nodes": {
+  "Inline Reply Editor": {
+   "selector": "composer",
+   "check": "xw"
+  },
+  "Inline Reply Header": {
+   "selector": "compose-inline-line",
+   "check": "xw"
+  },
+  "Inline Reply To": {
+   "selector": "compose-inline-to",
+   "check": "xh"
+  },
+  "Inline Reply Expand": {
+   "selector": "compose-popout-hint",
+   "check": "h"
+  },
+  "Inline Reply Close": {
+   "selector": "compose-close",
+   "check": "r"
+  },
+  "Inline Reply Text": {
+   "selector": "compose-body-text",
+   "check": "xw"
+  },
+  "Inline Send Button": {
+   "selector": "compose-send",
+   "check": "xwh"
+  },
+  "Inline Send Label": {
+   "selector": "compose-send-label",
+   "check": "xh"
+  },
+  "Inline Reply Hints": {
+   "selector": "compose-inline-hints",
+   "check": "h"
+  }
+ }
+}

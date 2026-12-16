@@ -241,6 +241,10 @@ pub struct Banner {
 }
 
 pub struct WindowModel {
+    /// The text caret is in its visible half of a blink; typing and clicks
+    /// show it at once (`caret_epoch` counts those, so a blink waits a beat).
+    pub caret_on: bool,
+    pub caret_epoch: u64,
     pub shared: SharedRef,
     pub kind: WindowKind,
     pub view: View,
@@ -300,6 +304,8 @@ impl WindowModel {
         let (w, h) = kind.default_size();
         let footer = shared.borrow().settings.footer;
         WindowModel {
+            caret_on: true,
+            caret_epoch: 0,
             shared,
             kind,
             view: View::Inbox,
@@ -838,9 +844,10 @@ impl WindowModel {
         }
         match self.focus {
             Pane::Search => Some(&self.search),
-            Pane::Compose => self.compose.as_ref().map(|c| match c.draft.focus {
-                ComposeFocus::Recipients => &c.draft.recipients,
-                _ => &c.draft.body,
+            Pane::Compose => self.compose.as_ref().and_then(|c| match c.draft.focus {
+                ComposeFocus::Recipients => Some(&c.draft.recipients),
+                ComposeFocus::From => None,
+                _ => Some(&c.draft.body),
             }),
             _ => None,
         }
@@ -854,9 +861,10 @@ impl WindowModel {
         }
         match self.focus {
             Pane::Search => Some(&mut self.search),
-            Pane::Compose => self.compose.as_mut().map(|c| match c.draft.focus {
-                ComposeFocus::Recipients => &mut c.draft.recipients,
-                _ => &mut c.draft.body,
+            Pane::Compose => self.compose.as_mut().and_then(|c| match c.draft.focus {
+                ComposeFocus::Recipients => Some(&mut c.draft.recipients),
+                ComposeFocus::From => None,
+                _ => Some(&mut c.draft.body),
             }),
             _ => None,
         }
@@ -906,6 +914,12 @@ impl WindowModel {
     pub fn key(&mut self, stroke: Stroke, now: Instant) -> bool {
         self.chord.expire(now);
         let ctx = self.context();
+        // Tab and Shift-Tab move between the composer's fields, From to the
+        // body (editor behaviour, as ↓ into the quote block: 09 notes).
+        if stroke.key == "tab" && !stroke.cmd && !stroke.ctrl && !stroke.alt && self.focus == Pane::Compose && self.compose.is_some() && matches!(ctx.as_str(), "ComposeText" | "Autocomplete" | "Compose") {
+            self.run_arg("fini.compose.field", Some(if stroke.shift { "previous" } else { "next" }));
+            return true;
+        }
         let outcome = {
             let s = self.shared.borrow();
             self.chord.press(&s.keymap, &ctx, stroke.clone(), now)
@@ -930,6 +944,27 @@ impl WindowModel {
         }
         if s.cmd || s.ctrl {
             return false;
+        }
+        if ctx == "ComposeText" {
+            let field = crate::compose::focused_field(self);
+            match (field, s.key.as_str()) {
+                // The From control opens its list from the keyboard.
+                (Some("from"), "enter" | "space" | "down") => {
+                    self.run("fini.compose.from");
+                    return true;
+                }
+                (Some("from"), _) => return false,
+                // Enter in a recipient field commits what was typed.
+                (Some("to" | "cc" | "bcc"), "enter") => {
+                    self.run_arg("fini.compose.field", Some("commit"));
+                    return true;
+                }
+                (Some("body"), "enter") => {
+                    self.edit(Some("\n"));
+                    return true;
+                }
+                _ => {}
+            }
         }
         if s.key == "down" && ctx == "ComposeText" {
             if let Some(c) = &mut self.compose {
@@ -987,6 +1022,7 @@ impl WindowModel {
             }
             return;
         }
+        let recipient = matches!(crate::compose::focused_field(self), Some("to" | "cc" | "bcc"));
         match self.focus {
             Pane::Search => apply(&mut self.search),
             Pane::Compose => {
@@ -994,7 +1030,18 @@ impl WindowModel {
                     match text {
                         Some(t) => c.draft.type_text(t),
                         None => match c.draft.focus {
+                            ComposeFocus::Recipients if recipient => {
+                                // Backspace with nothing typed takes the last token back off.
+                                match crate::compose::addr::drop_last_token(&c.draft.recipients.text) {
+                                    Some(rest) => {
+                                        c.draft.recipients.clear();
+                                        c.draft.recipients.insert(&rest);
+                                    }
+                                    None => c.draft.recipients.backspace(),
+                                }
+                            }
                             ComposeFocus::Recipients => c.draft.recipients.backspace(),
+                            ComposeFocus::From => {}
                             _ => c.draft.body.backspace(),
                         },
                     }

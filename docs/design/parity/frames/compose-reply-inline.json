@@ -1,0 +1,171 @@
+{
+ "frame": "compose-reply-inline",
+ "pen_id": "HmJgX",
+ "scene": "reply",
+ "appearance": "dark",
+ "window": "main",
+ "size": [
+  1440,
+  944
+ ],
+ "generated_by": "scripts/parity-manifest.py",
+ "nodes": [
+  {
+   "name": "Inline Reply Editor",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor",
+   "role": "region",
+   "bounds": [
+    344,
+    420,
+    976,
+    163
+   ],
+   "selector": "composer",
+   "check": "xw"
+  },
+  {
+   "name": "Inline Reply Header",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Header",
+   "role": "region",
+   "bounds": [
+    360,
+    436,
+    944,
+    15
+   ],
+   "selector": "compose-inline-line",
+   "check": "xw"
+  },
+  {
+   "name": "Inline Reply To",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Header / Inline Reply To",
+   "role": "text",
+   "bounds": [
+    382,
+    436,
+    821,
+    15
+   ],
+   "selector": "compose-inline-to",
+   "check": "xh",
+   "text": {
+    "content": "Reply to Jordan Lee · from patrick@deverge.example",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#A8A8AF"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inline Reply Expand",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Header / Inline Reply Expand",
+   "role": "text",
+   "bounds": [
+    1211,
+    436,
+    73,
+    15
+   ],
+   "selector": "compose-popout-hint",
+   "check": "h",
+   "text": {
+    "content": "⌘⇧O pop out",
+    "size": 11,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inline Reply Close",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Header / Inline Reply Close",
+   "role": "icon",
+   "bounds": [
+    1292,
+    437.5,
+    12,
+    12
+   ],
+   "selector": "compose-close",
+   "check": "r"
+  },
+  {
+   "name": "Inline Reply Text",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Text",
+   "role": "text",
+   "bounds": [
+    360,
+    463,
+    944,
+    22
+   ],
+   "selector": "compose-body-text",
+   "check": "xw",
+   "text": {
+    "content": "Thanks Jordan — countersigned just now. Please send the exec",
+    "size": 14,
+    "weight": 400,
+    "colour_token": "body",
+    "colour": "#E4E4E8"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inline Send Button",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Footer / Inline Send Button",
+   "role": "region",
+   "bounds": [
+    360,
+    540,
+    77,
+    27
+   ],
+   "selector": "compose-send",
+   "check": "xwh"
+  },
+  {
+   "name": "Inline Send Label",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Footer / Inline Send Button / Inline Send Label",
+   "role": "text",
+   "bounds": [
+    372,
+    546,
+    30,
+    15
+   ],
+   "selector": "compose-send-label",
+   "check": "xh",
+   "text": {
+    "content": "Send",
+    "size": 12,
+    "weight": 600,
+    "colour_token": null,
+    "colour": "#FFFFFF"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inline Reply Hints",
+   "path": "Compose — Reply Inline / Body / Reading Pane / Message / Inline Reply Editor / Inline Reply Footer / Inline Reply Hints",
+   "role": "text",
+   "bounds": [
+    449,
+    546,
+    266,
+    15
+   ],
+   "selector": "compose-inline-hints",
+   "check": "h",
+   "text": {
+    "content": "Esc close · ⌘⇧A attach · ⌘⇧⏎ send + done",
+    "size": 11,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  }
+ ]
+}
