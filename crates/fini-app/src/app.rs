@@ -190,6 +190,7 @@ pub fn handle_requests(view: &mut MainView, window: &mut Window, cx: &mut gpui::
             }
             Request::OpenViewer => cx.defer(move |cx| open(cx, |s| WindowModel::new(s, WindowKind::Viewer), Some(me))),
             Request::OpenThread(t) => cx.defer(move |cx| open(cx, move |s| WindowModel::thread_window(s, t), Some(me))),
+            Request::Close if view.platform_closing => {}
             Request::Close => window.remove_window(),
             Request::FocusOrigin => {
                 if let Some(o) = view.origin {

@@ -177,8 +177,22 @@ fn ui_tab_and_shift_tab_cycle_every_field() {
         assert_eq!(focused(&v, &mut c), Some("to"), "a new message starts in To");
         keys(&mut c, "shift-tab");
         assert_eq!(focused(&v, &mut c), Some("from"));
-        let order = ["to", "cc", "bcc", "subject", "body"];
-        for want in order {
+        // Hidden, empty Cc and Bcc are skipped (D163); shown ones join the order.
+        for want in ["to", "subject", "body", "from"] {
+            keys(&mut c, "tab");
+            assert_eq!(focused(&v, &mut c), Some(want), "Tab with Cc and Bcc hidden should reach {want}");
+        }
+        assert!(!drawn(&mut c, "compose-cc") && !drawn(&mut c, "compose-bcc"), "Tab past hidden fields leaves them hidden");
+        keys(&mut c, "cmd-shift-c");
+        type_text(&mut c, "cc@example.com");
+        keys(&mut c, "cmd-shift-b");
+        type_text(&mut c, "bcc@example.com");
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("cc"));
+        keys(&mut c, "shift-tab");
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("from"));
+        for want in ["to", "cc", "bcc", "subject", "body"] {
             keys(&mut c, "tab");
             assert_eq!(focused(&v, &mut c), Some(want), "Tab should reach {want}");
         }
@@ -186,6 +200,22 @@ fn ui_tab_and_shift_tab_cycle_every_field() {
             keys(&mut c, "shift-tab");
             assert_eq!(focused(&v, &mut c), Some(want), "Shift-Tab should reach {want}");
         }
+    });
+}
+
+/// Found by the real-app run (PR #51): a click on the Cc row showed Cc, and
+/// Tab then stopped in Bcc, still drawn as an "add Bcc" hint.
+#[test]
+fn ui_cc_row_click_then_tab_skips_hidden_bcc() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        click(&mut c, "compose-cc-hint");
+        assert_eq!(focused(&v, &mut c), Some("cc"));
+        type_text(&mut c, "cc@example.com");
+        keys(&mut c, "tab");
+        assert_eq!(focused(&v, &mut c), Some("subject"), "Tab from Cc skips the hidden Bcc");
+        assert!(!drawn(&mut c, "compose-bcc"), "Bcc stays hidden");
     });
 }
 
@@ -244,7 +274,7 @@ fn ui_recipients_become_tokens_only_on_commit() {
         type_text(&mut c, "sam@deverge.example");
         keys(&mut c, "tab");
         assert!(drawn(&mut c, "compose-to-token-1"), "Tab commits");
-        assert_eq!(focused(&v, &mut c), Some("cc"));
+        assert_eq!(focused(&v, &mut c), Some("subject"), "Tab skips the hidden Cc and Bcc");
         // Blur (a click elsewhere) commits.
         keys(&mut c, "shift-tab");
         type_text(&mut c, "lee@example.com");
@@ -399,4 +429,50 @@ fn ui_thread_draws_reply_affordance_and_r_hint() {
         click(&mut c, "reply-prompt");
         assert!(inline_open(&v, &mut c), "the Reply to … line opens the reply");
     });
+}
+
+// ------------------------------------------------------------- closing the compose window
+
+/// Esc does not close a compose window (REQ-KEY-26); ⌘W and the window's
+/// close button do, keeping the draft and handing focus back.
+fn close_compose_window(cx: &mut TestAppContext, how: &str) {
+    let (main, v, h) = open_compose(cx);
+    let shared = v.read_with(cx, |v, _| v.model.shared.clone());
+    let mut c = vcx(cx, h);
+    click_at(&mut c, "compose-subject", 140.);
+    type_text(&mut c, "Close test");
+    if how == "cmd-w" {
+        keys(&mut c, "cmd-w");
+    } else {
+        // GPUI's test platform only asks the window; macOS then closes it.
+        assert!(c.simulate_close(), "the close button is allowed to close the window");
+        c.update(|w, _| w.remove_window());
+    }
+    cx.run_until_parked();
+    assert!(compose_windows(cx).is_empty(), "{how} closes the compose window");
+    let eng = fini_app::compose::engine(&shared);
+    let e = eng.borrow();
+    let (id, saved) = e
+        .composers
+        .iter()
+        .find(|(_, c)| c.subject == "Close test")
+        .map(|(id, c)| (*id, c.saved_at_ms.is_some() || c.draft_id.is_some()))
+        .expect("the draft is kept");
+    // The app-wide driver (compose::boot) runs the queued save; a window
+    // closing does not stop it. Here: the save is saved or on its way.
+    let queued = e.jobs.iter().any(|j| matches!(j, fini_app::compose::engine::Job::SaveDraft { composer, .. } if *composer == id));
+    assert!(saved || queued, "{how} saves the draft to the provider");
+    assert!(e.closed.contains(&id), "{how} retires the composer");
+    drop(e);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(main), "{how} hands focus back to the main window");
+}
+
+#[test]
+fn ui_cmd_w_closes_the_compose_window_keeping_the_draft() {
+    real_text(|cx| close_compose_window(cx, "cmd-w"));
+}
+
+#[test]
+fn ui_close_button_closes_the_compose_window_keeping_the_draft() {
+    real_text(|cx| close_compose_window(cx, "close button"));
 }
