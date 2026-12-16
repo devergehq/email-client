@@ -885,7 +885,7 @@ fn fini_menu_services_is_the_system_submenu(cx: &mut TestAppContext) {
     });
 }
 
-// ⌘-hold sidebar hints (D160) ------------------------------------------------
+// ⌘-hold sidebar hints (D161) ------------------------------------------------
 
 /// The main window, active (as the frontmost window is): the hints only
 /// show in the key window.

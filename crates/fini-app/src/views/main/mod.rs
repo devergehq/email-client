@@ -23,7 +23,7 @@ pub struct MainView {
     focus: FocusHandle,
     list_scroll: UniformListScrollHandle,
     drag: Option<(Column, f32, f32)>,
-    /// ⌘-hold shortcut hints (D160): ⌘ is down on its own, the hints are
+    /// ⌘-hold shortcut hints (D161): ⌘ is down on its own, the hints are
     /// showing, and the generation that cancels a pending reveal.
     cmd_held: bool,
     pub cmd_hints: bool,
@@ -32,7 +32,7 @@ pub struct MainView {
 }
 
 /// How long ⌘ must be held alone before the sidebar shows its shortcut
-/// hints (D160): long enough that a ⌘-shortcut never flashes them.
+/// hints (D161): long enough that a ⌘-shortcut never flashes them.
 pub const HINT_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 fn appearance_of(a: WindowAppearance) -> crate::theme::Appearance {
@@ -654,7 +654,7 @@ impl MainView {
                 Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone()),
                 _ => (None, 8.0, label_text.clone()),
             };
-            // ⌘ held: the key that reaches this row, from the live keymap (D160).
+            // ⌘ held: the key that reaches this row, from the live keymap (D161).
             let hint = if self.cmd_hints { sidebar_hint(&self.model.shared.borrow(), account_id.as_ref(), view.as_ref()) } else { None };
             let fg = if selected { h(t, "text.primary") } else { h(t, "text.secondary") };
             // Accounts by id, views by name (the parity manifests' selectors).
@@ -707,7 +707,7 @@ impl MainView {
                 }
                 if !rail {
                     // One line, always: the label never reflows when the count's slot
-                    // shows a hint instead (D160).
+                    // shows a hint instead (D161).
                     row = row.child(div().flex_1().min_w_0().overflow_hidden().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 }).whitespace_nowrap().probe(format!("sidebar-label-{item}"))));
                 }
             }
@@ -732,7 +732,7 @@ impl MainView {
                     );
                 }
                 // One slot at the row's end: the count, or under ⌘ the hint
-                // (D160). The label is flex_1, so nothing else moves.
+                // (D161). The label is flex_1, so nothing else moves.
                 if let Some(k) = hint {
                     let hint_sel = format!("sidebar-hint-{item}");
                     row = row.child(div().debug_selector(move || hint_sel.clone()).child(text(k, h(t, "text.tertiary"), 12.0, 400.0).font_family(mono.family.clone())));
@@ -1970,7 +1970,7 @@ pub fn sidebar_command(v: &View) -> Option<&'static str> {
     })
 }
 
-/// What a sidebar row shows while ⌘ is held (D160): the key that reaches
+/// What a sidebar row shows while ⌘ is held (D161): the key that reaches
 /// it, read from the live keymap, so a rebinding shows at once. `None` for
 /// a row with no Go item of its own (Important, a saved search).
 pub fn sidebar_hint(shared: &model::Shared, account: Option<&fini_core::AccountId>, view: Option<&View>) -> Option<String> {
