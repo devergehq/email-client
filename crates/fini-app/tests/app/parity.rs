@@ -161,7 +161,8 @@ fn run(cx: &mut TestAppContext, frame: &str) {
         };
         for line in found {
             used.push(keys.iter().filter(|(_, _, a)| covers(&line, *a)).map(|(k, _, _)| (*k).clone()).collect::<Vec<_>>());
-            match keys.iter().find(|(_, _, a)| covers(&line, *a)) {
+            // An aspect waiver ("Node | colour") wins over a whole-node one.
+            match keys.iter().filter(|(_, _, a)| a.is_some()).chain(keys.iter().filter(|(_, _, a)| a.is_none())).find(|(_, _, a)| covers(&line, *a)) {
                 Some((_, reason, _)) => waived_hits.push(format!("{line} [waived: {reason}]")),
                 None => failures.push(line),
             }
