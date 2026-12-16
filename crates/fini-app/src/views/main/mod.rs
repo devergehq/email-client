@@ -1202,13 +1202,20 @@ impl MainView {
             .child(div().flex_1())
             .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
             .child(div().debug_selector(move || format!("row-time-{i}")).child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary"))));
-        let mut main = div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).child(line1);
+        // Every line ends in an ellipsis inside the row's padding: min_w_0 and
+        // overflow_hidden all the way down, or a long subject pushes past the
+        // column into the reader (Patrick, 0.1.9).
+        let mut main = div().flex_1().min_w_0().overflow_hidden().flex().flex_col().gap(px(4.)).child(line1);
         if snippet_lines > 0 {
+            // The preview is the density's snippet lines (Settings › Appearance ›
+            // Density: Compact 0, Comfortable 1, Roomy 2), clamped with an ellipsis.
+            let snippet_el = label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
+            let snippet_el = if snippet_lines >= 2 { snippet_el.line_clamp(2) } else { snippet_el.whitespace_nowrap() };
             main = main
-                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().whitespace_nowrap().overflow_hidden().text_ellipsis())
+                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-subject-{i}")))
                 // The snippet stops about two thirds across, as in the inbox
                 // frames, leaving the space under the time empty (D148).
-                .child(label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").max_w(gpui::relative(0.68)).whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-snippet-{i}")));
+                .child(snippet_el.max_w(gpui::relative(0.68)).debug_selector(move || format!("row-snippet-{i}")));
         }
         if !decisions.is_empty() {
             let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
@@ -1248,7 +1255,10 @@ impl MainView {
             .w_full()
             .when(m.view != View::Screener, |d| d.h(px(row_h)))
             .flex_none()
-            .p(px(12.))
+            .overflow_hidden()
+            .px(px(12.))
+            // Compact's 32 pt row holds one 16 pt line: its padding shrinks to fit.
+            .py(px(if snippet_lines > 0 || m.view == View::Screener { 12. } else { ((row_h - 16.) / 2.).clamp(0., 12.) }))
             .flex()
             .gap(px(12.))
             .items_start()

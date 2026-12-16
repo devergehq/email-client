@@ -145,7 +145,12 @@ impl FakeGmail {
             cc: vec![],
             delivered_to: vec![ME.into()],
             subject: Some(m.subject.clone()),
-            snippet: "hello".into(),
+            // Gmail's snippet: the start of the body, as plain text.
+            snippet: {
+                let raw = String::from_utf8_lossy(&m.raw);
+                let body = raw.split_once("\r\n\r\n").map(|(_, b)| b.trim()).filter(|b| !b.is_empty() && !b.contains('<') && !b.contains("--")).unwrap_or("hello");
+                body.chars().take(200).collect()
+            },
             internal_date_ms: m.date,
         }
     }
@@ -429,6 +434,16 @@ impl World {
                 self.gmail(account).deliver(id, (c.short_name(), &email), &format!("{} {id}", c.short_name()), "", None, d)
             }
         }
+    }
+
+    /// An Important message with a given subject and body (the body is the snippet).
+    fn deliver_text(&mut self, account: &str, id: &str, subject: &str, body: &str) {
+        self.next_date += 1000;
+        let d = self.next_date;
+        let email = format!("person-{id}@senders.example");
+        self.hub().triage.lock().unwrap().pipeline.memory.remember(&AccountId::new(account), SenderKey::Address(email.clone()), MailClass::Important);
+        let raw = format!("From: Person {id} <{email}>\r\nTo: {ME}\r\nSubject: {subject}\r\nMessage-ID: <{id}@mock.example>\r\n\r\n{body}\r\n");
+        self.gmail(account).deliver(id, ("Person", &email), subject, "", Some(raw), d)
     }
 
     /// One poll interval passes and the integration ticks.
@@ -1525,6 +1540,63 @@ fn win_one_list_renderer_live_hub_draws_the_designed_list(cx: &mut TestAppContex
             assert!(vcx.debug_bounds("list-footer").is_some(), "{v:?}: designed list");
         } else {
             assert!(vcx.debug_bounds("empty-state").is_some(), "{v:?}: the designed empty card");
+        }
+    }
+    integration::runtime::uninstall();
+}
+
+/// Patrick's 0.1.9 feedback on the live list: the row and its highlight span the whole
+/// list column, and a long subject or snippet ends in an ellipsis inside the row's
+/// padding instead of running on into the reader. At every density: Compact (no
+/// preview), Comfortable (one line) and Roomy (two lines, clamped).
+#[gpui::test]
+fn win_live_rows_span_the_column_and_truncate_inside_their_padding(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    let long = "Quarterly reconciliation of every outstanding invoice, credit note and refund across all three trading entities before the auditors arrive";
+    let body = long.repeat(4);
+    for i in 0..4 {
+        world.deliver_text("dev", &format!("long{i}"), &format!("{long} {i}"), &body);
+    }
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    for density in [fini_app::theme::Density::Comfortable, fini_app::theme::Density::Roomy, fini_app::theme::Density::Compact] {
+        view.update(vcx, |v, cx| {
+            v.model.go(View::Inbox);
+            v.model.cursor = 0;
+            v.model.shared.borrow_mut().settings.density = density;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let lines = view.update(vcx, |v, _| v.model.shared.borrow().theme().metrics().snippet_lines);
+        // The rows' column: the list's rows area, inside the 8 pt inset the frame draws round its cards.
+        let col = vcx.debug_bounds("list-rows").expect("rows column");
+        let inner_left = col.origin.x + px(8.);
+        let inner_right = col.origin.x + col.size.width - px(8.);
+        for i in 0..4 {
+            let r = vcx.debug_bounds(Box::leak(format!("row-{i}").into_boxed_str())).unwrap_or_else(|| panic!("row-{i} drawn"));
+            assert!((r.origin.x - inner_left).abs() < px(0.5), "{density:?} row {i} starts at the column's edge: {r:?} vs {col:?}");
+            assert!((r.origin.x + r.size.width - inner_right).abs() < px(0.5), "{density:?} row {i} spans the column: {r:?} vs {col:?}");
+            let right = r.origin.x + r.size.width - px(12.);
+            let bottom = r.origin.y + r.size.height;
+            if lines == 0 {
+                assert!(vcx.debug_bounds(Box::leak(format!("row-subject-{i}").into_boxed_str())).is_none(), "Compact draws no subject line");
+                continue;
+            }
+            for sel in [format!("row-subject-{i}"), format!("row-snippet-{i}")] {
+                let b = vcx.debug_bounds(Box::leak(sel.clone().into_boxed_str())).unwrap_or_else(|| panic!("{sel} drawn"));
+                assert!(b.origin.x + b.size.width <= right + px(0.5), "{density:?} {sel} runs past the row's padding: {b:?} vs row {r:?}");
+                assert!(b.origin.y + b.size.height <= bottom + px(0.5), "{density:?} {sel} spills below the row: {b:?} vs row {r:?}");
+            }
+            // One subject line; the snippet is the density's lines tall, never more.
+            let subj = vcx.debug_bounds(Box::leak(format!("row-subject-{i}").into_boxed_str())).unwrap();
+            let snip = vcx.debug_bounds(Box::leak(format!("row-snippet-{i}").into_boxed_str())).unwrap();
+            assert!(subj.size.height <= px(16.5), "{density:?} subject wrapped: {subj:?}");
+            assert!(snip.size.height <= px(15. * lines as f32 + 0.5), "{density:?} snippet taller than {lines} lines: {snip:?}");
+            if lines == 2 {
+                assert!(snip.size.height >= px(29.5), "Roomy shows two snippet lines: {snip:?}");
+            }
         }
     }
     integration::runtime::uninstall();
