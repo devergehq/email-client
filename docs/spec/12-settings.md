@@ -16,7 +16,7 @@ Fini adds two things a developer wants:
 ### The window
 
 - Opened by `fini.settings` (`Cmd-,` in 09; Fini › Settings…). It is a single window: opening it again focuses the existing one.
-- 680 pt fixed width, with the height fitted to the pane. A toolbar row holds the ten pane icons with labels. The last pane is remembered.
+- 900 pt fixed width, with the height fitted to the pane (D159; every settings frame is 900 pt). A toolbar row holds the ten pane icons with labels. The last pane is remembered.
 - A search field at the top of the window (focused when Settings opens) filters controls across all panes and highlights matches, as macOS System Settings does.
 - Changes apply immediately and are written to `~/Library/Application Support/Fini/settings.json` (Windows: `%APPDATA%\Fini\settings.json`).
 - A **Restore Defaults** button at the bottom of each pane resets that pane only.
@@ -293,7 +293,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 
 ## Requirements
 
-- **REQ-SET-01** Settings opens with ⌘, as a single 680 pt fixed-width window with ten toolbar panes in this order: General, Accounts, Inbox & Triage, Agents & MCP, Keyboard, Appearance, Signatures & Compose, Notifications, Privacy & Security, Advanced.
+- **REQ-SET-01** Settings opens with ⌘, as a single 900 pt fixed-width window with ten toolbar panes in this order: General, Accounts, Inbox & Triage, Agents & MCP, Keyboard, Appearance, Signatures & Compose, Notifications, Privacy & Security, Advanced.
   Acceptance: Pressing ⌘, twice shows one Settings window whose toolbar lists those ten panes in that order.
 - **REQ-SET-02** Every control applies immediately with no Save button and persists to `settings.json` under the key listed in this file.
   Acceptance: Changing Density to Compact updates open windows within one frame, and `settings.json` contains `"appearance": {"density": "compact"}` within 1 s.

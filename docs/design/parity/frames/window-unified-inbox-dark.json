@@ -61,7 +61,7 @@
     "size": 13,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -95,7 +95,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -132,13 +132,13 @@
    "bounds": [
     20,
     64,
-    38,
+    26,
     18
    ],
    "selector": "sidebar-app-name",
    "check": "xyh",
    "text": {
-    "content": "Riffle",
+    "content": "Fini",
     "size": 15,
     "weight": 700,
     "colour_token": "text",
@@ -151,7 +151,7 @@
    "path": "Window — Unified Inbox — Dark / Body / Sidebar / Brand Row / Inbox Zero Count",
    "role": "text",
    "bounds": [
-    66,
+    54,
     65.5,
     37,
     15
@@ -163,7 +163,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -184,7 +184,7 @@
     "size": 11,
     "weight": 600,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -319,20 +319,20 @@
     12,
     219,
     200,
-    44
+    28
    ],
    "selector": "sidebar-item-notifications",
    "check": "xywh"
   },
   {
    "name": "Notifications Label",
-   "path": "Window — Unified Inbox — Dark / Body / Sidebar / Views Section / Notifications Item / Notifications Label",
+   "path": "Window — Unified Inbox — Dark / Body / Sidebar / Views Section / Notifications Item / Notifications Label Box / Notifications Label",
    "role": "text",
    "bounds": [
     72,
     225,
-    77,
-    32
+    78,
+    16
    ],
    "selector": "sidebar-label-notifications",
    "check": "xyh",
@@ -351,7 +351,7 @@
    "role": "region",
    "bounds": [
     12,
-    265,
+    249,
     200,
     28
    ],
@@ -364,7 +364,7 @@
    "role": "text",
    "bounds": [
     72,
-    271,
+    255,
     114,
     16
    ],
@@ -385,7 +385,7 @@
    "role": "region",
    "bounds": [
     12,
-    295,
+    279,
     200,
     28
    ],
@@ -398,7 +398,7 @@
    "role": "text",
    "bounds": [
     44,
-    301,
+    285,
     112,
     16
    ],
@@ -419,7 +419,7 @@
    "role": "region",
    "bounds": [
     12,
-    325,
+    309,
     200,
     28
    ],
@@ -432,7 +432,7 @@
    "role": "text",
    "bounds": [
     44,
-    331,
+    315,
     130,
     16
    ],
@@ -448,46 +448,12 @@
    "check_text": "size,weight,colour"
   },
   {
-   "name": "Snoozed Item",
-   "path": "Window — Unified Inbox — Dark / Body / Sidebar / Views Section / Snoozed Item",
-   "role": "region",
-   "bounds": [
-    12,
-    355,
-    200,
-    28
-   ],
-   "selector": "sidebar-item-snoozed",
-   "check": "xywh"
-  },
-  {
-   "name": "Snoozed Label",
-   "path": "Window — Unified Inbox — Dark / Body / Sidebar / Views Section / Snoozed Item / Snoozed Label",
-   "role": "text",
-   "bounds": [
-    44,
-    361,
-    130,
-    16
-   ],
-   "selector": "sidebar-label-snoozed",
-   "check": "xyh",
-   "text": {
-    "content": "Snoozed",
-    "size": 13,
-    "weight": 400,
-    "colour_token": "muted",
-    "colour": "#A8A8AF"
-   },
-   "check_text": "size,weight,colour"
-  },
-  {
    "name": "Muted Item",
    "path": "Window — Unified Inbox — Dark / Body / Sidebar / Views Section / Muted Item",
    "role": "region",
    "bounds": [
     12,
-    385,
+    339,
     200,
     28
    ],
@@ -500,7 +466,7 @@
    "role": "text",
    "bounds": [
     44,
-    391,
+    345,
     160,
     16
    ],
@@ -521,7 +487,7 @@
    "role": "text",
    "bounds": [
     12,
-    437,
+    391,
     68,
     13
    ],
@@ -532,7 +498,7 @@
     "size": 11,
     "weight": 600,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -542,7 +508,7 @@
    "role": "region",
    "bounds": [
     12,
-    460,
+    414,
     200,
     30
    ],
@@ -555,7 +521,7 @@
    "role": "text",
    "bounds": [
     45,
-    467,
+    421,
     134,
     16
    ],
@@ -576,7 +542,7 @@
    "role": "region",
    "bounds": [
     12,
-    492,
+    446,
     200,
     30
    ],
@@ -589,7 +555,7 @@
    "role": "text",
    "bounds": [
     38,
-    499,
+    453,
     148,
     16
    ],
@@ -610,7 +576,7 @@
    "role": "region",
    "bounds": [
     12,
-    524,
+    478,
     200,
     30
    ],
@@ -623,7 +589,7 @@
    "role": "text",
    "bounds": [
     38,
-    531,
+    485,
     144,
     16
    ],
@@ -644,7 +610,7 @@
    "role": "region",
    "bounds": [
     12,
-    556,
+    510,
     200,
     30
    ],
@@ -657,7 +623,7 @@
    "role": "text",
    "bounds": [
     38,
-    563,
+    517,
     148,
     16
    ],
@@ -678,7 +644,7 @@
    "role": "text",
    "bounds": [
     12,
-    610,
+    564,
     49,
     13
    ],
@@ -689,7 +655,7 @@
     "size": 11,
     "weight": 600,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -699,7 +665,7 @@
    "role": "region",
    "bounds": [
     12,
-    633,
+    587,
     200,
     113
    ],
@@ -872,7 +838,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -911,33 +877,20 @@
    "check_text": "size,weight,colour"
   },
   {
-   "name": "Row 1",
-   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 1",
-   "role": "region",
-   "bounds": [
-    232,
-    167,
-    584,
-    79
-   ],
-   "selector": "row-0",
-   "check": "xywh"
-  },
-  {
-   "name": "Sender 1",
-   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 1 / Row Main 1 / Row Line 1 / Sender 1",
+   "name": "Critical Band Row[0] / Critical Band Text",
+   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Critical Band / Critical Band Row[0] / Critical Band Text",
    "role": "text",
    "bounds": [
-    266,
-    179,
-    89,
-    16
+    259,
+    123,
+    273,
+    15
    ],
-   "selector": "row-sender-0",
+   "selector": "band-text-0",
    "check": "xyh",
    "text": {
-    "content": "Harbour Legal",
-    "size": 13,
+    "content": "Harbour Legal — Contract to countersign by Fri",
+    "size": 12,
     "weight": 600,
     "colour_token": "text",
     "colour": "#F2F2F4"
@@ -945,65 +898,23 @@
    "check_text": "size,weight,colour"
   },
   {
-   "name": "Time 1",
-   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 1 / Row Main 1 / Row Line 1 / Time 1",
+   "name": "Critical Band Row[1] / Critical Band Text",
+   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Critical Band / Critical Band Row[1] / Critical Band Text",
    "role": "text",
    "bounds": [
-    714,
-    179.5,
-    24,
+    259,
+    144,
+    201,
     15
    ],
-   "selector": "row-time-0",
-   "check": "ryh",
-   "text": {
-    "content": "9:41",
-    "size": 12,
-    "weight": 400,
-    "colour_token": "faint",
-    "colour": "#8E8E95"
-   },
-   "check_text": "size,weight,colour"
-  },
-  {
-   "name": "Subject 1",
-   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 1 / Row Main 1 / Subject 1",
-   "role": "text",
-   "bounds": [
-    266,
-    199,
-    472,
-    16
-   ],
-   "selector": "row-subject-0",
+   "selector": "band-text-1",
    "check": "xyh",
    "text": {
-    "content": "Signed: Services Agreement v3 — countersign by Fri",
-    "size": 13,
-    "weight": 500,
+    "content": "Google — New sign-in on Windows",
+    "size": 12,
+    "weight": 400,
     "colour_token": "text",
     "colour": "#F2F2F4"
-   },
-   "check_text": "size,weight,colour"
-  },
-  {
-   "name": "Snippet 1",
-   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 1 / Row Main 1 / Snippet 1",
-   "role": "text",
-   "bounds": [
-    266,
-    219,
-    472,
-    15
-   ],
-   "selector": "row-snippet-0",
-   "check": "xyh",
-   "text": {
-    "content": "Both parties have signed except Deverge. Please countersign…",
-    "size": 12,
-    "weight": 400,
-    "colour_token": "muted",
-    "colour": "#A8A8AF"
    },
    "check_text": "size,weight,colour"
   },
@@ -1013,11 +924,11 @@
    "role": "region",
    "bounds": [
     232,
-    246,
+    167,
     584,
     79
    ],
-   "selector": "row-1",
+   "selector": "row-2",
    "check": "xywh"
   },
   {
@@ -1026,11 +937,11 @@
    "role": "text",
    "bounds": [
     266,
-    258,
+    179,
     74,
     16
    ],
-   "selector": "row-sender-1",
+   "selector": "row-sender-2",
    "check": "xyh",
    "text": {
     "content": "Sam Okafor",
@@ -1042,16 +953,37 @@
    "check_text": "size,weight,colour"
   },
   {
+   "name": "Time 2",
+   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 2 / Row Main 2 / Row Line 2 / Time 2",
+   "role": "text",
+   "bounds": [
+    780,
+    179.5,
+    24,
+    15
+   ],
+   "selector": "row-time-2",
+   "check": "ryh",
+   "text": {
+    "content": "9:12",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#9E9EA5"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
    "name": "Subject 2",
    "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 2 / Row Main 2 / Subject 2",
    "role": "text",
    "bounds": [
     266,
-    278,
+    199,
     538,
     16
    ],
-   "selector": "row-subject-1",
+   "selector": "row-subject-2",
    "check": "xyh",
    "text": {
     "content": "Re: Sprint 12 scope — one change on payments",
@@ -1063,16 +995,37 @@
    "check_text": "size,weight,colour"
   },
   {
+   "name": "Snippet 2",
+   "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet 2",
+   "role": "text",
+   "bounds": [
+    266,
+    219,
+    538,
+    15
+   ],
+   "selector": "row-snippet-2",
+   "check": "xyh",
+   "text": {
+    "content": "Thanks for the breakdown. Can we move the refund flow into…",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#A8A8AF"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
    "name": "Row 3",
    "path": "Window — Unified Inbox — Dark / Body / Message List / Rows / Row 3",
    "role": "region",
    "bounds": [
     232,
-    325,
+    246,
     584,
     79
    ],
-   "selector": "row-2",
+   "selector": "row-3",
    "check": "xywh"
   },
   {
@@ -1081,11 +1034,11 @@
    "role": "text",
    "bounds": [
     266,
-    337,
+    258,
     59,
     16
    ],
-   "selector": "row-sender-2",
+   "selector": "row-sender-3",
    "check": "xyh",
    "text": {
     "content": "Mia Chen",
@@ -1102,11 +1055,11 @@
    "role": "text",
    "bounds": [
     266,
-    357,
+    278,
     538,
     16
    ],
-   "selector": "row-subject-2",
+   "selector": "row-subject-3",
    "check": "xyh",
    "text": {
     "content": "Dinner Saturday?",
@@ -1123,11 +1076,11 @@
    "role": "text",
    "bounds": [
     266,
-    377,
+    298,
     538,
     15
    ],
-   "selector": "row-snippet-2",
+   "selector": "row-snippet-3",
    "check": "xyh",
    "text": {
     "content": "We could do the new place on Brunswick St, 7pm works for…",
@@ -1168,7 +1121,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -1270,7 +1223,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   },
@@ -1432,7 +1385,7 @@
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#8E8E95"
+    "colour": "#9E9EA5"
    },
    "check_text": "size,weight,colour"
   }

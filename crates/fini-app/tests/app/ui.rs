@@ -810,7 +810,9 @@ fn row_context_menu_follows_the_frame(cx: &mut TestAppContext) {
     let (view, vcx, _shared) = open(cx, fixture::demo());
     vcx.run_until_parked();
     let rows_before = view.read_with(vcx, |v, _| v.model.rows().len());
-    let r = vcx.debug_bounds("row-1").expect("row 1 drawn");
+    // The first list row: band rows are the band card's lines, not rows (P5).
+    let first = view.read_with(vcx, |v, _| v.model.rows().iter().position(|r| !r.critical_band).expect("a list row"));
+    let r = vcx.debug_bounds(Box::leak(format!("row-{first}").into_boxed_str())).expect("first list row drawn");
     let at = r.center();
     vcx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
     vcx.simulate_event(MouseUpEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1 });
@@ -847,7 +849,7 @@ fn row_context_menu_follows_the_frame(cx: &mut TestAppContext) {
     // Reopen and choose Done: the clicked row leaves the list.
     vcx.simulate_event(MouseDownEvent { position: at, button: MouseButton::Right, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
     vcx.run_until_parked();
-    let thread = view.read_with(vcx, |v, _| v.model.rows()[1].thread.clone());
+    let thread = view.read_with(vcx, |v, _| v.model.rows()[first].thread.clone());
     let d = vcx.debug_bounds(Box::leak(format!("row-menu-item-{done}").into_boxed_str())).unwrap();
     vcx.simulate_click(d.center(), Modifiers::default());
     vcx.run_until_parked();

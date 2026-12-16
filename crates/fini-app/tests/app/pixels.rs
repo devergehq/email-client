@@ -44,7 +44,7 @@ fn render(frame: &str, scene: &str, dark: bool, window: &str, w: f32, h: f32) ->
             shared.borrow().settings.save(&dir).unwrap();
             cx.update(|cx| fini_app::views::settings::init_in(cx, dir.clone(), dir.join("keymap.json")));
             // At the frame's size, as the structural test lays it out: the
-            // app's own window is a fixed 680 pt wide (waiver P6).
+            // app's window is 900 pt wide too (P6, D159).
             cx.open_window(size(px(w), px(h)), |window, cx| cx.new(|cx| fini_app::views::settings::SettingsView::new(window, cx))).unwrap().into()
         }
         _ => {

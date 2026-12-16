@@ -13,6 +13,7 @@ const frames = {
 for (const [slug, id] of Object.entries(frames)) {
   const rows = [];
   const paths = new Map();
+  const hid = new Set();
   Get(id, (n, c) => {
     let x = 0, y = 0, k = c;
     while (k && k.depth > 0) { x += k.bounds.x; y += k.bounds.y; k = k.parentCtx; }
@@ -22,7 +23,7 @@ for (const [slug, id] of Object.entries(frames)) {
     const p = pp ? pp + " / " + nm : nm;
     paths.set(c, p);
     const r = { path: p, name: n.name, type: n.type, depth: c.depth, x: +x.toFixed(1), y: +y.toFixed(1), w: +c.bounds.width.toFixed(1), h: +c.bounds.height.toFixed(1) };
-    if (n.enabled === false || n.visible === false) r.hidden = true;
+    if (n.enabled === false || n.visible === false || (c.parentCtx && hid.has(c.parentCtx))) { r.hidden = true; hid.add(c); }
     if (n.type === "text") { r.fontSize = n.fontSize; r.fontWeight = n.fontWeight || "normal"; r.fill = n.fill; r.fontFamily = n.fontFamily; r.content = (n.content || "").slice(0, 60); }
     else if (n.fill && typeof n.fill === "string") r.fill = n.fill;
     rows.push(r);
@@ -30,3 +31,5 @@ for (const [slug, id] of Object.entries(frames)) {
   Print("@@FRAME " + slug + " " + id + " " + rows.length);
   Print(JSON.stringify(rows));
 }
+Print("@@VARIABLES");
+Print(JSON.stringify(GetVariables()));

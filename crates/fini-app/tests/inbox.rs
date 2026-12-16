@@ -528,7 +528,13 @@ fn integration_tri_02_usr_02_mock_gmail_through_sync_rules_triage_into_the_inbox
     assert_eq!(shown, ["ACME", "DEV", "ME"].into_iter().map(String::from).collect(), "{rows:?}");
     // Every row: a colour marker and the short name matching Settings › Accounts.
     for l in &rows {
+        // Critical mail is in the band only (P5): its line is the band card's,
+        // with the account dot and no list row.
         if let Line::Row(r) = l {
+            if r.critical {
+                assert!(vcx.debug_bounds(Box::leak(format!("band-row-{}", r.index).into_boxed_str())).is_some(), "band line drawn for row {}", r.index);
+                continue;
+            }
             let reg = ws.iter().find(|(id, _, _)| *id == r.account).expect("account in registry");
             assert_eq!(r.account_short, reg.1, "short name");
             assert_eq!(r.account_color, reg.2, "colour");
@@ -737,7 +743,7 @@ fn usr_03_critical_among_300_is_in_the_top_band_and_survives_restart(cx: &mut Te
     assert_eq!(ls[0], Line::BandHeader { count: 1 });
     assert!(matches!(&ls[1], Line::Row(r) if r.thread.as_str() == "th-crit" && r.critical));
     let list = vcx.debug_bounds("list").unwrap();
-    let row = vcx.debug_bounds("row-0").expect("critical row drawn");
+    let row = vcx.debug_bounds("band-row-0").expect("critical band line drawn");
     assert!(row.origin.y + row.size.height <= list.origin.y + list.size.height, "visible without scrolling");
 
     // Restart: a new integration over the same Gmail account.
@@ -1030,7 +1036,8 @@ fn tri_04_critical_band_on_every_inbox_view_not_in_starred_or_search(cx: &mut Te
             assert_eq!(ls[0], Line::BandHeader { count: 1 }, "{v:?} {filter:?}");
             assert!(matches!(&ls[1], Line::Row(r) if r.thread.as_str() == "th-crit"), "{v:?}");
             let band = vcx.debug_bounds("critical-band").expect("band drawn");
-            let row = vcx.debug_bounds("row-0").expect("critical row drawn");
+            let row = vcx.debug_bounds("band-row-0").expect("critical band line drawn");
+            assert!(vcx.debug_bounds("row-0").is_none(), "{v:?}: in the band only, no list row (P5)");
             let list = vcx.debug_bounds("list").unwrap();
             assert!(band.origin.y >= list.origin.y && row.origin.y + row.size.height <= list.origin.y + list.size.height, "{v:?}");
         }

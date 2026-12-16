@@ -19,7 +19,7 @@ frames/<frame>.png ────────────────────�
 ## Adding a frame
 
 1. **Export the reference PNG.** Use pencil's `Export` at 1x into `docs/design/frames/<slug>.png`, and add a line to `frames/INDEX.md`.
-2. **Dump the node tree.** Add `"<slug>": "<pen node id>"` to `scripts/parity-dump.js`. Run the script with the pencil MCP `execute` tool on the .pen file and save its printed output to a file. Then run `python3 scripts/parity-manifest.py --import <file>`, which writes `docs/design/tree/<slug>.nodes.json`. Read the .pen only through pencil, because it is encrypted.
+2. **Dump the node tree.** Add `"<slug>": "<pen node id>"` to `scripts/parity-dump.js`. Run the script with the pencil MCP `execute` tool on the .pen file and save its printed output to a file. Then run `python3 scripts/parity-manifest.py --import <file>`, which writes `docs/design/tree/<slug>.nodes.json` for every gated frame and refreshes `tree/variables.json` (the design's tokens). A hidden node and everything inside it count as not drawn. Read the .pen only through pencil, because it is encrypted.
 3. **Write the map** `docs/design/parity/maps/<slug>.map.json`:
    ```json
    {
