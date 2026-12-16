@@ -1,23 +1,22 @@
 //! Inbox and triage views (TRI) over fini_triage::Triage.
-//! Logic without GPUI lives here; drawing lives in `crate::views::inbox`.
+//! Logic without GPUI lives here. The list is drawn by the one list renderer,
+//! `MainView::list` / `MainView::row` (crate::views::main), live or not.
 //! Owned by the inbox area worker: the shell does not edit this module.
 //!
 //! When the integration is running (`crate::integration::hub()` is set and
 //! has accounts), this area owns the triage loop: triage commands go to
 //! `fini_triage::Triage` (optimistic, queued to sync's outbox, undoable),
 //! the result is mirrored into the shell's mailbox in the same call
-//! (REQ-USR-08), and the list is drawn from it. Without the integration the
+//! (REQ-USR-08), and the designed list is drawn from it. Without the integration the
 //! shell's own handling runs unchanged.
 
 pub mod present;
 
-use crate::areas::{Area, Slot};
+use crate::areas::Area;
 use crate::integration::engine::{key_for, Cmd, Hub};
 use crate::integration::mirror::mirror;
 use crate::state::mailbox::View;
 use crate::views::main::model::WindowModel;
-use crate::views::main::MainView;
-use gpui::{AnyElement, Context};
 use fini_core::class::MailClass;
 use fini_core::triage::TriageAction;
 use fini_triage::{MessageKey, ThreadKey, Triage};
@@ -184,12 +183,5 @@ impl Area for InboxArea {
         }
         run_triage(&hub, w, cmd, arg).unwrap_or(false)
     }
-
-    fn render(&self, slot: Slot, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
-        if slot != Slot::List || w.thread.is_some() {
-            return None;
-        }
-        live_hub()?;
-        Some(crate::views::inbox::list(w, cx))
-    }
 }
+

@@ -1,7 +1,8 @@
 //! What the inbox list shows, as plain data (no GPUI): the Critical band
 //! header, the collapsed "No critical mail" line, and each row's account
-//! marker, sender, subject and class. `crate::views::inbox` draws exactly
-//! these lines, so tests check the presentation without pixels.
+//! marker, sender, subject and class. `MainView::list` draws the same
+//! lines (the band as its card, or the No critical mail line, then the
+//! rows), so tests check the presentation without pixels.
 
 use crate::state::mailbox::{Mailbox, View};
 use crate::views::main::model::WindowModel;

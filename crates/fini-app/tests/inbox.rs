@@ -1471,3 +1471,61 @@ fn tri_31_rows_keep_full_height_below_no_critical_line(cx: &mut TestAppContext) 
     }
     integration::runtime::uninstall();
 }
+
+/// One list renderer: with a live hub the list is the designed one (D133), not a plain
+/// list of its own. Every live view shows the Important / Other tabs where the design
+/// has them, and each row its time, star and account dot; the cursor row its done hint.
+#[gpui::test]
+fn win_one_list_renderer_live_hub_draws_the_designed_list(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV"), ("me", "ME")]);
+    for i in 0..6 {
+        world.deliver(if i % 2 == 0 { "dev" } else { "me" }, &format!("m{i}"), MailClass::Important);
+    }
+    world.deliver("dev", "n0", MailClass::Notification);
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, cx| {
+        v.model.go(View::Inbox);
+        v.model.cursor = 0;
+        v.model.run("fini.star");
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    // The tabs over the list, with live counts.
+    for k in ["list-header", "list-tab-0", "list-tab-1", "list-footer"] {
+        assert!(vcx.debug_bounds(k).is_some(), "{k} drawn over a live list");
+    }
+    let (important, other, starred) = view.update(vcx, |v, _| {
+        let s = v.model.shared.borrow();
+        let first = v.model.rows()[0].thread.clone();
+        (s.mailbox.count(&View::Important, &[]), s.mailbox.count(&View::Other, &[]), s.mailbox.is_starred(&first))
+    });
+    assert_eq!((important, other), (6, 1));
+    assert!(starred, "the mirror carries the star");
+    // Each row: the time label and the account dot; the starred row its star.
+    for i in 0..4 {
+        for sel in [format!("row-{i}"), format!("row-time-{i}"), format!("row-dot-{i}")] {
+            assert!(vcx.debug_bounds(Box::leak(sel.clone().into_boxed_str())).is_some(), "{sel} drawn");
+        }
+    }
+    let time = vcx.debug_bounds("row-time-0").unwrap();
+    assert!(time.size.width > px(0.), "the time label has text: {time:?}");
+    // Every inbox view is drawn by the same renderer.
+    for v in [View::Important, View::Other, View::Notifications, View::Marketing, View::Starred, View::Search("hello".into())] {
+        view.update(vcx, |m, cx| {
+            m.model.go(v.clone());
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let rows = view.update(vcx, |m, _| m.model.rows().len());
+        if rows > 0 {
+            assert!(vcx.debug_bounds("row-time-0").is_some(), "{v:?}: designed row");
+            assert!(vcx.debug_bounds("list-footer").is_some(), "{v:?}: designed list");
+        } else {
+            assert!(vcx.debug_bounds("empty-state").is_some(), "{v:?}: the designed empty card");
+        }
+    }
+    integration::runtime::uninstall();
+}
