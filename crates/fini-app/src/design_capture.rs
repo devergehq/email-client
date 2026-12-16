@@ -149,6 +149,13 @@ fn scene_mail(scene: &str, v: &mut Vec<Letter>, m: &mut OfflineMail) {
     use MailClass::*;
     let plain = |l: &mut Letter, body: &str| l.body = body.into();
     match scene {
+        "html-mail" | "html-reading" => {
+            // The newsletter, delivered as Gmail would hold it: its own raw
+            // source, its own row, classed Important so it is in the list.
+            let mut l = letter("deverge", "t-digest", ("Network Digest", "digest@network.example"), "You have 1 new invitation", 0, Important, m);
+            l.raw = Some(html_newsletter_raw());
+            v.push(l);
+        }
         "reading" | "reply" => {
             let earlier: &[(u8, &str, &str, &str, i64)] = &[
                 (1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", 5491),
@@ -275,6 +282,14 @@ pub fn harbour_raw() -> Vec<u8> {
     }
     raw.extend_from_slice(b"\r\n--b1--\r\n");
     raw
+}
+
+/// The `html-mail` scenes' body: a synthetic designed newsletter (a centred
+/// 600 px table on a tinted page, taller than the window, with buttons and a
+/// remote logo), delivered as Harbour Legal's message through the offline
+/// provider, for capturing how the reader draws HTML mail.
+pub fn html_newsletter_raw() -> Vec<u8> {
+    include_bytes!("../fixtures/html-newsletter.eml").to_vec()
 }
 
 /// Open the metadata panel in every reader, as the frame draws it.
@@ -512,12 +527,18 @@ pub fn scene_model(shared: SharedRef, scene: &str) -> WindowModel {
         "raw" => crate::state::mailbox::View::Inbox,
         _ => crate::state::mailbox::View::Important,
     };
-    if matches!(scene, "reading" | "reply") {
-        // Reader Off (stacked) with Harbour Legal open full width.
+    // The thread the scene opens: the newsletter in the html-mail scenes,
+    // else Harbour Legal.
+    let open = if matches!(scene, "html-mail" | "html-reading") { "t-digest" } else { "t-harbour" };
+    if matches!(scene, "reading" | "reply" | "html-reading") {
+        // Reader Off (stacked) with the thread open full width.
         model.layout.reader = crate::state::layout::ReaderPosition::Off;
-        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
+        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == open).unwrap_or(0);
         model.stacked_open = true;
         model.focus = crate::views::main::model::Pane::Reader;
+    }
+    if scene == "html-mail" {
+        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == open).unwrap_or(0);
     }
     if scene == "search" {
         search_results(&mut model);
@@ -552,8 +573,10 @@ pub fn scene_model(shared: SharedRef, scene: &str) -> WindowModel {
 /// view. Returns whether the scene shows the raw view.
 pub fn prepare_reader(scene: &str) -> bool {
     let raw = scene == "raw";
-    crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
-    raw
+    // The html-mail scenes show the body with no metadata panel over it.
+    let html = matches!(scene, "html-mail" | "html-reading");
+    crate::reader::configure(|s| if raw { s.raw_on_open = true } else if !html { s.metadata_on_open = true });
+    raw || html
 }
 
 /// Once sync has brought in all `letters` messages and the mirror has run,
@@ -627,10 +650,11 @@ fn open_scene(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         return capture_after(cx, req, false);
     }
     let model = scene_model(shared, &req.scene);
-    let raw = prepare_reader(&req.scene);
+    // No metadata panel for the raw and html-mail scenes.
+    let no_panel = prepare_reader(&req.scene);
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
-    capture_after(cx, req, !raw);
+    capture_after(cx, req, !no_panel);
 }
 
 /// Wait for the window to paint, capture it, then quit.

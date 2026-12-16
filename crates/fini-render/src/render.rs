@@ -77,6 +77,19 @@ pub trait RenderedBody: Send {
     fn paint(&mut self, y: f32, h: f32) -> Result<Bitmap, RenderError>;
     /// The link under a logical point, if any: its href and visible text.
     fn link_at(&mut self, x: f32, y: f32) -> Option<LinkHit>;
+    /// Lay the body out again at a new width in logical px, in place: no
+    /// resource is asked for again. False if this body cannot, and the caller
+    /// must render it afresh.
+    fn resize(&mut self, _width: u32) -> bool {
+        false
+    }
+    /// The width in logical px the body is laid out at: the requested width,
+    /// or wider when the email's own content is wider than that (a fixed
+    /// 600 px table in a narrower column). The view then draws it shrunk to
+    /// fit, as Apple Mail does, instead of clipping its right side.
+    fn layout_width(&self) -> Option<u32> {
+        None
+    }
     /// Body text in document order (accessibility, REQ-RDR-28).
     fn text(&mut self) -> String;
 }
@@ -94,24 +107,26 @@ enum Cmd {
     Paint(f32, f32, mpsc::Sender<Result<Bitmap, RenderError>>),
     Link(f32, f32, mpsc::Sender<Option<LinkHit>>),
     Text(mpsc::Sender<String>),
+    Resize(u32, mpsc::Sender<(f32, u32)>),
 }
 
 /// A message open in Blitz, owned by its render thread.
 pub struct RenderSession {
     tx: mpsc::Sender<Cmd>,
     height: f32,
+    layout_width: u32,
 }
 
 impl HtmlEngine for BlitzEngine {
     fn render(&self, req: RenderRequest, deadline: Duration) -> Result<Box<dyn RenderedBody>, RenderError> {
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<f32, RenderError>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(f32, u32), RenderError>>();
         let (tx, rx) = mpsc::channel::<Cmd>();
         std::thread::Builder::new()
             .name("fini-render".into())
             .spawn(move || run(req, ready_tx, rx))
             .map_err(|e| RenderError::Failed(e.to_string()))?;
         match ready_rx.recv_timeout(deadline) {
-            Ok(Ok(height)) => Ok(Box::new(RenderSession { tx, height })),
+            Ok(Ok((height, layout_width))) => Ok(Box::new(RenderSession { tx, height, layout_width })),
             Ok(Err(e)) => Err(e),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(RenderError::TimedOut),
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(RenderError::Failed("render thread ended".into())),
@@ -132,21 +147,83 @@ fn document_html(req: &RenderRequest) -> String {
     s
 }
 
-fn run(req: RenderRequest, ready: mpsc::Sender<Result<f32, RenderError>>, rx: mpsc::Receiver<Cmd>) {
+fn viewport(width: u32, scale: f32, scheme: Scheme) -> Viewport {
+    Viewport::new(
+        (width as f32 * scale) as u32,
+        (600.0 * scale) as u32,
+        scale,
+        match scheme {
+            Scheme::Light => ColorScheme::Light,
+            Scheme::Dark => ColorScheme::Dark,
+        },
+    )
+}
+
+/// The laid-out content's right and bottom edges in logical px: the root's
+/// box, or further where an element overflows it (a fixed-width table in a
+/// narrower column, or content past an `html{height:100%}` root, which the
+/// root's own overflow rect does not report for nested tables). Blitz lays
+/// out in CSS px (the viewport's scale applies only when painting), so this
+/// is never divided by the scale.
+fn content_extent(doc: &blitz_dom::BaseDocument) -> (f32, f32) {
+    let root = doc.root_element();
+    let (mut right, mut bottom) = (root.final_layout().size.width, root.final_layout().size.height);
+    // The content's left inset (the body margin), mirrored on the right, so
+    // a page laid out at this width keeps its margins and a `width:100%`
+    // wrapper is as wide as the fixed table inside it.
+    let mut left = f32::MAX;
+    let mut stack = vec![root.id];
+    while let Some(id) = stack.pop() {
+        let Some(n) = doc.get_node(id) else { continue };
+        if n.is_element() {
+            let size = n.final_layout().size;
+            if size.width > 0.0 && size.height > 0.0 {
+                let p = n.absolute_position(0.0, 0.0);
+                if id != root.id {
+                    left = left.min(p.x.max(0.0));
+                }
+                right = right.max(p.x + size.width);
+                bottom = bottom.max(p.y + size.height);
+            }
+        }
+        stack.extend(n.children.iter().copied());
+    }
+    let inset = if left == f32::MAX { 0.0 } else { left };
+    let content_right = if right > root.final_layout().size.width { right + inset } else { right };
+    (content_right.max(0.0), bottom.max(0.0))
+}
+
+/// The laid-out content height in logical px: the card is never cut short.
+fn content_height(doc: &blitz_dom::BaseDocument) -> f32 {
+    content_extent(doc).1
+}
+
+/// The widest an overflowing email is laid out before it is shrunk to fit.
+pub const MAX_LAYOUT_WIDTH: u32 = 1200;
+
+/// Lay the document out at `width`; if its content overflows that (a fixed
+/// width table in a narrow column), lay it out again at the content's own
+/// width, up to [`MAX_LAYOUT_WIDTH`]. Returns the width used.
+fn fit(doc: &mut blitz_dom::BaseDocument, width: u32, scale: f32, scheme: Scheme) -> u32 {
+    doc.set_viewport(viewport(width, scale, scheme));
+    doc.resolve_at_time_origin();
+    let content = content_extent(doc).0.ceil() as u32;
+    if content > width && width < MAX_LAYOUT_WIDTH {
+        let w = content.min(MAX_LAYOUT_WIDTH);
+        doc.set_viewport(viewport(w, scale, scheme));
+        doc.resolve_at_time_origin();
+        return w;
+    }
+    width
+}
+
+fn run(req: RenderRequest, ready: mpsc::Sender<Result<(f32, u32), RenderError>>, rx: mpsc::Receiver<Cmd>) {
     let scale = req.scale;
     let width = req.width;
     let html = document_html(&req);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let cfg = DocumentConfig {
-            viewport: Some(Viewport::new(
-                (width as f32 * scale) as u32,
-                (600.0 * scale) as u32,
-                scale,
-                match req.scheme {
-                    Scheme::Light => ColorScheme::Light,
-                    Scheme::Dark => ColorScheme::Dark,
-                },
-            )),
+            viewport: Some(viewport(width, scale, req.scheme)),
             net_provider: Some(req.net.clone()),
             ..Default::default()
         };
@@ -163,8 +240,8 @@ fn run(req: RenderRequest, ready: mpsc::Sender<Result<f32, RenderError>>, rx: mp
             return;
         }
     };
-    let height = doc.root_element().final_layout().size.height / scale;
-    if ready.send(Ok(height)).is_err() {
+    let mut width = fit(&mut doc, width, scale, req.scheme);
+    if ready.send(Ok((content_height(&doc), width))).is_err() {
         return;
     }
     while let Ok(cmd) = rx.recv() {
@@ -186,7 +263,8 @@ fn run(req: RenderRequest, ready: mpsc::Sender<Result<f32, RenderError>>, rx: mp
             }
             Cmd::Link(x, y, reply) => {
                 let mut found = None;
-                if let Some(hit) = doc.hit(x * scale, y * scale) {
+                // Hit-testing is in CSS px, the same logical px the view draws in.
+                if let Some(hit) = doc.hit(x, y) {
                     let mut id = Some(hit.node_id);
                     while let Some(n) = id.and_then(|i| doc.get_node(i)) {
                         if n.data.is_element_with_tag_name(&local_name!("a")) {
@@ -202,6 +280,10 @@ fn run(req: RenderRequest, ready: mpsc::Sender<Result<f32, RenderError>>, rx: mp
                 }
                 let _ = reply.send(found);
             }
+            Cmd::Resize(w, reply) => {
+                width = fit(&mut doc, w, scale, req.scheme);
+                let _ = reply.send((content_height(&doc), width));
+            }
             Cmd::Text(reply) => {
                 let mut out = String::new();
                 text_in_order(&doc, doc.root_element().id, &mut out);
@@ -216,6 +298,10 @@ impl RenderedBody for RenderSession {
         self.height
     }
 
+    fn layout_width(&self) -> Option<u32> {
+        Some(self.layout_width)
+    }
+
     fn paint(&mut self, y: f32, h: f32) -> Result<Bitmap, RenderError> {
         let (tx, rx) = mpsc::channel();
         self.tx.send(Cmd::Paint(y, h, tx)).map_err(|_| RenderError::Failed("render thread gone".into()))?;
@@ -226,6 +312,21 @@ impl RenderedBody for RenderSession {
         let (tx, rx) = mpsc::channel();
         self.tx.send(Cmd::Link(x, y, tx)).ok()?;
         rx.recv().ok()?
+    }
+
+    fn resize(&mut self, width: u32) -> bool {
+        let (tx, rx) = mpsc::channel();
+        if self.tx.send(Cmd::Resize(width, tx)).is_err() {
+            return false;
+        }
+        match rx.recv() {
+            Ok((h, w)) => {
+                self.height = h;
+                self.layout_width = w;
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     fn text(&mut self) -> String {
