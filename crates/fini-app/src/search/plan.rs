@@ -1,6 +1,6 @@
 //! What each account is asked (07 "The documented rewrites"):
 //! 1. `account:` and `agent:` are removed (routing; a local id filter);
-//! 2. `class:` becomes `label:fini-class-*` on "On this account" accounts,
+//! 2. `class:` becomes `{label:fini-<class> label:fini-class-<class>}` on "On this account" accounts,
 //!    and a local filter on "Local only" accounts;
 //! 3. Gmail `from:me` becomes `from:(me OR <alias> …)`;
 //!
@@ -60,14 +60,32 @@ pub fn class_of(v: &str) -> Option<MailClass> {
     }
 }
 
-/// The Gmail label search name of a class (REQ-TRI-14's `fini/class/*`).
+/// The Gmail label search name of a class (REQ-TRI-14's `Fini/<class>` label;
+/// Gmail searches a nested label with `/` and spaces as `-`, lower-cased).
 pub fn class_label(c: MailClass) -> &'static str {
+    match c {
+        MailClass::Critical => "fini-critical",
+        MailClass::Important => "fini-important",
+        MailClass::Notification => "fini-notification",
+        MailClass::Marketing => "fini-marketing",
+    }
+}
+
+/// The search name of the class's label up to 0.1.5 (`fini/class/critical`),
+/// which an account holds until its labels are renamed (fini-gmail).
+pub fn legacy_class_label(c: MailClass) -> &'static str {
     match c {
         MailClass::Critical => "fini-class-critical",
         MailClass::Important => "fini-class-important",
         MailClass::Notification => "fini-class-notification",
         MailClass::Marketing => "fini-class-marketing",
     }
+}
+
+/// `class:<c>` as Gmail search: either name of the class label, so mail is found
+/// before and after the account's labels are renamed.
+fn class_search(c: MailClass) -> Node {
+    Node::Or(vec![Node::word(Some("label"), class_label(c)), Node::word(Some("label"), legacy_class_label(c))], OrStyle::Braces)
 }
 
 fn is_op(t: &Term, op: &str) -> bool {
@@ -103,7 +121,7 @@ pub fn plan(query: &Node, accounts: &[SearchAccount]) -> Plan {
             (Some(n), StateStorage::OnAccount) => Some(map_terms(n, &|t| {
                 if is_op(t, "class") {
                     let c = value_text(t).and_then(|v| class_of(&v))?;
-                    Some(Node::word(Some("label"), class_label(c)))
+                    Some(class_search(c))
                 } else {
                     None
                 }

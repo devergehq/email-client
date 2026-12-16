@@ -41,7 +41,7 @@ impl Topic {
             Topic::Phone => &[
                 "Fini has no phone app. Use the Gmail app on your iPhone or Android phone as its mobile companion.",
                 "Pair them by signing in to the Gmail app with the same Google accounts you added to Fini. There is nothing to link or scan: both read the same mailbox.",
-                "Fini keeps triage in Gmail labels, so they stay in step. Mail you mark Done on the phone leaves Fini's inbox, stars and read state match, and Fini's classes show as fini/ labels in the Gmail app.",
+                "Fini keeps triage in Gmail labels, so they stay in step. Mail you mark Done on the phone leaves Fini's inbox, stars and read state match, and Fini's classes show under the Fini label in the Gmail app.",
                 "Notifications: set them in the Gmail app for the phone. On the Mac, Fini notifies for Critical and Important mail by default.",
             ],
         }

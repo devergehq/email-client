@@ -300,7 +300,7 @@ fn set_09_done_action_changes_the_label_operation() {
     let mut s = s;
     s.set("inbox.done_action", json!("label")).unwrap();
     let plan = s.done_plan(std::slice::from_ref(&m));
-    assert_eq!(plan[0].add.iter().map(Label::name).collect::<Vec<_>>(), ["fini/done"]);
+    assert_eq!(plan[0].add.iter().map(Label::name).collect::<Vec<_>>(), ["Fini/Done"]);
     assert!(!plan[0].remove.contains(&Label::Inbox));
     let mut labels = m.labels.clone();
     plan[0].apply(&mut labels);

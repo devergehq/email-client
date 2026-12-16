@@ -161,6 +161,9 @@ pub struct NewLabel {
     pub label_list_visibility: Option<String>,
 }
 
+/// The body of `labels.patch`: the new name, and visibility only when it changes.
+pub type LabelPatch = NewLabel;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ListLabelsResponse {
     #[serde(default)]

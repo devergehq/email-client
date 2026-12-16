@@ -164,7 +164,7 @@ pub fn classified_as(message: &fini_core::ids::MessageId, shell_class: Option<fi
             }
         }
     }
-    shell_class.map(|c| format!("Classified as {} · label fini/class/{}", c.short_name(), c.short_name().to_lowercase()))
+    shell_class.map(|c| format!("Classified as {} · label {}", c.short_name(), c.label_name()))
 }
 
 /// The raw view's two modes, for the toggle's label.

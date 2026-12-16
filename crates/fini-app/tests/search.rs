@@ -210,7 +210,7 @@ async fn src_03_q_is_reserialised_with_only_the_documented_rewrites() {
     let e = engine(&[&me], Arc::new(NoLocal));
     serve(&me.mock, &[vec![]]);
     run(&e, "from:me class:critical").await;
-    assert_eq!(qs(&me.mock), vec!["from:(me OR pat@alias.example) label:fini-class-critical"]);
+    assert_eq!(qs(&me.mock), vec!["from:(me OR pat@alias.example) {label:fini-critical label:fini-class-critical}"]);
 
     // Otherwise identical to what was typed.
     for typed in [
@@ -234,7 +234,7 @@ async fn src_04_account_agent_and_class_are_never_sent_as_typed() {
     serve(&mine.mock, &[vec![("t1".into(), 5, "critical one".into())]]);
     let e = engine(&[&mine], Arc::new(NoLocal));
     let m = run(&e, "class:critical").await;
-    assert_eq!(qs(&mine.mock), vec!["label:fini-class-critical"]);
+    assert_eq!(qs(&mine.mock), vec!["{label:fini-critical label:fini-class-critical}"]);
     assert_eq!(m.shown().len(), 1);
 
     // agent:bob alone: no q, only messages.get for bob's audit entries.

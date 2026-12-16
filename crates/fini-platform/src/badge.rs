@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::{PlatformServices, Result};
 
-/// The four classes of 03 (`fini/class/*`).
+/// The four classes of 03 (`Fini/<class>` labels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MailClass {
     Critical,

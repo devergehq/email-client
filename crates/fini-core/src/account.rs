@@ -75,7 +75,7 @@ pub enum DataOwnerClass {
     Client,
 }
 
-/// Where Fini's own state (`fini/*` labels, `fini/state`) lives
+/// Where Fini's own state (`Fini/*` labels, the `fini/state` record) lives
 /// (03 REQ-TRI-47).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StateStorage {
