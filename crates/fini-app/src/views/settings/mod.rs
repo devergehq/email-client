@@ -1,4 +1,4 @@
-//! The Settings window (12): one 680 pt window with ten toolbar panes, a
+//! The Settings window (12): one 900 pt window with ten toolbar panes, a
 //! search field, controls that apply at once, and Restore Defaults per pane.
 //! Logic lives in `crate::settings`; this module only draws and routes clicks.
 //!
@@ -30,9 +30,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// REQ-SET-01: the window is 680 pt wide, fixed.
-pub const WIDTH: f32 = 680.0;
-const TOOLBAR_H: f32 = 86.0;
+/// REQ-SET-01: the window is 900 pt wide, fixed, as every settings frame
+/// draws it (P6, 2026-12-16).
+pub const WIDTH: f32 = 900.0;
+const TOOLBAR_H: f32 = 85.0;
+/// The settings-accounts frame's height, and the account chooser under it.
+const ACCOUNTS_H: f32 = 647.0 + 56.0;
 const ROW_H: f32 = 37.0;
 const FOOTER_H: f32 = 44.0;
 
@@ -103,6 +106,95 @@ fn popup_button(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedS
         .cursor_pointer()
         .child(div().text_size(px(12.5)).text_color(t.hsla("text.primary")).child(label))
         .child(crate::icons::icon("chevrons-up-down", 11.0, t.hsla("text.secondary")))
+}
+
+/// The settings-accounts frame's Control Box: raised, hairline, 6 pt corners,
+/// 4 × 10 pt padding, 12/15 text: 23 pt tall.
+fn control_box(t: &Theme, value: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .h(px(23.))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(6.))
+        .bg(t.hsla("bg.raised"))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .child(div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla("text.primary")).whitespace_nowrap().child(value.into()))
+}
+
+/// A pop-up drawn as a Control Box with the frame's chevron.
+fn acct_popup(t: &Theme, id: &'static str, value: &str) -> gpui::Stateful<gpui::Div> {
+    control_box(t, value.to_string())
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .role(Role::ComboBox)
+        .aria_label(SharedString::from(value.to_string()))
+        .cursor_pointer()
+        .child(crate::icons::icon("chevron-down", 11.0, t.hsla("text.tertiary")))
+}
+
+/// The frame's Button: raised, hairline, 4 × 12 pt padding, 12/15 label.
+fn acct_button(t: &Theme, id: String, label: &'static str, danger: bool) -> gpui::Stateful<gpui::Div> {
+    let sel = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || sel.clone())
+        .role(Role::Button)
+        .aria_label(label)
+        .h(px(23.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .bg(t.hsla("bg.raised"))
+        .border_1()
+        .border_color(t.hsla("border.subtle"))
+        .cursor_pointer()
+        .child(div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla(if danger { "critical.text" } else { "text.primary" })).child(label))
+}
+
+/// The frame's Info Value: 12/15, secondary, right-aligned.
+fn info(t: &Theme, s: impl Into<SharedString>) -> gpui::Div {
+    div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla("text.secondary")).child(s.into())
+}
+
+fn provider_name(kind: &str) -> &'static str {
+    match kind {
+        "gmail" => "Gmail",
+        "microsoft" | "graph" => "Microsoft 365",
+        "jmap" => "JMAP",
+        _ => "IMAP",
+    }
+}
+
+/// The Status row: the account's sync state from the running engine, in
+/// words that do not change from one second to the next.
+pub fn account_status(a: &crate::settings::model::AccountSettings) -> String {
+    let name = provider_name(&a.kind);
+    if !a.sync_enabled {
+        return format!("{name}: sync is off for this account");
+    }
+    let Some(hub) = crate::integration::runtime::hub() else {
+        return format!("{name}: not connected");
+    };
+    let st = hub.status.lock().unwrap().get(&fini_core::AccountId::new(a.id.as_str())).cloned();
+    let Some(st) = st else {
+        return format!("{name}: waiting for the first sync");
+    };
+    let mut parts = vec![];
+    if let Some((got, of)) = st.first_sync {
+        parts.push(format!("first sync, {got} of {of} messages"));
+    } else if st.catching_up {
+        parts.push("catching up".to_string());
+    } else if st.last_ok_ms.is_some() {
+        parts.push("synced".to_string());
+    } else {
+        parts.push("not synced yet".to_string());
+    }
+    parts.push(if st.pending == 0 { "no changes waiting".to_string() } else { format!("{} changes waiting", st.pending) });
+    format!("{name}: {}", parts.join(" · "))
 }
 
 /// Where the Rules Preview gets the pipeline and the cached mail (the store's
@@ -258,6 +350,9 @@ pub fn current_pane(s: &Settings) -> Pane {
 
 /// Height fitted to the pane's rows (12 "The window").
 pub fn window_height(pane: Pane) -> f32 {
+    if pane == Pane::Accounts {
+        return ACCOUNTS_H;
+    }
     let rows = schema::controls(pane).count() as f32;
     (TOOLBAR_H + rows * ROW_H + FOOTER_H + SPACING[5] * 2.0).min(900.0)
 }
@@ -790,7 +885,7 @@ impl SettingsView {
     }
 
     fn toolbar(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut tabs = div().id("settings-panes").debug_selector(|| "settings-panes".into()).role(Role::TabList).aria_label("Settings panes").flex().flex_row().justify_center().gap(px(2.));
+        let mut tabs = div().id("settings-panes").debug_selector(|| "settings-panes".into()).role(Role::TabList).aria_label("Settings panes").flex().flex_row().justify_center().gap(px(4.));
         for p in Pane::ALL {
             let on = p == self.pane;
             let id = format!("pane-{}", p.id());
@@ -802,18 +897,20 @@ impl SettingsView {
                     .debug_selector(move || sel.clone())
                     .role(Role::Tab)
                     .aria_label(p.title())
-                    .w(px(64.))
-                    .h(px(44.))
+                    // The frame's Pane Tab: 78 × 43, 5 × 7 pt padding, an 18 pt
+                    // icon over a 10/12 label, raised when chosen.
+                    .w(px(78.))
+                    .h(px(43.))
                     .flex()
                     .flex_col()
                     .items_center()
                     .justify_center()
                     .gap(px(3.))
-                    .rounded(px(8.))
-                    .when(on, |d| d.bg(t.hsla("bg.row.hover")))
+                    .rounded(px(7.))
+                    .when(on, |d| d.bg(t.hsla("bg.raised")))
                     .cursor_pointer()
-                    .child(div().debug_selector(move || ico.clone()).child(crate::icons::icon(pane_icon(p), 17.0, if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("text.secondary") })))
-                    .child(div().whitespace_nowrap().text_size(px(10.5)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).probe(format!("pane-label-{}", p.id())).child(p.short()))
+                    .child(div().debug_selector(move || ico.clone()).child(crate::icons::icon(pane_icon(p), 18.0, if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("text.secondary") })))
+                    .child(div().whitespace_nowrap().text_size(px(10.)).line_height(px(12.)).font_weight(gpui::FontWeight(400.)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).probe(format!("pane-label-{}", p.id())).child(p.short()))
                     .on_click(cx.listener(move |this, _, window, cx| this.select_pane(p, window, cx))),
             );
         }
@@ -821,14 +918,20 @@ impl SettingsView {
         let focused = self.editing.is_none();
         // The title row: the pane's name centred as the window title, the
         // settings search (REQ-SET-05) at its right.
+        // The frame's toolbar: 10 pt down, the 16 pt title row, 8 pt, the tabs.
+        // The title sits between the traffic lights' 52 pt and a balancing
+        // 52 pt, centred in what is left (the frame's Title Row).
         let title = div()
-            .relative()
-            .h(px(36.))
+            .w_full()
+            .h(px(16.))
             .flex()
+            .flex_row()
             .items_center()
-            .justify_center()
-            .child(div().text_size(px(13.)).font_weight(gpui::FontWeight(600.)).text_color(t.hsla("text.primary")).probe("settings-title").child(self.pane.title()))
-            .child(
+            .gap(px(8.))
+            .child(div().w(px(52.)).flex_none())
+            .child(div().flex_1().text_center().text_size(px(13.)).line_height(px(16.)).font_weight(gpui::FontWeight(600.)).text_color(t.hsla("text.primary")).probe("settings-title").child(self.pane.title()))
+            .child(div().w(px(52.)).flex_none());
+        let search = 
                 div()
                     .id("settings-search")
                     .debug_selector(|| "settings-search".into())
@@ -836,7 +939,7 @@ impl SettingsView {
                     .aria_label("Search settings")
                     .absolute()
                     .right(px(14.))
-                    .top(px(7.))
+                    .top(px(5.))
                     .w(px(150.))
                     .h(px(22.))
                     .px(px(8.))
@@ -852,15 +955,20 @@ impl SettingsView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();
-                    })),
-            );
+                    }));
         div()
             .id("settings-toolbar")
             .debug_selector(|| "settings-toolbar".into())
+            .relative()
             .flex_none()
             .h(px(TOOLBAR_H))
+            .pt(px(10.))
+            .px(px(16.))
+            .gap(px(8.))
             .flex()
             .flex_col()
+            .items_center()
+            .child(search)
             .bg(t.hsla("bg.toolbar"))
             .border_b_1()
             .border_color(t.hsla("border.subtle"))
@@ -1320,8 +1428,19 @@ impl SettingsView {
         col.into_any_element()
     }
 
+    /// Settings › Accounts as the settings-accounts frame draws it (P6,
+    /// 2026-12-16): the chosen account's settings as full-width rows on
+    /// hairlines, Status among them, then the account chooser (drag to
+    /// reorder, + and −) under the rows. The frame draws one account and no
+    /// chooser; the chooser sits below its last row so the rows keep the
+    /// frame's places.
     fn accounts_pane(&self, t: &Theme, s: &Settings, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div().id("accounts-list").debug_selector(|| "accounts-list".into()).role(Role::List).aria_label("Accounts").w(px(220.)).flex().flex_col().gap(px(SPACING[0]));
+        // Adding an account takes the whole pane, as the onboarding frames
+        // draw it as a window of its own (D151).
+        if let Some(a) = &self.adding {
+            return self.add_account_sheet(t, a, cx);
+        }
+        let mut list = div().id("accounts-list").debug_selector(|| "accounts-list".into()).role(Role::List).aria_label("Accounts").flex().flex_row().flex_wrap().items_center().gap(px(6.));
         for (i, a) in s.accounts.iter().enumerate() {
             let sel = self.selected_account.as_deref() == Some(a.id.as_str());
             let id = a.id.clone();
@@ -1336,20 +1455,23 @@ impl SettingsView {
                     .debug_selector(move || rowsel.clone())
                     .role(Role::ListItem)
                     .aria_label(format!("{} {}", a.label, a.address))
+                    .aria_selected(sel)
+                    .h(px(23.))
+                    .px(px(10.))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(SPACING[2]))
-                    .px(px(SPACING[2]))
-                    .py(px(SPACING[1]))
-                    .rounded(px(RADIUS_INPUT))
-                    .when(sel, |d| d.bg(t.accent_hsla(AccentRole::Selection)))
+                    .gap(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(t.hsla("border.subtle"))
+                    .bg(if sel { t.accent_hsla(AccentRole::Selection) } else { t.hsla("bg.raised") })
                     .cursor_pointer()
-                    .child(div().w(px(10.)).h(px(10.)).rounded(px(5.)).bg(crate::theme::to_hsla(colour)).debug_selector(move || marker.clone()))
-                    .child(text(t, a.label.clone(), "text.primary", "font.ui.emphasis"))
-                    .child(text(t, a.address.clone(), "text.secondary", "font.footer"))
+                    .child(div().w(px(8.)).h(px(8.)).rounded(px(4.)).bg(crate::theme::to_hsla(colour)).debug_selector(move || marker.clone()))
+                    .child(div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla("text.primary")).child(a.label.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected_account = Some(id.clone());
+                        this.removing = None;
                         cx.notify();
                     }))
                     .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -1362,38 +1484,54 @@ impl SettingsView {
             );
         }
         let sel = self.selected_account.clone().filter(|id| s.account(id).is_some());
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .gap(px(SPACING[1]))
-            .child(chip(t, "account-add", "+", false).aria_label("Add Account…").on_click(cx.listener(|this, _, _, cx| this.open_add_account(cx))))
-            .child(chip(t, "account-remove", "−", false).aria_label("Remove Account…").when_some(sel, |d, id| {
+        list = list
+            .child(acct_button(t, "account-add".into(), "+", false).aria_label("Add Account…").on_click(cx.listener(|this, _, _, cx| this.open_add_account(cx))))
+            .child(acct_button(t, "account-remove".into(), "−", false).aria_label("Remove Account…").when_some(sel, |d, id| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     this.removing = Some(id.clone());
                     cx.notify();
                 }))
             }));
-        let list = div().flex().flex_col().gap(px(SPACING[2])).child(list).child(buttons);
-        // Adding an account takes the whole pane, as the onboarding frames
-        // draw it as a window of its own (D151).
-        if let Some(a) = &self.adding {
-            return self.add_account_sheet(t, a, cx);
-        }
+        let chooser = div()
+            .id("account-chooser")
+            .debug_selector(|| "account-chooser".into())
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(16.))
+            .pt(px(16.))
+            .child(list)
+            .child(
+                div()
+                    .id("restore-defaults")
+                    .debug_selector(|| "restore-defaults".into())
+                    .role(Role::Button)
+                    .aria_label("Restore Defaults")
+                    .flex_none()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .text_color(t.hsla("text.secondary"))
+                    .child("Restore Defaults")
+                    .on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx))),
+            );
         let detail = if let Some(id) = self.removing.clone() {
             self.remove_confirm(t, s, id, cx)
         } else {
             match self.selected_account.as_deref().and_then(|id| s.account(id)) {
                 Some(a) => self.account_detail(t, s, a.clone(), cx),
-                None => text(t, self.account_note.clone().unwrap_or_else(|| "Add an account with +".into()), "text.tertiary", "font.ui").into_any_element(),
+                None => div().py(px(8.)).child(text(t, self.account_note.clone().unwrap_or_else(|| "Add an account with +".into()), "text.tertiary", "font.ui")).into_any_element(),
             }
         };
-        div().flex().flex_row().gap(px(SPACING[4])).child(list).child(div().flex_1().child(detail)).into_any_element()
+        div().flex().flex_col().child(detail).child(chooser).into_any_element()
     }
 
     fn account_detail(&self, t: &Theme, s: &Settings, a: crate::settings::model::AccountSettings, cx: &mut Context<Self>) -> AnyElement {
         let id = a.id.clone();
         // Each line is named for the parity manifests: `set-row-…`, `set-label-…`
-        // after the schema's row id ("Full Resync…" → `full-resync-`).
+        // after the schema's row id ("Full Resync…" → `full-resync-`). The
+        // frame's Setting Row: 8 pt above and below, 16 pt between the label
+        // and its control, a hairline under it; 13/16 labels.
         let line = |label: &'static str, ctl: AnyElement| {
             let key = label.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
             let row = format!("set-row-{key}");
@@ -1402,19 +1540,20 @@ impl SettingsView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap(px(SPACING[3]))
-                .py(px(6.))
-                .min_h(px(ROW_H - 12.))
+                .gap(px(16.))
+                // The frame strokes its hairline inside the row; GPUI's border
+                // adds to the box, so the bottom padding gives that 1 pt back.
+                .pt(px(8.))
+                .pb(px(7.))
                 .border_b_1()
                 .border_color(t.hsla("border.subtle"))
-                .child(text(t, label, "text.primary", "font.ui").probe(format!("set-label-{key}")))
-                .child(ctl)
+                .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(16.)).font_weight(gpui::FontWeight(400.)).text_color(t.hsla("text.primary")).probe(format!("set-label-{key}")).child(label))
+                .child(div().flex_none().flex().justify_end().child(ctl))
         };
         let mut col = div().flex().flex_col();
-        col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.shown_name(), "Description", cx)));
-        col = col.child(line("Short label", self.text_field(t, EditTarget::AccountLabel(id.clone()), &a.label, "Short label", cx)));
-        let mut sw = div().id("swatches").role(Role::RadioGroup).aria_label("Colour").flex().flex_row().gap(px(SPACING[1]));
+        col = col.child(line("Description", self.box_field(t, EditTarget::AccountName(id.clone()), &a.shown_name(), "Description", cx)));
+        col = col.child(line("Short label", self.box_field(t, EditTarget::AccountLabel(id.clone()), &a.label, "Short label", cx)));
+        let mut sw = div().id("swatches").role(Role::RadioGroup).aria_label("Colour").flex().flex_row().gap(px(6.));
         for (n, ac) in ACCOUNT_COLORS.iter().enumerate() {
             let num = n as u8 + 1;
             let on = a.color == num;
@@ -1430,7 +1569,7 @@ impl SettingsView {
                     .h(px(16.))
                     .rounded(px(8.))
                     .bg(crate::theme::to_hsla(t.account_color(n)))
-                    .when(on, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
+                    .when(on, |d| d.border_2().border_color(t.hsla("text.primary")))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let id = id2.clone();
@@ -1442,8 +1581,8 @@ impl SettingsView {
         // Ownership is a pop-up (settings-accounts frame).
         let owns = [(Ownership::Mine, "Mine"), (Ownership::Administered, "I administer this Workspace"), (Ownership::Client, "Client's Workspace")];
         let cur_own = owns.iter().find(|(o, _)| *o == a.ownership()).map(|(_, t)| *t).unwrap_or("Mine");
-        let mut own = div().flex().flex_col().items_end();
-        own = own.child(popup_button(t, "ctl-ownership", cur_own).on_click(cx.listener(toggle_open("ownership"))));
+        let mut own = div().flex().flex_col().items_end().gap(px(4.));
+        own = own.child(acct_popup(t, "ctl-ownership", cur_own).on_click(cx.listener(toggle_open("ownership"))));
         let own_open = self.open_popup.as_deref() == Some("ownership");
         for (o, title) in owns.into_iter().filter(|_| own_open) {
             let id2 = id.clone();
@@ -1453,14 +1592,9 @@ impl SettingsView {
             })));
         }
         col = col.child(line("Ownership", own.into_any_element()));
-        for (label, which) in [("Include in unified views", 0), ("Sync this account", 1), ("Screen first-time senders", 2)] {
-            let on = match which {
-                0 => a.unified,
-                1 => a.sync_enabled,
-                _ => s.screener_on(&a.id),
-            };
+        let toggle = |label: &'static str, which: usize, on: bool, cx: &mut Context<Self>| {
             let id2 = id.clone();
-            col = col.child(line(
+            line(
                 label,
                 switch(t, format!("acct-toggle-{which}"), label, on, false)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1475,36 +1609,64 @@ impl SettingsView {
                         })
                     }))
                     .into_any_element(),
-            ));
-        }
+            )
+        };
+        col = col.child(toggle("Include in unified views", 0, a.unified, cx));
+        col = col.child(toggle("Sync this account", 1, a.sync_enabled, cx));
+        // Send-as: read from the provider (two quiet lines, as the frame's
+        // Info Value), or aliases added by hand on Graph and IMAP accounts.
         let mut send_as = div().id("send-as").debug_selector(|| "send-as".into()).role(Role::Table).aria_label("Send-as addresses").flex().flex_col().items_end();
-        let rows = if a.aliases_editable() { a.aliases.clone() } else { a.send_as.clone() };
-        for (i, al) in rows.iter().enumerate() {
-            let addr = al.address.clone();
-            let id2 = id.clone();
-            send_as = send_as.child(div().flex().flex_row().gap(px(SPACING[1])).debug_selector(move || format!("send-as-{i}")).child(text(t, al.address.clone(), "text.primary", "font.ui")).when(
-                a.aliases_editable(),
-                |d| {
-                    d.child(chip(t, format!("alias-remove-{i}"), "−", false).on_click(cx.listener(move |this, _, _, cx| {
+        if a.aliases_editable() {
+            for (i, al) in a.aliases.iter().enumerate() {
+                let addr = al.address.clone();
+                let id2 = id.clone();
+                send_as = send_as.child(div().flex().flex_row().gap(px(SPACING[1])).debug_selector(move || format!("send-as-{i}")).child(info(t, al.address.clone())).child(
+                    chip(t, format!("alias-remove-{i}"), "−", false).on_click(cx.listener(move |this, _, _, cx| {
                         let (id, addr) = (id2.clone(), addr.clone());
                         this.edit(cx, move |s| {
                             s.remove_alias(&id, &addr);
                             Ok(())
                         })
-                    })))
-                },
-            ));
-        }
-        if a.aliases_editable() {
+                    })),
+                ));
+            }
             send_as = send_as.child(self.text_field(t, EditTarget::NewAlias(id.clone()), "", "Add alias", cx));
         } else {
             let id2 = id.clone();
-            send_as = send_as.child(chip(t, "send-as-refresh", "Refresh", false).on_click(cx.listener(move |this, _, _, cx| this.refresh_send_as(&id2, cx))));
+            let mut addrs = div().w(px(320.)).flex().flex_row().justify_end().overflow_hidden().whitespace_nowrap();
+            for (i, al) in a.send_as.iter().enumerate() {
+                let sep = if i > 0 { ", " } else { "" };
+                addrs = addrs.child(info(t, format!("{sep}{}", al.address)).debug_selector(move || format!("send-as-{i}")));
+            }
+            if a.send_as.is_empty() {
+                addrs = addrs.child(info(t, "none loaded yet"));
+            }
+            send_as = send_as
+                .child(
+                    div().flex().flex_row().gap(px(4.)).child(info(t, format!("{}: read-only, from the provider ·", provider_name(&a.kind)))).child(
+                        div()
+                            .id("send-as-refresh")
+                            .debug_selector(|| "send-as-refresh".into())
+                            .role(Role::Button)
+                            .aria_label("Refresh send-as addresses")
+                            .cursor_pointer()
+                            .text_size(px(12.))
+                            .line_height(px(15.))
+                            .text_color(t.accent_hsla(AccentRole::Link))
+                            .child("Refresh")
+                            .on_click(cx.listener(move |this, _, _, cx| this.refresh_send_as(&id2, cx))),
+                    ),
+                )
+                .child(addrs);
         }
         col = col.child(line("Send-as addresses", send_as.into_any_element()));
-        let mut from = div().flex().flex_col().items_end();
+        col = col.child(toggle("Screen first-time senders", 2, s.screener_on(&a.id), cx));
+        // Default From is a pop-up of the account's addresses.
         let cur = a.default_from();
-        for (i, f) in a.from_addresses().into_iter().enumerate() {
+        let mut from = div().flex().flex_col().items_end().gap(px(4.));
+        from = from.child(acct_popup(t, "ctl-from", &cur).on_click(cx.listener(toggle_open("from"))));
+        let from_open = self.open_popup.as_deref() == Some("from");
+        for (i, f) in a.from_addresses().into_iter().enumerate().filter(|_| from_open) {
             let id2 = id.clone();
             let f2 = f.clone();
             from = from.child(chip(t, format!("from-{i}"), f.clone(), f == cur).role(Role::RadioButton).on_click(cx.listener(move |this, _, _, cx| {
@@ -1516,11 +1678,12 @@ impl SettingsView {
             })));
         }
         col = col.child(line("Default From address", from.into_any_element()));
-        col = col.child(line("OAuth client", text(t, a.oauth_client.clone().unwrap_or_else(|| "The client used at sign-in".into()), "text.secondary", "font.ui").into_any_element()));
+        col = col.child(line("OAuth client", control_box(t, a.oauth_client.clone().unwrap_or_else(|| "The client used at sign-in".into())).into_any_element()));
+        col = col.child(line("Status", div().w(px(320.)).flex().justify_end().child(info(t, account_status(&a))).debug_selector(|| "account-status".into()).into_any_element()));
         for (n, b) in ["Re-authenticate…", "Full Resync…", "Revoke Access and Remove…"].into_iter().enumerate() {
             let id2 = id.clone();
             // The destructive one reads in the critical colour (settings-accounts frame).
-            let c = if n == 2 { danger_chip(t, format!("btn-{b}"), b) } else { chip(t, format!("btn-{b}"), b, false) }.on_click(cx.listener(move |this, _, _, cx| match n {
+            let c = acct_button(t, format!("btn-{b}"), b, n == 2).on_click(cx.listener(move |this, _, _, cx| match n {
                 0 => this.account_cmd(crate::integration::engine::Cmd::Reauth(fini_core::AccountId::new(id2.as_str())), "Signing in again in your browser…", cx),
                 1 => this.account_cmd(crate::integration::engine::Cmd::FullResync(fini_core::AccountId::new(id2.as_str())), "Full resync started", cx),
                 _ => {
@@ -1534,6 +1697,28 @@ impl SettingsView {
             col = col.child(text(t, n.clone(), "text.secondary", "font.footer").debug_selector(|| "account-note".into()));
         }
         col.into_any_element()
+    }
+
+    /// A text field drawn as the frame's Control Box: 23 pt, 12/15 text.
+    fn box_field(&self, t: &Theme, target: EditTarget, value: &str, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let editing = self.editing.as_ref().filter(|(e, _)| *e == target).map(|(_, b)| b.clone());
+        let shown = editing.clone().unwrap_or_else(|| value.to_string());
+        let id = format!("field-{target:?}").replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let sel = id.clone();
+        let init = value.to_string();
+        control_box(t, shown)
+            .id(SharedString::from(id))
+            .debug_selector(move || sel.clone())
+            .role(Role::TextInput)
+            .aria_label(label)
+            .min_w(px(160.))
+            .when(editing.is_some(), |d| d.border_color(t.accent_hsla(AccentRole::FocusRing)))
+            .cursor_text()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.editing = Some((target.clone(), init.clone()));
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     fn rule_sheet(&self, t: &Theme, r: &RuleDraft, cx: &mut Context<Self>) -> AnyElement {
@@ -1610,7 +1795,7 @@ impl SettingsView {
 
     fn body(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
-        let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(32.)).py(px(10.)).overflow_y_scroll().flex_1();
+        let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(40.)).pt(px(12.)).pb(px(20.)).overflow_y_scroll().flex_1();
         if !self.query.trim().is_empty() {
             let hits = schema::search(&self.query);
             if hits.is_empty() {
@@ -2014,7 +2199,7 @@ impl Render for SettingsView {
             })
             .when_some(self.error.clone(), |d, e| d.child(div().px(px(SPACING[4])).child(text(&t, e, "critical.text", "font.footer"))))
             .child(self.body(&t, cx))
-            .child(
+            .when(self.pane != Pane::Accounts || !self.query.trim().is_empty(), |d| d.child(
                 // Restore Defaults (REQ-SET-06), quiet at the pane's foot.
                 div().flex_none().flex().flex_row().justify_end().px(px(32.)).py(px(10.)).child(
                     div()
@@ -2028,7 +2213,7 @@ impl Render for SettingsView {
                         .child("Restore Defaults")
                         .on_click(cx.listener(|this, _, _, cx| this.restore_defaults(cx))),
                 ),
-            )
+            ))
     }
 }
 
@@ -2045,7 +2230,7 @@ fn provider_copy(kind: fini_core::ProviderKind) -> (&'static str, &'static str, 
     }
 }
 
-/// Pixels helper for tests: the 680 pt width as GPUI pixels.
+/// Pixels helper for tests: the 900 pt width as GPUI pixels.
 pub fn width_px() -> Pixels {
     px(WIDTH)
 }

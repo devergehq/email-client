@@ -138,6 +138,18 @@ pub fn mail(scene: &str) -> OfflineMail {
     let mut l = letter("personal", "t-shop", ("Shop", "sale@shop.example"), "Winter sale", 150, Marketing, &mut m);
     l.body = "Up to 40% off.".into();
     v.push(l);
+    if scene == "inbox" {
+        // The inbox frames' Other tab reads 23: older notifications, read,
+        // so the sidebar's unread counts stay as drawn.
+        for n in 0..21 {
+            let th = format!("t-update-{n}");
+            let from = format!("updates{n}@service{n}.example");
+            let mut l = letter(["deverge", "personal", "client"][n % 3], &th, ("Service update", &from), &format!("Your weekly update #{n}"), 60 * 24 * (2 + n as i64), Notification, &mut m);
+            l.body = "Your weekly summary.".into();
+            l.unread = false;
+            v.push(l);
+        }
+    }
     scene_mail(scene, &mut v, &mut m);
     m.letters = v;
     m

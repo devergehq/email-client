@@ -1018,3 +1018,31 @@ fn win_sync_error_banner_shows_gmails_reason_and_no_zero_countdown() {
     assert!(b.iter().any(|b| b.text == "Gmail returned an error for dev@deverge.example (400: Invalid label name). Fini retries at the next sync"), "{b:?}");
     assert!(!b.iter().any(|b| b.text.contains("Retrying in 0 s")));
 }
+
+/// P5 (Patrick, 2026-12-16): critical mail is in the band only. A critical
+/// thread is never one of Important's (or any inbox view's) list rows, even
+/// when Gmail marks it Important and it is starred; it is exactly one band
+/// row, and Important's count leaves it out.
+#[test]
+fn p5_critical_mail_is_in_the_band_only() {
+    let mb = three()
+        .thread("dev", "crit-imp", "Harbour Legal", "Countersign", MailClass::Critical, &[Label::Important, Label::Starred])
+        .thread("me", "crit", "Google", "New sign-in", MailClass::Critical, &[])
+        .thread("dev", "imp", "Sam", "Sprint scope", MailClass::Important, &[])
+        .thread("me", "note", "GitHub", "Review requested", MailClass::Notification, &[])
+        .build();
+    let critical = ["crit-imp", "crit"];
+    for v in [View::Inbox, View::Important, View::Other, View::Notifications, View::Marketing, View::Screener] {
+        let rows = mb.rows(&v, &[]);
+        for c in critical {
+            let hits: Vec<_> = rows.iter().filter(|r| r.thread.as_str() == c).collect();
+            assert_eq!(hits.len(), 1, "{v:?}: {c} once");
+            assert!(hits[0].critical_band, "{v:?}: {c} is a band row, not a list row");
+        }
+        assert!(rows.iter().take_while(|r| r.critical_band).count() == critical.len(), "{v:?}: band rows lead");
+    }
+    assert!(!mb.belongs(&View::Important, &fini_core::ids::ThreadId::new("crit-imp")), "never in Important");
+    assert_eq!(mb.count(&View::Important, &[]), 1, "Important counts Sam only");
+    let listed: Vec<_> = mb.rows(&View::Important, &[]).into_iter().filter(|r| !r.critical_band).map(|r| r.thread.as_str().to_string()).collect();
+    assert_eq!(listed, vec!["imp".to_string()]);
+}

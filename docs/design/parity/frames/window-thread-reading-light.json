@@ -61,7 +61,7 @@
     "size": 13,
     "weight": 400,
     "colour_token": "faint",
-    "colour": "#737379"
+    "colour": "#66666C"
    },
    "check_text": "size,weight,colour"
   },
@@ -111,13 +111,13 @@
    "bounds": [
     20,
     64,
-    38,
+    26,
     18
    ],
    "selector": "sidebar-app-name",
    "check": "xyh",
    "text": {
-    "content": "Riffle",
+    "content": "Fini",
     "size": 15,
     "weight": 700,
     "colour_token": "text",
@@ -199,7 +199,7 @@
    "role": "text",
    "bounds": [
     12,
-    437,
+    391,
     68,
     13
    ],
@@ -210,7 +210,7 @@
     "size": 11,
     "weight": 600,
     "colour_token": "faint",
-    "colour": "#737379"
+    "colour": "#66666C"
    },
    "check_text": "size,weight,colour"
   },
@@ -220,7 +220,7 @@
    "role": "region",
    "bounds": [
     12,
-    492,
+    446,
     200,
     30
    ],
@@ -233,7 +233,7 @@
    "role": "text",
    "bounds": [
     38,
-    499,
+    453,
     148,
     16
    ],
@@ -254,7 +254,7 @@
    "role": "region",
    "bounds": [
     12,
-    524,
+    478,
     200,
     30
    ],
@@ -267,7 +267,7 @@
    "role": "region",
    "bounds": [
     12,
-    556,
+    510,
     200,
     30
    ],
@@ -280,7 +280,7 @@
    "role": "text",
    "bounds": [
     12,
-    610,
+    564,
     49,
     13
    ],
@@ -291,7 +291,7 @@
     "size": 11,
     "weight": 600,
     "colour_token": "faint",
-    "colour": "#737379"
+    "colour": "#66666C"
    },
    "check_text": "size,weight,colour"
   },
