@@ -1,6 +1,11 @@
 //! `GmailProvider`: the Gmail REST implementation of `fini_provider::Provider`.
 //! Reads, `history.list` incremental sync, `batchModify` label operations, drafts, send-as
 //! and the hidden `fini/state` record. No send code (D32).
+//!
+//! Fini's labels nest under one `Fini` label (`Fini/Important`, REQ-TRI-14). An
+//! account that still holds the flat names of 0.1.5 and earlier (`fini/class/important`)
+//! has them renamed in place on the first label listing after launch: `labels.patch`
+//! keeps each label's id, so every message keeps its label.
 
 use crate::credentials::GoogleCredentials;
 use crate::oauth::{GoogleEndpoints, TokenError};
@@ -27,7 +32,14 @@ pub const LIST_PAGE_SIZE: u32 = 500;
 pub const QUERY_INBOX: &str = "in:inbox";
 
 /// The hidden label that marks the triage state record (03 Limitations, 02 D6).
-pub const STATE_LABEL_NAME: &str = "fini/state";
+///
+/// Not moved under `Fini/` and not renamed by the migration: the record is found by
+/// this exact name, and a Fini 0.1.5 on another Mac looking for `fini/state` would
+/// otherwise fail to find it and then fail to create it (Gmail names are
+/// case-insensitive, so `fini/state` would conflict with a renamed `Fini/State`),
+/// losing snooze and Screener state there. It stays hidden: it holds a data message,
+/// not a decision anyone reads in Gmail.
+pub const STATE_LABEL_NAME: &str = fini_core::label::STATE_LABEL;
 
 pub struct GmailProvider {
     http: reqwest::Client,
@@ -40,12 +52,23 @@ pub struct GmailProvider {
     /// `labels.list`, kept until a label is created or the mailbox is listed again
     /// (REQ-PRV-43): `ensure_label` lists only on a miss.
     labels_cache: std::sync::Mutex<Option<Vec<Label>>>,
+    /// Whether this provider has renamed the account's legacy `fini/…` labels yet
+    /// (attempted once per launch; held while renaming so it runs once).
+    migrated: tokio::sync::Mutex<bool>,
 }
 
 impl GmailProvider {
     pub fn new(http: reqwest::Client, endpoints: GoogleEndpoints, creds: Arc<GoogleCredentials>, address: impl Into<String>) -> Self {
         let pacer = Arc::new(Pacer::new(endpoints.units_per_sec));
-        Self { http, endpoints, creds, address: address.into(), pacer, labels_cache: std::sync::Mutex::new(None) }
+        Self {
+            http,
+            endpoints,
+            creds,
+            address: address.into(),
+            pacer,
+            labels_cache: std::sync::Mutex::new(None),
+            migrated: tokio::sync::Mutex::new(false),
+        }
     }
 
     /// The account's token bucket (REQ-PRV-39).
@@ -138,17 +161,31 @@ impl GmailProvider {
     /// `labels.list`, refreshing the cache.
     async fn labels(&self) -> ProviderResult<Vec<Label>> {
         let labels = self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels;
+        let labels = {
+            let mut migrated = self.migrated.lock().await;
+            if *migrated || !labels.iter().any(|l| is_legacy_label(&l.name)) {
+                *migrated = true;
+                labels
+            } else {
+                *migrated = true;
+                self.rename_legacy_labels(&labels).await;
+                self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels
+            }
+        };
+        // Cached only once the legacy labels are renamed, so the cache never hands out
+        // a pre-migration name (REQ-PRV-43, REQ-TRI-14).
         *self.labels_cache.lock().unwrap() = Some(labels.clone());
         Ok(labels)
     }
 
-    /// The label named `name`: from the cache, listing again only on a miss (REQ-PRV-43).
-    async fn find_label(&self, name: &str) -> ProviderResult<Option<Label>> {
-        let cached = self.labels_cache.lock().unwrap().as_ref().and_then(|ls| ls.iter().find(|l| l.name == name).cloned());
-        if cached.is_some() {
-            return Ok(cached);
+    /// The account's labels: the cache, or `labels.list` (with the rename migration)
+    /// when there is none (REQ-PRV-43).
+    async fn cached_labels(&self) -> ProviderResult<Vec<Label>> {
+        let cached = self.labels_cache.lock().unwrap().clone();
+        match cached {
+            Some(ls) => Ok(ls),
+            None => self.labels().await,
         }
-        Ok(self.labels().await?.into_iter().find(|l| l.name == name))
     }
 
     fn remember_label(&self, l: &Label) {
@@ -158,28 +195,96 @@ impl GmailProvider {
         }
     }
 
+    /// Renames every legacy `fini/…` label to its `Fini/…` name, in place, creating the
+    /// `Fini` parent (and any other missing ancestor) first. Never creates a label beside
+    /// an old one: Gmail names are case-insensitive. A rename Gmail refuses is logged
+    /// and left; the old name still reads as the same label ([`fini_core::Label::parse`]).
+    async fn rename_legacy_labels(&self, labels: &[Label]) {
+        let mut names: Vec<String> = labels.iter().map(|l| l.name.clone()).collect();
+        let mut legacy: Vec<&Label> = labels.iter().filter(|l| is_legacy_label(&l.name)).collect();
+        // Parents before children, so a renamed `fini/receipts` is the parent of `Fini/Receipts/2024`.
+        legacy.sort_by_key(|l| (l.name.matches('/').count(), l.name.clone()));
+        for old in legacy {
+            let new = fini_core::label::canonical_name(&old.name).into_owned();
+            // `fini/done` → `Fini/Done` differs only in case: the label itself is no conflict.
+            if names.iter().any(|n| n != &old.name && n.eq_ignore_ascii_case(&new)) {
+                tracing::warn!(old = %old.name, new = %new, "gmail: label rename skipped; the new name is already taken");
+                continue;
+            }
+            for parent in ancestors(&new) {
+                if names.iter().any(|n| n.eq_ignore_ascii_case(&parent)) {
+                    continue;
+                }
+                match self.create_label(&parent).await {
+                    Ok(_) => names.push(parent),
+                    Err(e) => tracing::warn!(label = %parent, error = %e, "gmail: could not create the parent label"),
+                }
+            }
+            // A label made hidden by an older Fini is shown again: the tree is there to be seen.
+            let hidden = old.label_list_visibility.as_deref() == Some("labelHide") || old.message_list_visibility.as_deref() == Some("hide");
+            let shown = LabelPatch {
+                name: new.clone(),
+                message_list_visibility: hidden.then(|| "show".into()),
+                label_list_visibility: hidden.then(|| "labelShow".into()),
+            };
+            let path = format!("labels/{}", old.id);
+            let mut r = self.send_json::<_, Label>(Method::PATCH, &path, &shown).await;
+            if hidden && matches!(r, Err(ProviderError::Http { status: 400, .. })) {
+                r = self.send_json::<_, Label>(Method::PATCH, &path, &LabelPatch { name: new.clone(), message_list_visibility: None, label_list_visibility: None }).await;
+            }
+            match r {
+                Ok(_) => {
+                    tracing::info!(old = %old.name, new = %new, "gmail: label renamed");
+                    names.retain(|n| n != &old.name);
+                    names.push(new);
+                }
+                Err(e) => tracing::warn!(old = %old.name, new = %new, error = %e, "gmail: label rename refused; the old name still reads"),
+            }
+        }
+    }
+
+    /// `labels.create` with the name alone. Visibility is left to Gmail's defaults
+    /// (shown): Gmail refused the hide fields on Patrick's account (0.1.4), and Fini's
+    /// labels are meant to be seen in Gmail (REQ-TRI-14).
+    async fn create_label(&self, name: &str) -> ProviderResult<String> {
+        let created: Label = self
+            .send_json(Method::POST, "labels", &NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None })
+            .await?;
+        self.remember_label(&created);
+        Ok(created.id)
+    }
+
     async fn state_label_id(&self, create: bool) -> ProviderResult<Option<String>> {
-        if let Some(l) = self.find_label(STATE_LABEL_NAME).await? {
+        let find = |ls: Vec<Label>| ls.into_iter().find(|l| l.name.eq_ignore_ascii_case(STATE_LABEL_NAME));
+        let mut found = find(self.cached_labels().await?);
+        if found.is_none() {
+            found = find(self.labels().await?);
+        }
+        if let Some(l) = found {
             return Ok(Some(l.id));
         }
         if !create {
             return Ok(None);
         }
-        let created: Label = self
-            .send_json(
-                Method::POST,
-                "labels",
-                &Label {
-                    id: String::new(),
-                    name: STATE_LABEL_NAME.into(),
-                    label_type: None,
-                    message_list_visibility: Some("hide".into()),
-                    label_list_visibility: Some("labelHide".into()),
-                },
-            )
-            .await?;
-        self.remember_label(&created);
-        Ok(Some(created.id))
+        // Hidden, and only settable fields (no output-only `id` or `type`). If Gmail
+        // refuses the hide fields as it did for the class labels, a shown state label
+        // beats a state record that is never written.
+        let hidden = NewLabel {
+            name: STATE_LABEL_NAME.into(),
+            message_list_visibility: Some("hide".into()),
+            label_list_visibility: Some("labelHide".into()),
+        };
+        match self.send_json::<_, Label>(Method::POST, "labels", &hidden).await {
+            Ok(created) => {
+                self.remember_label(&created);
+                Ok(Some(created.id))
+            }
+            Err(ProviderError::Http { status: 400, message }) => {
+                tracing::warn!(%message, "gmail: hidden state label refused; creating it with the name only");
+                self.create_label(STATE_LABEL_NAME).await.map(Some)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     async fn state_record_ids(&self, label_id: &str) -> ProviderResult<Vec<String>> {
@@ -527,34 +632,34 @@ impl Provider for GmailProvider {
     }
 
     async fn ensure_label(&self, name: &str) -> ProviderResult<String> {
-        if let Some(l) = self.find_label(name).await? {
+        let name = fini_core::label::canonical_name(name);
+        let name = name.as_ref();
+        // Gmail names are case-insensitive, and a legacy label whose rename was refused
+        // is still this label: reuse either rather than ask Gmail for a conflicting one.
+        let find = |labels: &[Label], want: &str| -> Option<Label> {
+            labels.iter().find(|l| l.name == want).or_else(|| {
+                labels.iter().find(|l| fini_core::label::canonical_name(&l.name).eq_ignore_ascii_case(want))
+            }).cloned()
+        };
+        // From the cache; on a miss, list once more before creating (REQ-PRV-43).
+        let mut labels = self.cached_labels().await?;
+        if find(&labels, name).is_none() {
+            labels = self.labels().await?;
+        }
+        let existing = |want: &str| find(&labels, want);
+        if let Some(l) = existing(name) {
             return Ok(l.id);
         }
-        // Fini's own labels (`fini/class/*` and the like, REQ-TRI-14) carry state, not
-        // user filing: hidden from Gmail's label list and from the message list. User
-        // labels stay visible.
-        let full = NewLabel {
-            name: name.into(),
-            message_list_visibility: Some(if is_fini_label(name) { "hide" } else { "show" }.into()),
-            label_list_visibility: Some(if is_fini_label(name) { "labelHide" } else { "labelShow" }.into()),
-        };
-        match self.send_json::<_, Label>(Method::POST, "labels", &full).await {
-            Ok(created) => {
-                self.remember_label(&created);
-                Ok(created.id)
+        // Fini's labels nest under `Fini` (REQ-TRI-14): Gmail draws `Fini/Important` as a
+        // child only when the `Fini` label exists, so every missing ancestor comes first.
+        if is_fini_label(name) {
+            for parent in ancestors(name) {
+                if existing(&parent).is_none() {
+                    self.create_label(&parent).await?;
+                }
             }
-            // Gmail refused the request as written (Patrick's 0.1.4: 400 "Invalid request").
-            // Ask once more with the name alone, the least it accepts; a label that exists
-            // but shows in Gmail beats a change that never syncs.
-            Err(ProviderError::Http { status: 400, message }) => {
-                tracing::warn!(label = name, %message, "gmail: labels.create refused; retrying with the name only");
-                let bare = NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None };
-                let created: Label = self.send_json(Method::POST, "labels", &bare).await?;
-                self.remember_label(&created);
-                Ok(created.id)
-            }
-            Err(e) => Err(e),
         }
+        self.create_label(name).await
     }
 
     async fn list_drafts(&self) -> ProviderResult<Vec<m::Draft>> {
@@ -735,9 +840,21 @@ impl Provider for GmailProvider {
     }
 }
 
-/// Labels Fini creates for its own state (`fini/…`), hidden in Gmail (REQ-TRI-14).
+/// Fini's own labels (`Fini/…`, or a legacy `fini/…`; REQ-TRI-14).
 pub fn is_fini_label(name: &str) -> bool {
-    name.starts_with("fini/")
+    fini_core::label::is_fini_name(name)
+}
+
+/// A label named the 0.1.5 way (`fini/class/important`) that the migration renames.
+/// The state label keeps its name ([`STATE_LABEL_NAME`]).
+fn is_legacy_label(name: &str) -> bool {
+    fini_core::label::canonical_name(name) != name
+}
+
+/// Every ancestor of a nested label name, outermost first:
+/// `Fini/Receipts/2024` → `Fini`, `Fini/Receipts`.
+pub fn ancestors(name: &str) -> Vec<String> {
+    name.match_indices('/').map(|(i, _)| name[..i].to_string()).filter(|p| !p.is_empty()).collect()
 }
 
 /// A `format=full` message as [`m::MessageParts`]: headers, the HTML body and

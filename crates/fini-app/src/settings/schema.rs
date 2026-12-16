@@ -209,7 +209,7 @@ pub const CONTROLS: &[Control] = &[
         "inbox.launch_view",
         Popup(&[("\"inbox\"", "Inbox"), ("\"important\"", "Important"), ("\"other\"", "Other"), ("\"screener\"", "Screener"), ("\"starred\"", "Starred")]),
     ),
-    c(InboxTriage, "Done does", "inbox.done_action", Radio(&[("\"archive\"", "Archive (remove from Inbox)"), ("\"label\"", "Add the fini/done label, keep in Inbox")])),
+    c(InboxTriage, "Done does", "inbox.done_action", Radio(&[("\"archive\"", "Archive (remove from Inbox)"), ("\"label\"", "Add the Fini/Done label, keep in Inbox")])),
     c(InboxTriage, "After Done, show", "inbox.after_done", Popup(&[("\"next_older\"", "Next older thread"), ("\"next_newer\"", "Next newer thread"), ("\"list\"", "Back to list")])),
     c(InboxTriage, "Undo history", "inbox.undo_depth", Stepper { min: 50, max: 500, step: 10 }),
     c(InboxTriage, "Undo toast stays for", "inbox.undo_toast_secs", Popup(&[("5", "5 s"), ("8", "8 s"), ("10", "10 s")])),

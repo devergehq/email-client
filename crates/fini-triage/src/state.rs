@@ -63,7 +63,7 @@ impl Triage {
             .map(|(k, m)| LocalLabels {
                 account: k.account.0.clone(),
                 message: k.message.0.clone(),
-                labels: m.labels.iter().filter(|l| l.name().starts_with("fini/")).map(Label::name).collect(),
+                labels: m.labels.iter().filter(|l| fini_core::label::is_fini_name(&l.name())).map(Label::name).collect(),
                 note: None,
             })
             .filter(|l| !l.labels.is_empty())

@@ -41,8 +41,19 @@ impl MailClass {
         }
     }
 
-    /// The Gmail label (`fini/class/*`).
+    /// The Gmail label (`Fini/Critical`, …; REQ-TRI-14), nested under `Fini`.
     pub fn label_name(self) -> &'static str {
+        match self {
+            MailClass::Critical => "Fini/Critical",
+            MailClass::Important => "Fini/Important",
+            MailClass::Notification => "Fini/Notification",
+            MailClass::Marketing => "Fini/Marketing",
+        }
+    }
+
+    /// The label name up to 0.1.5 (`fini/class/critical`), still read until
+    /// the account's labels are renamed.
+    pub fn legacy_label_name(self) -> &'static str {
         match self {
             MailClass::Critical => "fini/class/critical",
             MailClass::Important => "fini/class/important",
@@ -51,8 +62,9 @@ impl MailClass {
         }
     }
 
+    /// The class a label name stands for, under the current or the legacy name.
     pub fn from_label_name(name: &str) -> Option<Self> {
-        MailClass::ALL.into_iter().find(|c| c.label_name() == name)
+        MailClass::ALL.into_iter().find(|c| c.label_name() == name || c.legacy_label_name() == name)
     }
 
     /// `ai/class/*` suffix used by agents (08).
@@ -82,7 +94,7 @@ impl Ord for MailClass {
     }
 }
 
-/// The class a message carries, from its `fini/class/*` label.
+/// The class a message carries, from its `Fini/<class>` label.
 pub fn class_of(labels: &std::collections::BTreeSet<Label>) -> Option<MailClass> {
     labels.iter().find_map(|l| match l {
         Label::Class(c) => Some(*c),
@@ -119,6 +131,7 @@ mod tests {
     fn ordering_and_labels() {
         assert!(MailClass::Critical > MailClass::Important);
         assert!(MailClass::Notification > MailClass::Marketing);
+        assert_eq!(MailClass::from_label_name("Fini/Critical"), Some(MailClass::Critical));
         assert_eq!(MailClass::from_label_name("fini/class/critical"), Some(MailClass::Critical));
         assert_eq!(MailClass::from_number(3), Some(MailClass::Notification));
     }

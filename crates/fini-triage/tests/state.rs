@@ -28,7 +28,7 @@ fn tri_14_exactly_one_class_label_on_the_provider_and_none_for_local_only() {
     // Local only: the class lives in Fini, not on the provider.
     assert!(class_labels(&g, CLIENT, "c-m").is_empty());
     assert_eq!(t.inbox.thread_class(&key(CLIENT, "c")), Some(MailClass::Important));
-    assert!(g.labels_list(CLIENT).iter().all(|l| !l.starts_with("fini/")));
+    assert!(g.labels_list(CLIENT).iter().all(|l| !fini_core::label::is_fini_name(l)));
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn tri_47_local_only_account_gets_no_fini_labels_or_state_and_survives_restart()
     t.reclassify(&key(CLIENT, "cls"), MailClass::Critical, false, NOW);
     drain(&mut t, &mut g, NOW);
 
-    assert!(g.labels_list(CLIENT).iter().all(|l| !l.starts_with("fini/")), "{:?}", g.labels_list(CLIENT));
+    assert!(g.labels_list(CLIENT).iter().all(|l| !fini_core::label::is_fini_name(l)), "{:?}", g.labels_list(CLIENT));
     assert!(t.state_record(&CLIENT.into()).is_none(), "no fini/state message for a Local-only account");
     assert!(t.state_record(&PERSONAL.into()).is_some());
     // The user's own triage still reaches the provider.

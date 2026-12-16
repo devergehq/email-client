@@ -7,7 +7,7 @@
 //! - [`account`]: accounts, [`account::Ownership`] (Mine / Administered /
 //!   Client) and the derived data-owner class (15 D7).
 //! - [`mail`]: messages, threads, addresses.
-//! - [`label`]: the unified label model (Gmail system labels, `fini/*`,
+//! - [`label`]: the unified label model (Gmail system labels, `Fini/*`,
 //!   `ai/*`, user labels).
 //! - [`class`]: the four mail classes of 03 and the thread placement rule.
 //! - [`triage`]: triage actions and their invertible label deltas.

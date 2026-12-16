@@ -10,7 +10,7 @@ use fini_render::remote::{RemoteChoice, RemotePolicy};
 use fini_triage::notify::{Alert, NotifyPolicy};
 use fini_triage::TriageSettings;
 
-/// The label "Add the fini/done label, keep in Inbox" adds.
+/// The label "Add the Fini/Done label, keep in Inbox" adds.
 pub use fini_core::triage::DONE_LABEL;
 
 fn alert(s: &str) -> Alert {
@@ -27,7 +27,7 @@ impl Settings {
 
     /// The label operation `E` (Done) performs under `inbox.done_action`
     /// (REQ-SET-09): Archive removes `INBOX`; the label option adds
-    /// `fini/done` and leaves `INBOX` in place.
+    /// `Fini/Done` and leaves `INBOX` in place.
     pub fn done_plan(&self, messages: &[Message]) -> Vec<LabelDelta> {
         self.done_action().plan(messages)
     }

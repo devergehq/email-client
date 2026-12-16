@@ -435,53 +435,214 @@ async fn prv_08_admin_policy_on_sign_in_is_blocked_by_admin() {
     );
 }
 
-/// Patrick's 0.1.4: Gmail answered `labels.create` with 400 "Invalid request". The body
-/// carries only settable fields (no output-only `id` or `type`), and a 400 is retried
-/// once with the name alone, so the label is created and the change can sync.
-#[tokio::test]
-async fn prv_28_label_create_sends_only_settable_fields() {
-    let mock = MockGmail::start().await;
-    let (p, _) = provider(&mock).await;
-    p.ensure_label("fini/class/critical").await.unwrap();
-    let posts: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "POST" && r.path.ends_with("/labels")).collect();
-    assert_eq!(posts.len(), 1);
-    let body: serde_json::Value = serde_json::from_str(&posts[0].body).unwrap();
-    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
-    assert!(!keys.contains(&"id") && !keys.contains(&"type"), "output-only fields sent: {keys:?}");
-    assert_eq!(body["name"], "fini/class/critical");
+fn label_posts(mock: &MockGmail) -> Vec<serde_json::Value> {
+    mock.requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path.ends_with("/labels"))
+        .map(|r| serde_json::from_str(&r.body).unwrap())
+        .collect()
 }
 
+fn label_named(mock: &MockGmail, name: &str) -> Option<Label> {
+    mock.with(|s| s.labels.iter().find(|l| l.name == name).cloned())
+}
+
+/// Seeds `name` as an existing label (as Fini 0.1.5 left it) on message `msg`; returns its id.
+fn seed_label(mock: &MockGmail, name: &str, msg: &str) -> String {
+    mock.with(|s| {
+        let id = format!("Label_{}", s.labels.len() + 100);
+        s.labels.push(Label { id: id.clone(), name: name.into(), label_type: Some("user".into()), message_list_visibility: None, label_list_visibility: None });
+        s.messages.get_mut(msg).expect("fixture message").labels.insert(id.clone());
+        id
+    })
+}
+
+/// Patrick's 0.1.4: Gmail answered `labels.create` with 400 "Invalid request" when the
+/// body carried the hide fields. Labels are created with the name alone: no output-only
+/// `id` or `type`, and no visibility fields.
 #[tokio::test]
-async fn prv_28_a_refused_label_create_is_retried_with_the_name_only() {
+async fn prv_28_label_create_sends_the_name_only() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    p.ensure_label("Fini/Critical").await.unwrap();
+    p.ensure_label("Clients/Acme").await.unwrap();
+    let posts = label_posts(&mock);
+    assert!(!posts.is_empty());
+    for body in &posts {
+        let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["name"], "only the name is sent: {body}");
+    }
+}
+
+/// REQ-TRI-14: Fini's labels nest under one `Fini` label, created before its child so
+/// Gmail draws a tree, and shown (Gmail's defaults: no hide fields).
+#[tokio::test]
+async fn tri_14_class_label_created_under_its_fini_parent_first() {
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    let crit = p.ensure_label("Fini/Critical").await.unwrap();
+    let names: Vec<String> = label_posts(&mock).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["Fini", "Fini/Critical"], "parent before child");
+    let c = label_named(&mock, "Fini/Critical").unwrap();
+    assert_eq!(c.id, crit);
+    assert_eq!(c.label_list_visibility, None, "not hidden");
+    assert_eq!(c.message_list_visibility, None, "not hidden");
+    // The parent is created once; a second class reuses it.
+    p.ensure_label("Fini/Marketing").await.unwrap();
+    let names: Vec<String> = label_posts(&mock).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["Fini", "Fini/Critical", "Fini/Marketing"]);
+    // Asking again finds the existing label rather than creating a second one.
+    assert_eq!(p.ensure_label("Fini/Critical").await.unwrap(), crit);
+    // A deeper label gets every missing ancestor, outermost first.
+    p.ensure_label("Fini/Receipts/2026").await.unwrap();
+    let names: Vec<String> = label_posts(&mock).iter().map(|b| b["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(&names[3..], ["Fini/Receipts", "Fini/Receipts/2026"]);
+    // A user label outside Fini gets no Fini parent.
+    p.ensure_label("Clients/Acme").await.unwrap();
+    assert!(label_named(&mock, "Clients/Acme").is_some());
+    assert!(label_named(&mock, "Clients").is_none());
+}
+
+/// Patrick's account after 0.1.5: visible flat `fini/class/*` labels already on messages.
+/// The first label listing renames them in place under a new `Fini` parent: same ids, so
+/// every message keeps its label, and nothing is created beside an old name.
+#[tokio::test]
+async fn tri_14_legacy_flat_labels_are_renamed_in_place_on_first_sync() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    let important = seed_label(&mock, "fini/class/important", &msg);
+    let marketing = seed_label(&mock, "fini/class/marketing", &msg);
+    let notification = seed_label(&mock, "fini/class/notification", &msg);
+    let done = seed_label(&mock, "fini/done", &msg);
+    let screened = seed_label(&mock, "fini/screened-out", &msg);
+    let (p, _) = provider(&mock).await;
+
+    let boxes = p.list_mailboxes().await.unwrap();
+
+    for (id, name) in [
+        (&important, "Fini/Important"),
+        (&marketing, "Fini/Marketing"),
+        (&notification, "Fini/Notification"),
+        (&done, "Fini/Done"),
+        (&screened, "Fini/Screened Out"),
+    ] {
+        assert_eq!(label_named(&mock, name).map(|l| l.id).as_ref(), Some(id), "{name} keeps the old id");
+        assert!(boxes.iter().any(|b| &b.provider_mailbox_id == id && b.name == name), "listed as {name}");
+    }
+    assert!(mock.with(|s| s.labels.iter().all(|l| !l.name.starts_with("fini/"))), "no old name left");
+    assert!(label_named(&mock, "Fini").is_some(), "the parent exists");
+    // Renamed, not recreated: one POST (the parent), and the parent came before any rename.
+    let reqs: Vec<_> = mock.requests().into_iter().filter(|r| r.path.contains("/labels")).collect();
+    let posts: Vec<_> = reqs.iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert!(posts[0].body.contains("\"Fini\""));
+    let first_patch = reqs.iter().position(|r| r.method == "PATCH").expect("renamed by labels.patch");
+    assert!(reqs.iter().position(|r| r.method == "POST").unwrap() < first_patch, "parent before the renames");
+    // The message still carries every label, by the same ids.
+    let on_msg = mock.labels_of(&msg);
+    for id in [&important, &marketing, &notification, &done, &screened] {
+        assert!(on_msg.contains(id));
+    }
+    // Once per launch: a later listing renames nothing.
+    mock.clear_requests();
+    p.list_mailboxes().await.unwrap();
+    assert_eq!(mock.requests().iter().filter(|r| r.method != "GET").count(), 0);
+    // A class label asked for by its new name is the renamed one, not a new label.
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    assert_eq!(mock.requests().iter().filter(|r| r.method == "POST").count(), 0);
+}
+
+/// The labels cache fills only once the legacy labels are renamed (REQ-PRV-43,
+/// REQ-TRI-14): the first call after launch is `ensure_label` itself, and every later
+/// lookup comes from the cache, by the new names and the old ids, with no listing.
+#[tokio::test]
+async fn prv_43_tri_14_label_cache_holds_the_renamed_labels() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    let important = seed_label(&mock, "fini/class/important", &msg);
+    let done = seed_label(&mock, "fini/done", &msg);
+    let (p, _) = provider(&mock).await;
+    // No list_mailboxes first: ensure_label's own lookup runs the migration.
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    assert!(mock.with(|s| s.labels.iter().all(|l| !l.name.starts_with("fini/"))), "migrated");
+    mock.clear_requests();
+    assert_eq!(p.ensure_label("Fini/Done").await.unwrap(), done);
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    // The old name is canonicalised to the new one and found in the cache.
+    assert_eq!(p.ensure_label("fini/class/important").await.unwrap(), important);
+    let reqs = mock.requests();
+    assert_eq!(reqs.iter().filter(|r| r.path.ends_with("/labels") && r.method == "GET").count(), 0, "served from the cache: {reqs:?}");
+    assert_eq!(reqs.iter().filter(|r| r.method == "POST" || r.method == "PATCH").count(), 0, "nothing created or renamed again");
+}
+
+/// Gmail names are case-insensitive: while an old `fini/done` is still there (its rename
+/// refused), asking for `Fini/Done` reuses it instead of creating a conflicting label.
+#[tokio::test]
+async fn tri_14_ensure_label_reuses_a_legacy_label_whose_rename_was_refused() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    let done = seed_label(&mock, "fini/done", &msg);
+    let important = seed_label(&mock, "fini/class/important", &msg);
+    mock.script(Some("PATCH"), "/labels/", 400, r#"{"error":{"code":400,"message":"Invalid request"}}"#, None, 2);
+    let (p, _) = provider(&mock).await;
+    let boxes = p.list_mailboxes().await.unwrap();
+    assert!(boxes.iter().any(|b| b.name == "fini/done"), "old name still listed");
+    assert_eq!(p.ensure_label("Fini/Done").await.unwrap(), done);
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    // Mid-migration the old names still read as Fini's labels.
+    assert_eq!(fini_core::Label::parse("fini/class/important"), fini_core::Label::Class(fini_core::MailClass::Important));
+    assert_eq!(fini_core::Label::parse("fini/done"), fini_core::Label::parse("Fini/Done"));
+    assert_eq!(mock.with(|s| s.labels.iter().filter(|l| l.name.eq_ignore_ascii_case("fini/done") || l.name.eq_ignore_ascii_case("Fini/Done")).count()), 1);
+}
+
+/// A label hidden by an older Fini is shown again when it is renamed.
+#[tokio::test]
+async fn tri_14_rename_shows_a_label_an_older_fini_hid() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    let crit = seed_label(&mock, "fini/class/critical", &msg);
+    mock.with(|s| {
+        let l = s.labels.iter_mut().find(|l| l.id == crit).unwrap();
+        l.label_list_visibility = Some("labelHide".into());
+        l.message_list_visibility = Some("hide".into());
+    });
+    let (p, _) = provider(&mock).await;
+    p.list_mailboxes().await.unwrap();
+    let c = label_named(&mock, "Fini/Critical").unwrap();
+    assert_eq!(c.id, crit);
+    assert_eq!(c.label_list_visibility.as_deref(), Some("labelShow"));
+    assert_eq!(c.message_list_visibility.as_deref(), Some("show"));
+}
+
+/// The state record's label keeps its name `fini/state` (older Fini builds find it by
+/// that name) and is not renamed by the migration.
+#[tokio::test]
+async fn prv_34_state_label_keeps_its_name_through_the_migration() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    seed_label(&mock, "fini/class/important", &msg);
+    let (p, _) = provider(&mock).await;
+    p.write_state_record(&serde_json::json!({"version":1})).await.unwrap();
+    let state = label_named(&mock, "fini/state").expect("state label kept its name");
+    assert_eq!(state.label_list_visibility.as_deref(), Some("labelHide"));
+    assert!(label_named(&mock, "Fini/Important").is_some(), "the class label was still renamed");
+    assert_eq!(p.read_state_record().await.unwrap(), Some(serde_json::json!({"version":1})));
+    let body: serde_json::Value = serde_json::from_str(
+        &mock.requests().into_iter().find(|r| r.method == "POST" && r.path.ends_with("/labels") && r.body.contains("fini/state")).unwrap().body,
+    )
+    .unwrap();
+    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    assert!(!keys.contains(&"id") && !keys.contains(&"type"), "output-only fields sent: {keys:?}");
+}
+
+/// If Gmail refuses the hidden state label as it refused the hidden class labels, the
+/// record is still written, under a label with the name alone.
+#[tokio::test]
+async fn prv_34_state_record_written_when_the_hidden_label_is_refused() {
     let mock = MockGmail::start().await;
     let (p, _) = provider(&mock).await;
     mock.script(Some("POST"), "/labels", 400, r#"{"error":{"code":400,"message":"Invalid request"}}"#, None, 1);
-    let id = p.ensure_label("fini/class/critical").await.expect("created on the retry");
-    let posts: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "POST" && r.path.ends_with("/labels")).collect();
-    assert_eq!(posts.len(), 2, "one refused, one retried");
-    let retry: serde_json::Value = serde_json::from_str(&posts[1].body).unwrap();
-    assert_eq!(retry, serde_json::json!({"name": "fini/class/critical"}));
-    assert!(mock.with(|s| s.labels.iter().any(|l| l.id == id && l.name == "fini/class/critical")));
-}
-
-/// REQ-TRI-14: the class labels Fini creates (`fini/class/*`) are hidden from Gmail's
-/// label list (and message list); a user label it creates stays visible.
-#[tokio::test]
-async fn tri_14_class_labels_created_hidden_from_label_list() {
-    let mock = MockGmail::start().await;
-    let (p, _) = provider(&mock).await;
-    let crit = p.ensure_label("fini/class/critical").await.unwrap();
-    let acme = p.ensure_label("Clients/Acme").await.unwrap();
-    let labels = mock.with(|s| s.labels.clone());
-    let find = |id: &str| labels.iter().find(|l| l.id == id).cloned().unwrap();
-    let c = find(&crit);
-    assert_eq!(c.name, "fini/class/critical");
-    assert_eq!(c.label_list_visibility.as_deref(), Some("labelHide"));
-    assert_eq!(c.message_list_visibility.as_deref(), Some("hide"));
-    let a = find(&acme);
-    assert_eq!(a.label_list_visibility.as_deref(), Some("labelShow"));
-    assert_eq!(a.message_list_visibility.as_deref(), Some("show"));
-    // Asking again finds the existing label rather than creating a second one.
-    assert_eq!(p.ensure_label("fini/class/critical").await.unwrap(), crit);
-    assert_eq!(mock.with(|s| s.labels.iter().filter(|l| l.name == "fini/class/critical").count()), 1);
+    p.write_state_record(&serde_json::json!({"version":1})).await.unwrap();
+    assert!(label_named(&mock, "fini/state").is_some());
+    assert_eq!(p.read_state_record().await.unwrap(), Some(serde_json::json!({"version":1})));
 }

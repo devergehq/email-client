@@ -628,10 +628,31 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
         ("GET", ["labels"]) => ok(&ListLabelsResponse { labels: s.labels.clone() }),
         ("POST", ["labels"]) => {
             let mut l: Label = serde_json::from_slice(&body).expect("label body");
+            // Gmail compares label names ignoring case: `fini/done` and `Fini/Done` conflict.
+            if s.labels.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)) {
+                return json(409, LABEL_CONFLICT);
+            }
             l.id = s.next("Label_");
             l.label_type = Some("user".into());
             s.labels.push(l.clone());
             ok(&l)
+        }
+        ("PATCH", ["labels", id]) => {
+            let patch: serde_json::Value = serde_json::from_slice(&body).expect("label patch body");
+            let Some(i) = s.labels.iter().position(|l| l.id == *id) else { return json(404, fixtures::ERROR_404) };
+            if let Some(name) = patch.get("name").and_then(|n| n.as_str()) {
+                if s.labels.iter().any(|x| x.id != *id && x.name.eq_ignore_ascii_case(name)) {
+                    return json(409, LABEL_CONFLICT);
+                }
+                s.labels[i].name = name.to_string();
+            }
+            if let Some(v) = patch.get("messageListVisibility").and_then(|v| v.as_str()) {
+                s.labels[i].message_list_visibility = Some(v.to_string());
+            }
+            if let Some(v) = patch.get("labelListVisibility").and_then(|v| v.as_str()) {
+                s.labels[i].label_list_visibility = Some(v.to_string());
+            }
+            ok(&s.labels[i].clone())
         }
         ("GET", ["messages"]) => {
             let label = q.get("labelIds").cloned();
@@ -769,6 +790,9 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
 }
 
 /// The raw bytes the mock holds for a message.
+/// Gmail's answer to a label name that exists, ignoring case.
+const LABEL_CONFLICT: &str = r#"{"error":{"code":409,"message":"Label name exists or conflicts","errors":[{"reason":"conflict"}],"status":"ABORTED"}}"#;
+
 pub fn raw_of(mock: &MockGmail, id: &str) -> Option<Vec<u8>> {
     mock.with(|s| s.messages.get(id).map(|m| m.raw.clone()))
 }

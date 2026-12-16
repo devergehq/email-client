@@ -126,11 +126,12 @@ async fn prv_43_ensure_label_lists_labels_once() {
         }
     }
     assert_eq!(mock.count("GET", "/labels"), 0, "known labels come from the cache");
-    // A new label: one list on the miss, one create, then cached.
+    // A new label: one list on the miss, then its `Fini` parent and the label are
+    // created (REQ-TRI-14), and both are cached.
     p.ensure_label("fini/class/critical").await.unwrap();
     p.ensure_label("fini/class/critical").await.unwrap();
     assert_eq!(mock.count("GET", "/labels"), 1);
-    assert_eq!(mock.count("POST", "/labels"), 1);
+    assert_eq!(mock.count("POST", "/labels"), 2);
 }
 
 /// A first sync's classification writes, one per message and alternating classes,
