@@ -1,0 +1,612 @@
+{
+ "frame": "window-thread-reading-light",
+ "pen_id": "j9gvwy",
+ "scene": "reading",
+ "appearance": "light",
+ "window": "main",
+ "size": [
+  1440,
+  944
+ ],
+ "generated_by": "scripts/parity-manifest.py",
+ "nodes": [
+  {
+   "name": "Titlebar",
+   "path": "Window — Thread Reading — Light / Titlebar",
+   "role": "region",
+   "bounds": [
+    0,
+    0,
+    1440,
+    44
+   ],
+   "selector": "toolbar",
+   "check": "xywh"
+  },
+  {
+   "name": "Toolbar View",
+   "path": "Window — Thread Reading — Light / Titlebar / Toolbar Title / Toolbar View",
+   "role": "text",
+   "bounds": [
+    240,
+    14,
+    45,
+    16
+   ],
+   "selector": "view-title",
+   "check": "xyh",
+   "text": {
+    "content": "Thread",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Toolbar Scope",
+   "path": "Window — Thread Reading — Light / Titlebar / Toolbar Title / Toolbar Scope",
+   "role": "text",
+   "bounds": [
+    293,
+    14,
+    159,
+    16
+   ],
+   "selector": "toolbar-scope",
+   "check": "xyh",
+   "text": {
+    "content": "Important › Harbour Legal",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Toolbar Search",
+   "path": "Window — Thread Reading — Light / Titlebar / Toolbar Search",
+   "role": "region",
+   "bounds": [
+    1040,
+    8,
+    320,
+    28
+   ],
+   "selector": "search",
+   "check": "xywh"
+  },
+  {
+   "name": "Sidebar",
+   "path": "Window — Thread Reading — Light / Body / Sidebar",
+   "role": "region",
+   "bounds": [
+    0,
+    44,
+    224,
+    863
+   ],
+   "selector": "sidebar",
+   "check": "xywh"
+  },
+  {
+   "name": "Brand Row",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Brand Row",
+   "role": "region",
+   "bounds": [
+    12,
+    64,
+    200,
+    18
+   ],
+   "selector": "sidebar-brand",
+   "check": "xywh"
+  },
+  {
+   "name": "App Name",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Brand Row / App Name",
+   "role": "text",
+   "bounds": [
+    20,
+    64,
+    38,
+    18
+   ],
+   "selector": "sidebar-app-name",
+   "check": "xyh",
+   "text": {
+    "content": "Riffle",
+    "size": 15,
+    "weight": 700,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Inbox Item",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Views Section / Inbox Item",
+   "role": "region",
+   "bounds": [
+    12,
+    129,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-inbox",
+   "check": "xywh"
+  },
+  {
+   "name": "Inbox Label",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Label",
+   "role": "text",
+   "bounds": [
+    44,
+    135,
+    107,
+    16
+   ],
+   "selector": "sidebar-label-inbox",
+   "check": "xyh",
+   "text": {
+    "content": "Inbox",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Important Item",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Views Section / Important Item",
+   "role": "region",
+   "bounds": [
+    12,
+    159,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-important",
+   "check": "xywh"
+  },
+  {
+   "name": "Important Label",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Views Section / Important Item / Important Label",
+   "role": "text",
+   "bounds": [
+    58,
+    165,
+    129,
+    16
+   ],
+   "selector": "sidebar-label-important",
+   "check": "xyh",
+   "text": {
+    "content": "Important",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Accounts Heading",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Accounts Section / Accounts Heading",
+   "role": "text",
+   "bounds": [
+    12,
+    437,
+    68,
+    13
+   ],
+   "selector": "sidebar-heading-accounts",
+   "check": "xyh",
+   "text": {
+    "content": "ACCOUNTS",
+    "size": 11,
+    "weight": 600,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Personal Item",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Accounts Section / Personal Item",
+   "role": "region",
+   "bounds": [
+    12,
+    492,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-personal",
+   "check": "xywh"
+  },
+  {
+   "name": "Personal Label",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Accounts Section / Personal Item / Personal Label",
+   "role": "text",
+   "bounds": [
+    38,
+    499,
+    148,
+    16
+   ],
+   "selector": "sidebar-label-personal",
+   "check": "xyh",
+   "text": {
+    "content": "Personal",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Deverge Item",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Accounts Section / Deverge Item",
+   "role": "region",
+   "bounds": [
+    12,
+    524,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-deverge",
+   "check": "xywh"
+  },
+  {
+   "name": "Client Item",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Accounts Section / Client Item",
+   "role": "region",
+   "bounds": [
+    12,
+    556,
+    200,
+    30
+   ],
+   "selector": "sidebar-item-client",
+   "check": "xywh"
+  },
+  {
+   "name": "Agents Heading",
+   "path": "Window — Thread Reading — Light / Body / Sidebar / Agents Section / Agents Heading",
+   "role": "text",
+   "bounds": [
+    12,
+    610,
+    49,
+    13
+   ],
+   "selector": "sidebar-heading-agents",
+   "check": "xyh",
+   "text": {
+    "content": "AGENTS",
+    "size": 11,
+    "weight": 600,
+    "colour_token": "faint",
+    "colour": "#737379"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Reading Pane",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane",
+   "role": "region",
+   "bounds": [
+    224,
+    44,
+    1216,
+    863
+   ],
+   "selector": "reader",
+   "check": "xywh"
+  },
+  {
+   "name": "Message Header",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Header",
+   "role": "region",
+   "bounds": [
+    344,
+    72,
+    976,
+    107
+   ],
+   "selector": "reader-header",
+   "check": "xyw"
+  },
+  {
+   "name": "Message Chips",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Header / Message Chips",
+   "role": "region",
+   "bounds": [
+    344,
+    72,
+    301,
+    23
+   ],
+   "selector": "reader-chips",
+   "check": "xywh"
+  },
+  {
+   "name": "Message Subject",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Header / Message Subject",
+   "role": "text",
+   "bounds": [
+    344,
+    107,
+    976,
+    27
+   ],
+   "selector": "reader-subject",
+   "check": "xyh",
+   "text": {
+    "content": "Signed: Services Agreement v3 — countersign by Fri",
+    "size": 22,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "From Row",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Header / From Row",
+   "role": "region",
+   "bounds": [
+    344,
+    146,
+    976,
+    33
+   ],
+   "selector": "reader-from-3",
+   "check": "xywh"
+  },
+  {
+   "name": "From Name",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Header / From Row / From Column / From Name",
+   "role": "text",
+   "bounds": [
+    384,
+    146,
+    320,
+    16
+   ],
+   "selector": "reader-from-name-3",
+   "check": "xyh",
+   "text": {
+    "content": "Harbour Legal  <contracts@harbourlegal.example>",
+    "size": 13,
+    "weight": 500,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Agent Summary Card",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Agent Summary Card",
+   "role": "region",
+   "bounds": [
+    344,
+    199,
+    976,
+    57
+   ],
+   "selector": "thread-summary",
+   "check": "xywh"
+  },
+  {
+   "name": "Thread Stack",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Thread Stack",
+   "role": "region",
+   "bounds": [
+    344,
+    276,
+    976,
+    124
+   ],
+   "selector": "thread-stack",
+   "check": "xywh"
+  },
+  {
+   "name": "Thread Stack / Collapsed Message[0]",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Thread Stack / Collapsed Message[0]",
+   "role": "region",
+   "bounds": [
+    344,
+    276,
+    976,
+    36
+   ],
+   "selector": "reader-card-line-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Thread Stack / Collapsed Message[1]",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Thread Stack / Collapsed Message[1]",
+   "role": "region",
+   "bounds": [
+    344,
+    320,
+    976,
+    36
+   ],
+   "selector": "reader-card-line-1",
+   "check": "xywh"
+  },
+  {
+   "name": "Thread Stack / Collapsed Message[2]",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Thread Stack / Collapsed Message[2]",
+   "role": "region",
+   "bounds": [
+    344,
+    364,
+    976,
+    36
+   ],
+   "selector": "reader-card-line-2",
+   "check": "xywh"
+  },
+  {
+   "name": "Message Body",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Body",
+   "role": "region",
+   "bounds": [
+    344,
+    420,
+    976,
+    224
+   ],
+   "selector": "reader-body-3",
+   "check": "xyw"
+  },
+  {
+   "name": "Body Para 1",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Body / Body Para 1",
+   "role": "text",
+   "bounds": [
+    344,
+    420,
+    976,
+    22
+   ],
+   "selector": "reader-para-3-0",
+   "check": "xy",
+   "text": {
+    "content": "Hi Patrick,",
+    "size": 14,
+    "weight": 400,
+    "colour_token": "body",
+    "colour": "#2A2A2E"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Attachment",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Message Body / Attachment",
+   "role": "region",
+   "bounds": [
+    344,
+    608,
+    302,
+    36
+   ],
+   "selector": "attachment-3-0",
+   "check": "xyh"
+  },
+  {
+   "name": "Inline Reply Prompt",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Message / Inline Reply Prompt",
+   "role": "region",
+   "bounds": [
+    344,
+    664,
+    976,
+    40
+   ],
+   "selector": "reply-prompt",
+   "check": "xywh"
+  },
+  {
+   "name": "Metadata Panel",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Metadata Panel",
+   "role": "region",
+   "bounds": [
+    224,
+    729,
+    1216,
+    178
+   ],
+   "selector": "metadata-panel",
+   "check": "xywh"
+  },
+  {
+   "name": "Metadata Title",
+   "path": "Window — Thread Reading — Light / Body / Reading Pane / Metadata Panel / Metadata Header / Metadata Title",
+   "role": "text",
+   "bounds": [
+    288,
+    745,
+    111,
+    15
+   ],
+   "selector": "metadata-title",
+   "check": "xyh",
+   "text": {
+    "content": "Message metadata",
+    "size": 12,
+    "weight": 600,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Shortcut Bar",
+   "path": "Window — Thread Reading — Light / Shortcut Bar",
+   "role": "region",
+   "bounds": [
+    0,
+    907,
+    1440,
+    37
+   ],
+   "selector": "footer",
+   "check": "xywh"
+  },
+  {
+   "name": "Done Shortcut",
+   "path": "Window — Thread Reading — Light / Shortcut Bar / Done Shortcut",
+   "role": "region",
+   "bounds": [
+    20,
+    916,
+    55,
+    19
+   ],
+   "selector": "footer-hint-0",
+   "check": "xywh"
+  },
+  {
+   "name": "Done Shortcut Label",
+   "path": "Window — Thread Reading — Light / Shortcut Bar / Done Shortcut / Done Shortcut Label",
+   "role": "text",
+   "bounds": [
+    45,
+    918,
+    30,
+    15
+   ],
+   "selector": "footer-hint-label-0",
+   "check": "xyh",
+   "text": {
+    "content": "Done",
+    "size": 12,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Sync Status",
+   "path": "Window — Thread Reading — Light / Shortcut Bar / Sync Status",
+   "role": "region",
+   "bounds": [
+    1151,
+    918,
+    269,
+    15
+   ],
+   "selector": "footer-status",
+   "check": "yh"
+  }
+ ]
+}

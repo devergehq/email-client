@@ -1,19 +1,21 @@
-//! Design-conformance capture (`scripts/design-diff.sh`): open one window at a
-//! design frame's size with the design's own content, screenshot it by window
-//! number, and quit. Driven by environment variables so the product binary is
-//! the thing captured:
+//! Design-conformance capture (`scripts/design-diff.sh`) and the design's
+//! mail. A capture is a normal launch (`launch::start`) whose mail comes
+//! from the offline provider: the frames' messages go through the real hub,
+//! sync, rules, triage, store and mirror, exactly as Gmail mail does, and
+//! nothing here writes the shell's `Mailbox` directly. Driven by
+//! environment variables so the product binary is the thing captured:
 //!
 //! - `FINI_CAPTURE=<out.png>` turns capture mode on.
 //! - `FINI_SCENE=<name>` picks the scene (default `inbox`).
 //! - `FINI_APPEARANCE=light|dark` (default `light`).
 
-use crate::state::fixture::Builder;
+use crate::integration::offline::{Letter, OfflineMail};
+use crate::launch::FixedClock;
 use crate::state::layout::{Frame, WindowKind};
-use crate::state::mailbox::Mailbox;
 use crate::theme::ThemeMode;
 use crate::views::main::model::{SharedRef, WindowModel};
-use gpui::App;
 use fini_core::class::MailClass;
+use gpui::App;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -46,164 +48,216 @@ impl CaptureRequest {
 pub const NOW: i64 = 1_796_942_460_000;
 pub const TZ: i32 = 660;
 
+pub const CLOCK: FixedClock = FixedClock { now_ms: NOW, tz_offset_min: TZ };
+
 /// Minutes before 9:41, in Unix ms.
 fn t(mins_before_941: i64) -> i64 {
     NOW - mins_before_941 * 60_000
 }
 
-/// The mailbox the design frames show (window-unified-inbox-*.png).
-pub fn mailbox(scene: &str) -> Mailbox {
-    use MailClass::*;
-    let b = Builder::default()
-        .account("personal", "Personal", "patrick@personal.example")
-        .account("deverge", "Deverge", "patrick@deverge.example")
-        .account("client", "Client", "patrick@client.example")
-        .thread("deverge", "t-harbour", "Harbour Legal", "Signed: Services Agreement v3 — countersign by Fri", Critical, &[fini_core::label::Label::Starred, fini_core::label::Label::Important])
-        .snippet("t-harbour", "Both parties have signed except Deverge. Please countersign by Friday 5pm AEDT.")
-        .from_addr("t-harbour", "contracts@harbourlegal.example")
-        .at("t-harbour", t(0))
-        .thread("personal", "t-google", "Google", "New sign-in on Windows", Critical, &[])
-        .snippet("t-google", "A new sign-in on Windows was detected for your account.")
-        .at("t-google", t(3))
-        .thread("client", "t-sam", "Sam Okafor", "Re: Sprint 12 scope — one change on payments", Important, &[])
-        .snippet("t-sam", "Thanks for the breakdown. Can we move the refund flow into the next sprint?")
-        .at("t-sam", t(29))
-        .thread("personal", "t-mia", "Mia Chen", "Dinner Saturday?", Important, &[])
-        .snippet("t-mia", "We could do the new place on Brunswick St, 7pm works for us.")
-        .at("t-mia", t(46))
-        .thread("deverge", "t-xero", "Xero", "BAS for Oct–Dec is ready to lodge", Important, &[])
-        .snippet("t-xero", "Your activity statement has been prepared and is ready for review.")
-        .at("t-xero", t(81))
-        .thread("client", "t-github", "GitHub", "[tc-portal] Review requested on #9512", Important, &[])
-        .snippet("t-github", "Patrick, you have been requested to review: Refactor billing adjustments.")
-        .at("t-github", t(60 * 24))
-        .thread("deverge", "t-aws", "AWS Billing", "Your invoice for November is available", Important, &[])
-        .snippet("t-aws", "Total due: USD 412.88. View the invoice in the Billing and Cost Management console.")
-        .at("t-aws", t(60 * 24 + 30))
-        .thread("deverge", "t-linear", "Linear", "Weekly digest", Notification, &[])
-        .thread("personal", "t-shop", "Shop", "Winter sale", Marketing, &[])
-        // The frame draws only Harbour Legal as unread.
-        .without("t-sam", &[fini_core::label::Label::Unread])
-        .without("t-mia", &[fini_core::label::Label::Unread])
-        .without("t-xero", &[fini_core::label::Label::Unread])
-        .without("t-github", &[fini_core::label::Label::Unread])
-        .without("t-aws", &[fini_core::label::Label::Unread])
-        .attachments("t-harbour", 1)
-        // The Screener frame's three new senders and a blocked one.
-        .thread("deverge", "t-olivia", "Olivia Park", "Intro: design partnership for Q1?", Important, &[fini_core::label::Label::Screener])
-        .snippet("t-olivia", "Hi Patrick — I run a small product studio in Melbourne and saw your work on Allele.")
-        .from_addr("t-olivia", "olivia@northwind.example")
-        .at("t-olivia", t(-21))
-        .thread("personal", "t-deals", "deals@shopmail.example", "48 hours only: 40% off everything", Marketing, &[fini_core::label::Label::Screener])
-        .snippet("t-deals", "List-Unsubscribe present · bulk sender")
-        .from_addr("t-deals", "deals@shopmail.example")
-        .at("t-deals", t(26))
-        .thread("client", "t-status", "noreply@status.example", "Scheduled maintenance 14 Dec", Notification, &[fini_core::label::Label::Screener])
-        .snippet("t-status", "Planned maintenance window, 14 Dec 02:00–04:00 UTC.")
-        .from_addr("t-status", "noreply@status.example")
-        .at("t-status", t(61))
-        .thread("personal", "t-spam1", "promo@offers.example", "You have won", Marketing, &[fini_core::label::Label::ScreenedOut])
-        .without("t-spam1", &[fini_core::label::Label::Inbox]);
-    let mut mb = lane_extras(b, scene).build();
-    lane_tags(&mut mb, scene);
-    // The frame's footer and Agents card: every account synced, one agent
-    // connected over MCP with three actions to review.
-    for a in &mut mb.accounts {
-        a.last_sync = Some("09:40".into());
-    }
-    mb.mcp_enabled = true;
-    // The Screener frame's Allowed tab: senders let through so far.
-    mb.screener_allowed.insert(fini_core::ids::AccountId::new("deverge"), 212);
-    mb.agents = vec![crate::state::mailbox::AgentPresence {
-        name: "Bob via MCP".into(),
-        live: true,
-        summary: "Marked 12 newsletters done, starred 1 contract, drafted 2 replies for review.".into(),
-        to_review: 3,
-    }];
-    mb
-}
-
-/// The lane frames' extra threads: the Critical lane's four
-/// (window-critical-lane) and the Notifications lane's six
-/// (window-notifications-lane). Other scenes keep the inbox frame's mail.
-fn lane_extras(b: Builder, scene: &str) -> Builder {
-    use fini_core::label::Label::Important as Imp;
-    use MailClass::*;
+/// The design's Settings for `scene`: the frames' three accounts in the
+/// sidebar's order, and the appearance. A capture writes this as its
+/// settings.json, so the app loads it as it loads a person's.
+pub fn settings(scene: &str, dark: bool) -> crate::settings::Settings {
+    let mut s = crate::settings::Settings::default();
+    s.theme = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    accounts(&mut s);
     match scene {
-        "critical" => b
-            .snippet("t-harbour", "Deadline Fri 5:00 pm AEDT · DocuSign")
-            .thread("deverge", "t-ato", "ATO", "Your BAS for Oct–Dec is due 28 Feb", Critical, &[])
-            .snippet("t-ato", "Amount payable $4,812.00 · lodge via Xero")
-            .at("t-ato", t(81))
-            .snippet("t-google", "If this wasn't you, secure your account now")
-            .at("t-google", t(159))
-            .thread("client", "t-sam-cr", "Sam Okafor", "Change request: refund flow into Sprint 12", Critical, &[])
-            .snippet("t-sam-cr", "Needs your yes/no before Thursday standup")
-            .at("t-sam-cr", t(60 * 24)),
-        "notifications" => b
-            .thread("client", "t-gh-review", "GitHub", "Review requested: tc-portal #9512", Notification, &[Imp])
-            .snippet("t-gh-review", "You were requested by a teammate · 3 files")
-            .at("t-gh-review", t(11))
-            .thread("deverge", "t-vercel", "Vercel", "Deploy failed: pn-website production", Notification, &[Imp])
-            .snippet("t-vercel", "Build error in app/layout.tsx")
-            .at("t-vercel", t(39))
-            .thread("deverge", "t-aws-inv", "AWS Billing", "November invoice available — USD 412.88", Notification, &[Imp])
-            .snippet("t-aws-inv", "")
-            .at("t-aws-inv", t(90))
-            .thread("client", "t-gh-ci", "GitHub", "[tc-portal] CI passed on dev", Notification, &[Imp])
-            .snippet("t-gh-ci", "")
-            .at("t-gh-ci", t(103))
-            .thread("personal", "t-linear-d", "Linear", "3 issues assigned to you this week", Notification, &[Imp])
-            .snippet("t-linear-d", "")
-            .at("t-linear-d", t(121))
-            .thread("deverge", "t-sentry", "Sentry", "New issue: TypeError in checkout.ts", Notification, &[Imp])
-            .snippet("t-sentry", "12 events · 4 users")
-            .at("t-sentry", t(166)),
-        // The thread-reading frame: three earlier messages above the newest.
-        "reading" | "reply" => b
-            .earlier("t-harbour", 1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", t(5491))
-            .earlier("t-harbour", 2, "Patrick D'Orival", "patrick@deverge.example", "Thanks — happy with 9.2 if the cap is fees paid in the prior 12 months.", t(5349))
-            .earlier("t-harbour", 3, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Agreed. Sending v3 through DocuSign shortly.", t(4356)),
-        // The search frame's last result: a starred booking from Monday.
-        "search" => b
-            .thread("personal", "t-qantas", "Qantas", "Your booking is confirmed — SYD to MEL", Important, &[fini_core::label::Label::Starred])
-            .snippet("t-qantas", "Booking reference QF7K2P. Check in opens 24 hours before departure.")
-            .without("t-qantas", &[fini_core::label::Label::Unread])
-            .at("t-qantas", t(4 * 60 * 24)),
-        _ => b,
+        "settings" => settings_pane(&mut s, "compose"),
+        x if x.starts_with("settings-") => settings_pane(&mut s, &x["settings-".len()..]),
+        x if x.starts_with("add-") => settings_pane(&mut s, "accounts"),
+        _ => {}
+    }
+    s
+}
+
+/// The frames' three accounts, in the order the inbox sidebar lists them.
+fn accounts(s: &mut crate::settings::Settings) {
+    use crate::settings::model::AccountSettings;
+    if !s.accounts.is_empty() {
+        return;
+    }
+    let acc = |id: &str, address: &str, name: &str, label: &str, color: u8, ownership: &str| AccountSettings {
+        id: id.into(),
+        kind: "gmail".into(),
+        address: address.into(),
+        name: name.into(),
+        label: label.into(),
+        color,
+        ownership: ownership.into(),
+        unified: true,
+        sync_enabled: true,
+        ..Default::default()
+    };
+    s.accounts = vec![
+        acc("personal", "patrick@personal.example", "Personal", "PER", 5, "mine"),
+        acc("deverge", "patrick@deverge.example", "Deverge", "DEV", 3, "mine"),
+        acc("client", "patrick@client.example", "Client", "CLI", 1, "client"),
+    ];
+}
+
+fn letter(account: &str, thread: &str, from: (&str, &str), subject: &str, mins: i64, class: MailClass, mail: &mut OfflineMail) -> Letter {
+    mail.memory.push((account.into(), from.1.to_lowercase(), class));
+    Letter::new(account, thread, &format!("{thread}-m1"), from, subject, t(mins))
+}
+
+/// The mail the design frames show (window-unified-inbox-*.png and the
+/// frames built on it), as Gmail would hold it, plus the sender memory that
+/// classes it. Read rows are read in Gmail; the classes come from the rules
+/// pipeline at sync.
+pub fn mail(scene: &str) -> OfflineMail {
+    use MailClass::*;
+    let mut m = OfflineMail::default();
+    let mut v = vec![];
+    let mut l = letter("deverge", "t-harbour", ("Harbour Legal", "contracts@harbourlegal.example"), "Signed: Services Agreement v3 — countersign by Fri", 0, Critical, &mut m);
+    l.raw = Some(harbour_raw());
+    l.starred = true;
+    l.important = true;
+    l.snippet = Some("Both parties have signed except Deverge. Please countersign by Friday 5pm AEDT.".into());
+    v.push(l);
+    let mut l = letter("personal", "t-google", ("Google", "no-reply@accounts.google.com"), "New sign-in on Windows", 3, Critical, &mut m);
+    l.body = "A new sign-in on Windows was detected for your account.".into();
+    v.push(l);
+    // Rows 2–6: Sam is unread (the frame draws him at 600 in text), the rest read.
+    let rows: &[(&str, &str, &str, &str, &str, &str, i64, bool)] = &[
+        ("client", "t-sam", "Sam Okafor", "sam@client.example", "Re: Sprint 12 scope — one change on payments", "Thanks for the breakdown. Can we move the refund flow into the next sprint?", 29, true),
+        ("personal", "t-mia", "Mia Chen", "mia@personal-friends.example", "Dinner Saturday?", "We could do the new place on Brunswick St, 7pm works for us.", 46, false),
+        ("deverge", "t-xero", "Xero", "messaging@xero.example", "BAS for Oct–Dec is ready to lodge", "Your activity statement has been prepared and is ready for review.", 81, false),
+        ("client", "t-github", "GitHub", "notifications@github.example", "[tc-portal] Review requested on #9512", "Patrick, you have been requested to review: Refactor billing adjustments.", 60 * 24, false),
+        ("deverge", "t-aws", "AWS Billing", "billing@aws.example", "Your invoice for November is available", "Total due: USD 412.88. View the invoice in the Billing and Cost Management console.", 60 * 24 + 30, false),
+    ];
+    for (acct, th, name, email, subject, body, mins, unread) in rows {
+        let mut l = letter(acct, th, (name, email), subject, *mins, Important, &mut m);
+        l.body = (*body).into();
+        l.unread = *unread;
+        v.push(l);
+    }
+    let mut l = letter("deverge", "t-linear", ("Linear", "digest@linear.example"), "Weekly digest", 120, Notification, &mut m);
+    l.body = "Your weekly summary.".into();
+    v.push(l);
+    let mut l = letter("personal", "t-shop", ("Shop", "sale@shop.example"), "Winter sale", 150, Marketing, &mut m);
+    l.body = "Up to 40% off.".into();
+    v.push(l);
+    scene_mail(scene, &mut v, &mut m);
+    m.letters = v;
+    m
+}
+
+/// The other frames' extra mail: the reading frame's earlier messages, the
+/// lanes' threads, the Screener's new senders and the search result.
+fn scene_mail(scene: &str, v: &mut Vec<Letter>, m: &mut OfflineMail) {
+    use MailClass::*;
+    let plain = |l: &mut Letter, body: &str| l.body = body.into();
+    match scene {
+        "reading" | "reply" => {
+            let earlier: &[(u8, &str, &str, &str, i64)] = &[
+                (1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", 5491),
+                (2, "Patrick D'Orival", "patrick@deverge.example", "Thanks — happy with 9.2 if the cap is fees paid in the prior 12 months.", 5349),
+                (3, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Agreed. Sending v3 through DocuSign shortly.", 4356),
+            ];
+            for (n, name, email, body, mins) in earlier {
+                let mut l = Letter::new("deverge", "t-harbour", &format!("t-harbour-e{n}"), (name, email), "Re: Services Agreement v3", t(*mins));
+                l.body = (*body).into();
+                l.unread = false;
+                l.inbox = *n != 2;
+                v.push(l);
+            }
+        }
+        "critical" => {
+            let mut l = letter("deverge", "t-ato", ("ATO", "noreply@ato.example"), "Your BAS for Oct–Dec is due 28 Feb", 81, Critical, m);
+            plain(&mut l, "Amount payable $4,812.00 · lodge via Xero");
+            v.push(l);
+            let mut l = letter("client", "t-sam-cr", ("Sam Okafor", "sam@client.example"), "Change request: refund flow into Sprint 12", 60 * 24, Critical, m);
+            plain(&mut l, "Needs your yes/no before Thursday standup");
+            v.push(l);
+        }
+        "notifications" => {
+            let rows: &[(&str, &str, &str, &str, &str, &str, i64)] = &[
+                ("client", "t-gh-review", "GitHub", "review@github.example", "Review requested: tc-portal #9512", "You were requested by a teammate · 3 files", 11),
+                ("deverge", "t-vercel", "Vercel", "notifications@vercel.example", "Deploy failed: pn-website production", "Build error in app/layout.tsx", 39),
+                ("deverge", "t-aws-inv", "AWS Billing", "invoices@aws.example", "November invoice available — USD 412.88", "", 90),
+                ("client", "t-gh-ci", "GitHub", "ci@github.example", "[tc-portal] CI passed on dev", "", 103),
+                ("personal", "t-linear-d", "Linear", "assigned@linear.example", "3 issues assigned to you this week", "", 121),
+                ("deverge", "t-sentry", "Sentry", "alerts@sentry.example", "New issue: TypeError in checkout.ts", "12 events · 4 users", 166),
+            ];
+            for (acct, th, name, email, subject, body, mins) in rows {
+                let mut l = letter(acct, th, (name, email), subject, *mins, Notification, m);
+                l.important = true;
+                plain(&mut l, body);
+                v.push(l);
+            }
+        }
+        "screener" => {
+            // First-time senders: no sender memory, so the Screener holds them.
+            let rows: &[(&str, &str, &str, &str, &str, &str, i64)] = &[
+                ("deverge", "t-olivia", "Olivia Park", "olivia@northwind.example", "Intro: design partnership for Q1?", "Hi Patrick — I run a small product studio in Melbourne and saw your work on Allele.", -21),
+                ("personal", "t-deals", "deals@shopmail.example", "deals@shopmail.example", "48 hours only: 40% off everything", "List-Unsubscribe present · bulk sender", 26),
+                ("client", "t-status", "noreply@status.example", "noreply@status.example", "Scheduled maintenance 14 Dec", "Planned maintenance window, 14 Dec 02:00–04:00 UTC.", 61),
+            ];
+            for (acct, th, name, email, subject, body, mins) in rows {
+                let mut l = Letter::new(acct, th, &format!("{th}-m1"), (name, email), subject, t(*mins));
+                plain(&mut l, body);
+                v.push(l);
+            }
+        }
+        "search" => {
+            let mut l = letter("personal", "t-qantas", ("Qantas", "bookings@qantas.example"), "Your booking is confirmed — SYD to MEL", 4 * 60 * 24, Important, m);
+            plain(&mut l, "Booking reference QF7K2P. Check in opens 24 hours before departure.");
+            l.unread = false;
+            l.starred = true;
+            v.push(l);
+        }
+        _ => {}
     }
 }
 
-/// The lane frames' reason chips and the Critical lane's tab counts.
-fn lane_tags(mb: &mut Mailbox, scene: &str) {
-    let tags: &[(&str, &str)] = match scene {
-        "critical" => &[("t-harbour", "Contract"), ("t-ato", "Money due"), ("t-google", "Security"), ("t-sam-cr", "Decision")],
-        "notifications" => &[("t-vercel", "Failed"), ("t-aws-inv", "Invoice"), ("t-gh-ci", "Muted rule"), ("t-linear-d", "Digest"), ("t-sentry", "Alert")],
-        _ => &[],
-    };
-    for (id, tag) in tags {
-        mb.tags.insert(fini_core::ids::ThreadId::new(*id), tag.to_string());
-    }
-    if scene == "reading" {
-        mb.summaries.insert(
-            fini_core::ids::ThreadId::new("t-harbour"),
-            crate::state::mailbox::ThreadSummary {
-                by: "local model (llama3.1:8b)".into(),
-                text: "4 messages. Contract v3 is signed by the other party; you must countersign by Fri 5pm AEDT. Only change: clause 9.2 liability cap.".into(),
-            },
-        );
-        mb.touch();
-    }
-    // Every frame that shows Harbour Legal names Bob as the one who starred it.
-    mb.starred_by.insert(fini_core::ids::ThreadId::new("t-harbour"), "Bob".into());
-    if scene == "critical" {
-        if let Some(th) = mb.threads.iter_mut().find(|t| t.id.as_str() == "t-google") {
-            th.subject = "Security alert: new sign-in on Windows".into();
+/// A design scene's app state without a window server (tests): the scene's
+/// mail synced through the offline provider, the hub installed, its model
+/// mirrored. The integration lives for the rest of the thread.
+pub fn shared(scene: &str, dark: bool) -> SharedRef {
+    use crate::keymap::{Keymap, Platform, Preset};
+    use crate::views::main::model::Shared;
+    let mut s = Shared::new(crate::state::mailbox::Mailbox::empty(), Keymap::defaults(Platform::Mac, Preset::Fini));
+    s.settings = settings(scene, dark);
+    s.now_ms = NOW;
+    s.tz_offset_min = TZ;
+    let shared: SharedRef = std::rc::Rc::new(std::cell::RefCell::new(s));
+    sync_offline(&shared, &mail(scene));
+    shared
+}
+
+thread_local! {
+    static OFFLINE: std::cell::RefCell<Vec<(tokio::runtime::Runtime, crate::integration::Integration, PathBuf)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Connect `shared`'s accounts to the offline provider holding `mail`, sync
+/// them to the end on this thread, install the hub and mirror it.
+pub fn sync_offline(shared: &SharedRef, mail: &OfflineMail) -> std::sync::Arc<crate::integration::Hub> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("fini-offline-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&dir);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+    let mut integ = crate::integration::offline::integration();
+    let hub = integ.hub.clone();
+    let store = crate::integration::offline::open_store(&dir).expect("offline store");
+    let desktop = std::sync::Arc::new(crate::attachments::desktop::RecordingDesktop::default());
+    crate::storage::Storage::new(store.clone(), desktop, dir.join("Downloads")).install(Some(&hub));
+    let settings = shared.borrow().settings.clone();
+    crate::integration::runtime::apply_settings(&hub, &settings);
+    crate::integration::offline::connect(&settings, mail, &hub, &crate::compose::engine(shared), store);
+    let want = mail.letters.len();
+    for _ in 0..20 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        rt.block_on(integ.tick(now));
+        if hub.triage.lock().unwrap().inbox.message_count() >= want {
+            break;
         }
-        mb.critical_waiting = 2;
-        mb.critical_done_today = 9;
-        mb.touch();
     }
+    crate::integration::install(hub.clone());
+    crate::integration::runtime::mirror_if_changed(&hub, shared, 0);
+    OFFLINE.with(|o| o.borrow_mut().push((rt, integ, dir)));
+    hub
 }
 
 /// Harbour Legal's message as the frame's reader shows it: the body, the
@@ -221,25 +275,6 @@ pub fn harbour_raw() -> Vec<u8> {
     }
     raw.extend_from_slice(b"\r\n--b1--\r\n");
     raw
-}
-
-/// Point the reader at the frame's message: its raw source, Gmail's facts
-/// and a local re-verification that agrees with the provider.
-pub fn configure_reader() {
-    use fini_mime::authres::AuthStatus;
-    use fini_mime::localauth::{LocalAuthResult, LocalDkim};
-    let id = fini_core::ids::MessageId::new("t-harbour-m1");
-    let mut src = crate::reader::MemorySource::default();
-    src.insert(id.clone(), harbour_raw());
-    src.facts.insert(
-        id.clone(),
-        fini_mime::metadata::ProviderFacts { labels: vec!["INBOX".into(), "IMPORTANT".into(), "STARRED".into()], thread_id: Some("18c4f2a9e1".into()), ..Default::default() },
-    );
-    src.local.insert(
-        id,
-        LocalAuthResult { dkim: vec![LocalDkim { domain: "harbourlegal.example".into(), selector: "hl1".into(), status: AuthStatus::Pass }], dmarc: Some(AuthStatus::Pass), dmarc_domain: Some("harbourlegal.example".into()) },
-    );
-    crate::reader::configure(|s| s.source = Box::new(src));
 }
 
 /// Open the metadata panel in every reader, as the frame draws it.
@@ -363,27 +398,7 @@ pub fn settings_pane(s: &mut crate::settings::Settings, id: &str) {
         .iter()
         .map(|a| SignatureRow { address: (*a).into(), source: "gmail".into(), ..Default::default() })
         .collect();
-    // The frames' three accounts, Deverge first and selected.
-    use crate::settings::model::AccountSettings;
-    if s.accounts.is_empty() {
-        let acc = |id: &str, address: &str, name: &str, label: &str, color: u8, ownership: &str| AccountSettings {
-            id: id.into(),
-            kind: "gmail".into(),
-            address: address.into(),
-            name: name.into(),
-            label: label.into(),
-            color,
-            ownership: ownership.into(),
-            unified: true,
-            sync_enabled: true,
-            ..Default::default()
-        };
-        s.accounts = vec![
-            acc("deverge", "patrick@deverge.example", "Deverge", "DEV", 3, "mine"),
-            acc("personal", "patrick@personal.example", "Personal", "PER", 5, "mine"),
-            acc("client", "patrick@client.example", "Client", "CLI", 1, "client"),
-        ];
-    }
+    accounts(s);
     let ui = s.extra.entry("ui").or_insert_with(|| serde_json::Value::Object(Default::default()));
     if let Some(o) = ui.as_object_mut() {
         o.insert("settings_pane".into(), serde_json::Value::from(id));
@@ -483,8 +498,87 @@ pub fn sync_activity(cx: &mut App) {
     crate::views::activity::set_sources(cx, std::rc::Rc::new(move |_| statuses.clone()), ring);
 }
 
+/// The main window a scene shows, set up as its frame draws it: the view,
+/// the cursor, the reader layout and any open overlay. The capture and the
+/// parity tests both start from this.
+pub fn scene_model(shared: SharedRef, scene: &str) -> WindowModel {
+    let mut model = WindowModel::new(shared, WindowKind::Viewer);
+    model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
+    // The inbox frames show the Important tab; the Screener frame its list.
+    model.view = match scene {
+        "screener" => crate::state::mailbox::View::Screener,
+        "critical" => crate::state::mailbox::View::Critical,
+        "notifications" => crate::state::mailbox::View::Notifications,
+        "raw" => crate::state::mailbox::View::Inbox,
+        _ => crate::state::mailbox::View::Important,
+    };
+    if matches!(scene, "reading" | "reply") {
+        // Reader Off (stacked) with Harbour Legal open full width.
+        model.layout.reader = crate::state::layout::ReaderPosition::Off;
+        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
+        model.stacked_open = true;
+        model.focus = crate::views::main::model::Pane::Reader;
+    }
+    if scene == "search" {
+        search_results(&mut model);
+    }
+    if scene == "menu" {
+        row_menu(&mut model);
+    }
+    if let Some(state) = scene.strip_prefix("empty-") {
+        empty_list(&mut model, state);
+    }
+    if scene == "reply" {
+        open_reply(&mut model);
+    }
+    // The palette and shortcut frames: open over the Important list, the
+    // palette with a query typed in (Snooze is unshipped in M1, so not the frame's "snooze").
+    if scene == "palette" {
+        model.run("fini.palette");
+        model.palette_type("go to");
+    }
+    if scene == "shortcuts" {
+        model.run("fini.shortcuts");
+    }
+    if matches!(scene, "screener" | "notifications") {
+        // The cursor on the first new sender, below the Critical band's rows.
+        model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
+    }
+    model
+}
+
+/// Open readers as the scene's frame draws them: with the metadata panel
+/// showing (a late toggle may never be drawn), or the raw source frame's raw
+/// view. Returns whether the scene shows the raw view.
+pub fn prepare_reader(scene: &str) -> bool {
+    let raw = scene == "raw";
+    crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
+    raw
+}
+
+/// Once sync has brought in all `letters` messages and the mirror has run,
+/// open the scene's window and capture it once it has painted, then quit.
+pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest, letters: usize) {
+    cx.spawn(async move |cx| {
+        for _ in 0..200 {
+            let synced = crate::integration::hub().is_some_and(|h| h.triage.lock().unwrap().inbox.message_count() >= letters);
+            if synced {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+        }
+        let _ = cx.update(|cx| {
+            if let Some(h) = crate::integration::hub() {
+                crate::integration::runtime::mirror_if_changed(&h, &shared, 0);
+            }
+            open_scene(cx, shared, req)
+        });
+    })
+    .detach();
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
-pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
+fn open_scene(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     if let Some(state) = req.scene.strip_prefix("add-") {
         // onboarding frames (D151): Settings › Accounts with the add sheet open.
         settings_pane(&mut shared.borrow_mut().settings, "accounts");
@@ -532,53 +626,8 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         cx.activate(true);
         return capture_after(cx, req, false);
     }
-    let mut model = WindowModel::new(shared, WindowKind::Viewer);
-    model.frame = Some(Frame { x: 80.0, y: 60.0, w: 1440.0, h: 944.0 });
-    // The inbox frames show the Important tab; the Screener frame its list.
-    model.view = match req.scene.as_str() {
-        "screener" => crate::state::mailbox::View::Screener,
-        "critical" => crate::state::mailbox::View::Critical,
-        "notifications" => crate::state::mailbox::View::Notifications,
-        "raw" => crate::state::mailbox::View::Inbox,
-        _ => crate::state::mailbox::View::Important,
-    };
-    if matches!(req.scene.as_str(), "reading" | "reply") {
-        // Reader Off (stacked) with Harbour Legal open full width.
-        model.layout.reader = crate::state::layout::ReaderPosition::Off;
-        model.cursor = model.rows().iter().position(|r| r.thread.as_str() == "t-harbour").unwrap_or(0);
-        model.stacked_open = true;
-        model.focus = crate::views::main::model::Pane::Reader;
-    }
-    if req.scene == "search" {
-        search_results(&mut model);
-    }
-    if req.scene == "menu" {
-        row_menu(&mut model);
-    }
-    if let Some(state) = req.scene.strip_prefix("empty-") {
-        empty_list(&mut model, state);
-    }
-    if req.scene == "reply" {
-        open_reply(&mut model);
-    }
-    // The palette and shortcut frames: open over the Important list, the
-    // palette with a query typed in (Snooze is unshipped in M1, so not the frame's "snooze").
-    if req.scene == "palette" {
-        model.run("fini.palette");
-        model.palette_type("go to");
-    }
-    if req.scene == "shortcuts" {
-        model.run("fini.shortcuts");
-    }
-    if matches!(req.scene.as_str(), "screener" | "notifications") {
-        // The cursor on the first new sender, below the Critical band's rows.
-        model.cursor = model.rows().iter().position(|r| !r.critical_band).unwrap_or(0);
-    }
-    configure_reader();
-    // Open with the panel showing: a late toggle may never be drawn. The
-    // raw source frame shows the raw view instead (opened once painted).
-    let raw = req.scene == "raw";
-    crate::reader::configure(|s| if raw { s.raw_on_open = true } else { s.metadata_on_open = true });
+    let model = scene_model(shared, &req.scene);
+    let raw = prepare_reader(&req.scene);
     crate::app::open_main(cx, model).detach();
     cx.activate(true);
     capture_after(cx, req, !raw);

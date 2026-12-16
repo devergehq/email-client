@@ -5,6 +5,7 @@ pub mod activity;
 pub mod attachments;
 pub mod compose;
 pub mod main;
+pub mod probe;
 pub mod reader;
 pub mod search;
 pub mod settings;

@@ -1752,9 +1752,8 @@ impl WindowModel {
     }
 
     /// The unread-thread count shown against each [`Self::sidebar`] row
-    /// (REQ-TRI-28), aligned with it; `None` where no count is drawn. With
-    /// the integration running the counts come from
-    /// `Triage::inbox.sidebar_counts`, else from the shell's mailbox.
+    /// (REQ-TRI-28), aligned with it; `None` where no count is drawn. The
+    /// counts come from `Triage::inbox.sidebar_counts`.
     pub fn sidebar_counts(&self) -> Vec<Option<usize>> {
         let rows = self.sidebar();
         if let Some(hub) = crate::inbox::live_hub() {
@@ -1779,23 +1778,9 @@ impl WindowModel {
                 })
                 .collect();
         }
-        let s = self.shared.borrow();
-        let mb = &s.mailbox;
-        // Band rows count only against Inbox; every other inbox view counts
-        // its own class (REQ-TRI-28: 2 critical, 7 important, 41 other).
-        const COUNTED: [View; 9] = [View::Inbox, View::Important, View::Other, View::Notifications, View::Marketing, View::Screener, View::Starred, View::Snoozed, View::Muted];
-        let c = mb.unread_counts(&COUNTED, &self.filter);
-        rows.iter()
-            .enumerate()
-            .map(|(i, (_, v))| match v {
-                Some(v) if COUNTED.contains(v) => c.views.get(v).copied(),
-                Some(_) => None,
-                None => {
-                    let a = self.sidebar_account(i)?;
-                    Some(c.accounts.get(&a).copied().unwrap_or(0))
-                }
-            })
-            .collect()
+        // No hub, no counts: the shell's mailbox is a mirror of the hub and
+        // never a second source (docs/design/PARITY.md: one data path).
+        rows.iter().map(|_| None).collect()
     }
 
     /// The Critical row of the sidebar: unread critical threads in the filter,
@@ -1806,9 +1791,7 @@ impl WindowModel {
             let filter = if self.filter.is_empty() { AccountFilter::All } else { AccountFilter::Only(self.filter.iter().cloned().collect()) };
             return hub.triage.lock().unwrap().inbox.sidebar_counts(&filter).critical;
         }
-        let s = self.shared.borrow();
-        let mb = &s.mailbox;
-        mb.rows(&View::Inbox, &self.filter).iter().filter(|r| r.critical_band && mb.is_unread(&r.thread)).count()
+        0
     }
 
     // ---- dialogs -------------------------------------------------------

@@ -6,6 +6,7 @@
 //! (REQ-RDR-06, REQ-RDR-17, REQ-RDR-18). Every colour, font, size and radius
 //! comes from `crate::theme` (REQ-APP-01).
 
+use crate::views::probe::Probe;
 use crate::areas::Slot;
 use crate::reader::state::{plain_paragraphs, Card, Effect, ReaderState};
 use crate::reader::{raw_mode_label, ReaderArea, ORIGINAL_COLOURS};
@@ -289,11 +290,12 @@ fn message_header(w: &WindowModel, tid: &ThreadId, t: &Theme, from_row: Option<A
         chips = chips.child(chip(t, crate::icons::icon("star", 12., link).into_any_element(), l));
     }
     let mut head = div()
+        .debug_selector(|| "reader-header".into())
         .flex()
         .flex_col()
         .gap(px(12.))
         .child(chips)
-        .child(div().id("reader-subject").debug_selector(|| "reader-subject".into()).w_full().child(text(t, subject, "text.primary", "font.reader.subject")));
+        .child(div().id("reader-subject").w_full().child(text(t, subject, "text.primary", "font.reader.subject").probe("reader-subject")));
     if let Some(f) = from_row {
         head = head.child(f);
     }
@@ -453,8 +455,8 @@ fn card(area: &ReaderArea, i: usize, t: &Theme, dark: bool, clock: (i64, i32), b
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(tx(name_line, 13., 16., 500., t.hsla("text.primary"), false))
-                .child(tx(to_line, 12., 15., 400., t.hsla("text.tertiary"), false)),
+                .child(tx(name_line, 13., 16., 500., t.hsla("text.primary"), false).probe(format!("reader-from-name-{i}")))
+                .child(tx(to_line, 12., 15., 400., t.hsla("text.tertiary"), false).probe(format!("reader-to-{i}"))),
         );
     if c.reply_to_mismatch {
         let rt = c.parsed.header("Reply-To").map(|h| h.value.clone()).unwrap_or_default();
@@ -729,7 +731,7 @@ fn metadata_panel(area: &ReaderArea, t: &Theme, w: &WindowModel, class: Option<f
                 .items_center()
                 .gap(px(10.))
                 .child(crate::icons::icon("scan-search", 14., sec))
-                .child(tx("Message metadata", 12., 15., 600., sec, false))
+                .child(tx("Message metadata", 12., 15., 600., sec, false).probe("metadata-title"))
                 .child(div().flex_1())
                 .child(tx(format!("{key}  raw headers"), 11., 15., 400., ter, true)),
         );

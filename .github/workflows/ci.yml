@@ -54,6 +54,34 @@ jobs:
       - name: Test output (only when the gate fails)
         if: failure()
         run: cargo test --workspace --no-fail-fast
+      # Design parity (docs/design/PARITY.md). The manifests must match the
+      # design dumps and maps; then the structural test, which m1-check's
+      # cargo test already ran, prints its per-node table here.
+      - name: Design parity manifests are current
+        run: python3 scripts/parity-manifest.py --check
+      - name: Design parity (structure, every gated frame)
+        run: cargo test -p fini-app --test app parity -- --nocapture --test-threads=1
+      # Waivers and thresholds loosen the gate: say so on the PR.
+      - name: Flag changes to parity waivers and thresholds
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch -q --depth=1 origin "${{ github.base_ref }}"
+          for f in docs/design/parity/waivers.json docs/design/parity/thresholds.json; do
+            if ! git diff --quiet FETCH_HEAD -- "$f"; then
+              echo "::warning file=$f::This PR changes $f, which loosens or tightens the design gate. A reviewer must approve it (PR template)."
+            fi
+          done
+      - name: Pixel gate (design-diff per frame against stored thresholds)
+        run: |
+          pip3 install --quiet --break-system-packages pillow
+          bash scripts/design-gate.sh
+      - name: Pixel gate side-by-sides
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: design-diff
+          path: target/design-diff/*.png
+          if-no-files-found: ignore
 
   # REQ-PLT-03: fini-mcp's tests run against the stub PlatformServices on Linux.
   linux-stub:

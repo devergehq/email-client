@@ -5,6 +5,7 @@ pub mod a11y;
 pub mod model;
 
 use crate::app::{self, RunCommand};
+use crate::views::probe::Probe;
 use crate::state::mailbox::View;
 use crate::state::layout::{Column, Mode, ReaderPosition, WindowKind, DIVIDER_HIT, READER_BODY_MAX};
 use crate::theme::{AccentRole, Theme, RADIUS_CARD, RADIUS_CHIP, RADIUS_INPUT, RADIUS_POPOVER, SPACING, TOOLBAR_HEIGHT};
@@ -104,6 +105,11 @@ fn hit_sender(from: &str) -> String {
         Some((name, _)) if !name.is_empty() => name.to_string(),
         _ => from.trim_matches(['<', '>']).to_string(),
     }
+}
+
+/// A sidebar entry's selector name: "All accounts" → `all-accounts`.
+fn slug(s: &str) -> String {
+    s.trim().to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 fn h(t: &Theme, name: &str) -> Hsla {
@@ -278,7 +284,7 @@ impl MainView {
             let (title, status) = crate::views::compose::window_title(m).unwrap_or_else(|| ("New message".into(), None));
             return bar
                 .relative()
-                .child(div().absolute().inset_0().flex().items_center().justify_center().child(div().debug_selector(|| "view-title".into()).child(text(title, h(t, "text.primary"), 600.0))))
+                .child(div().absolute().inset_0().flex().items_center().justify_center().child(text(title, h(t, "text.primary"), 600.0).probe("view-title")))
                 .child(div().flex_1())
                 .when_some(status, |d, s| d.child(div().debug_selector(|| "draft-status".into()).font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child(s)))
                 .into_any_element();
@@ -290,8 +296,8 @@ impl MainView {
         let mut title = div().id("list-segment").debug_selector(|| "list-segment".into()).flex_1().min_w_0().flex().items_center().gap(px(8.));
         if let Some(crumb) = m.thread_breadcrumb() {
             // A thread open full width: "Thread  Important › Harbour Legal" (D140).
-            title = title.child(div().debug_selector(|| "view-title".into()).child(text("Thread".into(), h(t, "text.primary"), 600.0)));
-            title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0)));
+            title = title.child(text("Thread".into(), h(t, "text.primary"), 600.0).probe("view-title"));
+            title = title.child(div().debug_selector(|| "thread-breadcrumb".into()).child(text(crumb, h(t, "text.tertiary"), 400.0).probe("toolbar-scope")));
         } else if m.kind == WindowKind::Viewer {
             // A search's title is "Search"; its query stays in the search box (window-search-results).
             let name = if self.raw_open() {
@@ -301,10 +307,10 @@ impl MainView {
             } else {
                 m.view.title()
             };
-            title = title.child(div().debug_selector(|| "view-title".into()).child(text(name, h(t, "text.primary"), 600.0)));
+            title = title.child(text(name, h(t, "text.primary"), 600.0).probe("view-title"));
             let tokens = m.filter_tokens();
             if tokens.is_empty() {
-                title = title.child(text("All accounts".into(), h(t, "text.tertiary"), 400.0));
+                title = title.child(text("All accounts".into(), h(t, "text.tertiary"), 400.0).probe("toolbar-scope"));
             }
             for (i, (tok, color)) in tokens.into_iter().enumerate() {
                 title = title.child(
@@ -349,7 +355,7 @@ impl MainView {
                     .bg(h(t, "bg.row.hover"))
                     .when(m.focus == Pane::Search, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
                     .child(crate::icons::icon("search", 14.0, h(t, "text.tertiary")))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(text(search_text, h(t, if empty { "text.tertiary" } else { "text.primary" }), 400.0)))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(text(search_text, h(t, if empty { "text.tertiary" } else { "text.primary" }), 400.0).text_size(px(12.)).probe("search-placeholder")))
                     .child(div().font_family(mono).text_size(px(11.)).text_color(h(t, "text.tertiary")).child("/"))
                     .on_click(cx.listener(|this, _, window, cx| this.run("fini.search", None, window, cx))),
             );
@@ -492,7 +498,7 @@ impl MainView {
         let ui = t.font("font.ui").family;
         let mono = t.font("font.mono");
         let text = |s: String, color: Hsla, size: f32, weight: f32| div().font_family(ui).text_size(px(size)).line_height(px((size * 1.21).round())).font_weight(gpui::FontWeight(weight)).text_color(color).child(s);
-        let heading = |s: &str| div().pb(px(10.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0)).into_any_element();
+        let heading = |s: &str| div().pb(px(10.)).child(text(s.to_uppercase(), h(t, "text.tertiary"), 11.0, 600.0).probe(format!("sidebar-heading-{}", slug(s)))).into_any_element();
         if !rail {
             // Brand row: app name and what is left to triage in the inbox.
             let left = counts.first().cloned().flatten().unwrap_or_else(|| "0".into());
@@ -503,16 +509,19 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .px(px(8.))
-                    .child(text("Fini".into(), h(t, "text.primary"), 15.0, 700.0))
-                    .child(text(format!("{left} left"), h(t, "text.tertiary"), 12.0, 400.0)),
+                    .child(text("Fini".into(), h(t, "text.primary"), 15.0, 700.0).probe("sidebar-app-name"))
+                    .child(text(format!("{left} left"), h(t, "text.tertiary"), 12.0, 400.0).probe("sidebar-left")),
             );
             col = col.child(div().h(px(24.)).flex_none());
             col = col.child(heading("Views"));
         }
         let mut accounts_started = false;
         for (i, (label_text, view)) in entries.into_iter().enumerate() {
-            // The Critical lane is the Inbox's band opened out: Inbox stays lit (D139).
-            let selected = view.as_ref() == Some(&self.model.view) || (self.model.view == View::Critical && view == Some(View::Inbox));
+            // The Critical lane is the Inbox's band opened out, and Important,
+            // Other and Agent drafts are the Inbox's tabs: Inbox stays lit
+            // (D139; the unified-inbox frames light Inbox over the Important tab).
+            let in_inbox = matches!(self.model.view, View::Critical | View::Important | View::Other | View::AgentDrafts);
+            let selected = if in_inbox { view == Some(View::Inbox) } else { view.as_ref() == Some(&self.model.view) };
             let account_id = if view.is_none() { self.model.sidebar_account(i) } else { None };
             let account = account_id.is_some();
             let heading_row = view.is_none() && !account;
@@ -541,7 +550,7 @@ impl MainView {
                         .rounded(px(6.))
                         .hover(|d| d.bg(h(t, "bg.row.hover")))
                         .child(crate::icons::icon("layers", 15.0, h(t, "text.secondary")))
-                        .child(div().flex_1().child(text("All accounts".into(), h(t, "text.secondary"), 13.0, 400.0)))
+                        .child(div().flex_1().child(text("All accounts".into(), h(t, "text.secondary"), 13.0, 400.0).probe("sidebar-label-all-accounts")))
                         .child(text(total.to_string(), h(t, "text.tertiary"), 12.0, 400.0))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.model.filter.clear();
@@ -570,9 +579,16 @@ impl MainView {
                 _ => (None, 8.0, label_text.clone(), None),
             };
             let fg = if selected { h(t, "text.primary") } else { h(t, "text.secondary") };
+            // Accounts by id, views by name (the parity manifests' selectors).
+            let item = match (&account_id, &view) {
+                (Some(a), _) => a.as_str().to_string(),
+                (None, Some(v)) => slug(&v.title()),
+                (None, None) => slug(&label_text),
+            };
+            let item_sel = format!("sidebar-item-{item}");
             let mut row = div()
                 .id(("sidebar-row", i))
-                .debug_selector(move || format!("sidebar-row-{i}"))
+                .debug_selector(move || item_sel.clone())
                 .role(Role::Link)
                 .aria_label(aria)
                 .aria_selected(selected)
@@ -599,7 +615,7 @@ impl MainView {
                             .aria_label(format!("Show folders of {label_text}"))
                             .aria_expanded(open)
                             .flex_1()
-                            .child(text(label_text.clone(), fg, 13.0, 400.0))
+                            .child(text(label_text.clone(), fg, 13.0, 400.0).probe(format!("sidebar-label-{item}")))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.model.click_disclosure(i);
@@ -612,7 +628,7 @@ impl MainView {
                     row = row.child(crate::icons::icon(name, 14.0, fg));
                 }
                 if !rail {
-                    row = row.child(div().flex_1().min_w_0().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 })));
+                    row = row.child(div().flex_1().min_w_0().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 }).probe(format!("sidebar-label-{item}"))));
                 }
             }
             if !rail {
@@ -637,7 +653,7 @@ impl MainView {
                 }
                 if let Some(n) = count {
                     let color = if selected { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
-                    row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0)));
+                    row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0).probe(format!("sidebar-countv-{item}"))));
                 }
                 if let Some(k) = key {
                     row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).line_height(px(16.)).text_color(h(t, "text.tertiary")).child(k));
@@ -861,8 +877,8 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(txt(t, name, 13.0, if on { 600.0 } else { 400.0 }, label_color))
-                            .when(count > 0, |d| d.child(txt(t, count.to_string(), 12.0, if on { 600.0 } else { 400.0 }, count_color))),
+                            .child(txt(t, name, 13.0, if on { 600.0 } else { 400.0 }, label_color).probe(format!("list-tab-label-{k}")))
+                            .when(count > 0, |d| d.child(txt(t, count.to_string(), 12.0, 400.0, count_color).probe(format!("list-tab-count-{k}")))),
                     )
                     .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
                     .when_some(v, |d, v| {
@@ -917,7 +933,10 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .px(px(12.))
+            // The frame strokes the 3 pt bar inside the card: content starts
+            // 12 pt from the card's edge, not 12 pt past the bar.
+            .pl(px(9.))
+            .pr(px(12.))
             .py(px(8.))
             .rounded(px(8.))
             .bg(h(t, "bg.critical.tint"))
@@ -935,7 +954,7 @@ impl MainView {
                     .items_center()
                     .gap(px(8.))
                     .child(crate::icons::icon("triangle-alert", 13.0, t.accent_hsla(AccentRole::Link)))
-                    .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link))),
+                    .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link)).probe("critical-band-title")),
             );
         for (k, r) in band.iter().enumerate() {
             let unscreened = mb.awaiting_screen(&r.thread);
@@ -1073,7 +1092,7 @@ impl MainView {
             .pb(px(12.))
             .border_t_1()
             .border_color(h(t, "border.subtle"))
-            .child(txt(t, search.unwrap_or_else(|| format!("{imp} important · {other} other")), 12.0, 400.0, h(t, "text.tertiary")))
+            .child(txt(t, search.unwrap_or_else(|| format!("{imp} important · {other} other")), 12.0, 400.0, h(t, "text.tertiary")).probe("list-footer-text"))
             .into_any_element()
     }
 
@@ -1171,7 +1190,7 @@ impl MainView {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color)))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color).probe(format!("row-sender-{i}"))))
             .when_some(lane, |d, lane| {
                 d.child(
                     div()
@@ -1201,7 +1220,7 @@ impl MainView {
             .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
             .child(div().flex_1())
             .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
-            .child(div().debug_selector(move || format!("row-time-{i}")).child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary"))));
+            .child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary")).probe(format!("row-time-{i}")));
         // Every line ends in an ellipsis inside the row's padding: min_w_0 and
         // overflow_hidden all the way down, or a long subject pushes past the
         // column into the reader (Patrick, 0.1.9).
@@ -1212,10 +1231,11 @@ impl MainView {
             let snippet_el = label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
             let snippet_el = if snippet_lines >= 2 { snippet_el.line_clamp(2) } else { snippet_el.whitespace_nowrap() };
             main = main
-                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").w_full().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-subject-{i}")))
+                // The frames set an unread subject at 500 in $text, a read one at 400 in $text-2.
+                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").font_weight(gpui::FontWeight(if unread { 500. } else { 400. })).text_color(h(t, if unread { "text.primary" } else { "text.sender.read" })).w_full().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().probe(format!("row-subject-{i}")))
                 // The snippet stops about two thirds across, as in the inbox
                 // frames, leaving the space under the time empty (D148).
-                .child(snippet_el.max_w(gpui::relative(0.68)).debug_selector(move || format!("row-snippet-{i}")));
+                .child(snippet_el.max_w(gpui::relative(0.68)).probe(format!("row-snippet-{i}")));
         }
         if !decisions.is_empty() {
             let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
@@ -1256,7 +1276,8 @@ impl MainView {
             .when(m.view != View::Screener, |d| d.h(px(row_h)))
             .flex_none()
             .overflow_hidden()
-            .px(px(12.))
+            // 12 pt inside the frame's inner stroke: the 1 pt border plus 11.
+            .px(px(11.))
             // Compact's 32 pt row holds one 16 pt line: its padding shrinks to fit.
             .py(px(if snippet_lines > 0 || m.view == View::Screener { 12. } else { ((row_h - 16.) / 2.).clamp(0., 12.) }))
             .flex()
@@ -1296,7 +1317,8 @@ impl MainView {
                     d.child(
                         div()
                             .flex_none()
-                            .px(px(7.))
+                            // The frame's 7 pt inset includes its inner stroke.
+                            .px(px(6.))
                             .py(px(3.))
                             .rounded(px(5.))
                             .border_1()
@@ -1425,7 +1447,7 @@ impl MainView {
                                     .border_color(h(t, "border.subtle"))
                                     .child(div().font_family(mono).text_size(px(11.)).line_height(px(15.)).text_color(h(t, "text.primary")).child(keys)),
                             )
-                            .child(txt(t, name, 12.0, 400.0, h(t, "text.secondary"))),
+                            .child(txt(t, name, 12.0, 400.0, h(t, "text.secondary")).probe(format!("footer-hint-label-{k}"))),
                     );
                 }
             }
@@ -1457,7 +1479,7 @@ impl MainView {
                     .items_center()
                     .gap(px(6.))
                     .child(div().size(px(7.)).rounded_full().bg(h(t, if healthy { "success.text" } else { "warning.text" })))
-                    .child(txt(t, m.footer_status(), 12.0, 400.0, h(t, "text.tertiary"))),
+                    .child(txt(t, m.footer_status(), 12.0, 400.0, h(t, "text.tertiary")).probe("footer-status-text")),
             )
             .into_any_element()
     }

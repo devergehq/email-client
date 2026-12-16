@@ -146,11 +146,14 @@ fn key_06_e_in_rendered_list_removes_row(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn win_03_app_19_critical_chip_renders_and_jumps(cx: &mut TestAppContext) {
-    let mut b = Builder::default().account("dev", "DEV", "d@x").thread("dev", "c1", "A", "a", MailClass::Critical, &[]).thread("dev", "c2", "B", "b", MailClass::Critical, &[]);
-    for i in 0..5 {
-        b = b.thread("dev", &format!("s{i}"), "S", "s", MailClass::Important, &[fini_core::label::Label::Starred]);
-    }
-    let (view, vcx, _) = open(cx, b.build());
+    // Critical counts come from the hub: two Critical threads (Harbour Legal,
+    // Google) synced through the offline provider.
+    let shared = fini_app::design_capture::shared("inbox", false);
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(shared, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
     view.update(vcx, |v, _| v.model.go(fini_app::state::mailbox::View::Starred));
     vcx.run_until_parked();
     let chip = vcx.debug_bounds("critical-chip").expect("chip drawn");
@@ -159,6 +162,9 @@ fn win_03_app_19_critical_chip_renders_and_jumps(cx: &mut TestAppContext) {
         assert_eq!(v.model.view, fini_app::state::mailbox::View::Inbox);
         assert!(v.model.rows()[v.model.cursor].critical_band);
     });
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    fini_app::integration::runtime::uninstall();
 }
 
 #[gpui::test]
@@ -543,7 +549,7 @@ fn reading_frame_full_width_thread(cx: &mut TestAppContext) {
 #[gpui::test]
 fn compose_window_follows_the_new_message_frame(cx: &mut TestAppContext) {
     use fini_app::design_capture;
-    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(design_capture::mailbox("compose"), Keymap::defaults(Platform::Mac, Preset::Fini))));
+    let shared: SharedRef = design_capture::shared("compose", false);
     shared.borrow_mut().now_ms = design_capture::NOW;
     shared.borrow_mut().tz_offset_min = design_capture::TZ;
     let s2 = shared.clone();
@@ -589,7 +595,7 @@ fn compose_window_follows_the_new_message_frame(cx: &mut TestAppContext) {
 fn inline_reply_follows_the_reply_frame(cx: &mut TestAppContext) {
     use fini_app::design_capture;
     use fini_app::views::main::model::Pane;
-    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(design_capture::mailbox("reply"), Keymap::defaults(Platform::Mac, Preset::Fini))));
+    let shared: SharedRef = design_capture::shared("reply", false);
     shared.borrow_mut().now_ms = design_capture::NOW;
     let s2 = shared.clone();
     cx.update(|cx| app::init(cx, s2));
@@ -746,8 +752,7 @@ fn empty_list_follows_the_states_frame(cx: &mut TestAppContext) {
 fn empty_list_capture_scenes_draw_headless(cx: &mut TestAppContext) {
     use fini_app::views::main::model::EmptyKind;
     for (state, kind) in [("clear", EmptyKind::Clear), ("loading", EmptyKind::Loading), ("offline", EmptyKind::Offline), ("auth", EmptyKind::AuthExpired)] {
-        let mb = fini_app::design_capture::mailbox("inbox");
-        let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Fini))));
+        let shared: SharedRef = fini_app::design_capture::shared("inbox", false);
         let s2 = shared.clone();
         cx.update(|cx| app::init(cx, s2));
         let s3 = shared.clone();
@@ -846,8 +851,7 @@ fn row_context_menu_follows_the_frame(cx: &mut TestAppContext) {
 /// The context-menu capture scene draws headless before any capture (D150).
 #[gpui::test]
 fn row_menu_capture_scene_draws_headless(cx: &mut TestAppContext) {
-    let mb = fini_app::design_capture::mailbox("inbox");
-    let shared: SharedRef = Rc::new(RefCell::new(Shared::new(mb, Keymap::defaults(Platform::Mac, Preset::Fini))));
+    let shared: SharedRef = fini_app::design_capture::shared("inbox", false);
     let s2 = shared.clone();
     cx.update(|cx| app::init(cx, s2));
     let s3 = shared.clone();

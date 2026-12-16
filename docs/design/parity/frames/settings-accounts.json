@@ -1,0 +1,631 @@
+{
+ "frame": "settings-accounts",
+ "pen_id": "ysfUV",
+ "scene": "settings-accounts",
+ "appearance": "dark",
+ "window": "settings",
+ "size": [
+  900,
+  647
+ ],
+ "generated_by": "scripts/parity-manifest.py",
+ "nodes": [
+  {
+   "name": "Settings Toolbar",
+   "path": "Settings — Accounts / Settings Toolbar",
+   "role": "region",
+   "bounds": [
+    0,
+    0,
+    900,
+    85
+   ],
+   "selector": "settings-toolbar",
+   "check": "xywh"
+  },
+  {
+   "name": "Settings Window Title",
+   "path": "Settings — Accounts / Settings Toolbar / Settings Title Row / Settings Window Title",
+   "role": "text",
+   "bounds": [
+    76,
+    10,
+    748,
+    16
+   ],
+   "selector": "settings-title",
+   "check": "xyh",
+   "text": {
+    "content": "Accounts",
+    "size": 13,
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Pane Icons",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons",
+   "role": "region",
+   "bounds": [
+    42,
+    34,
+    816,
+    43
+   ],
+   "selector": "settings-panes",
+   "check": "xywh"
+  },
+  {
+   "name": "General Pane Tab",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons / General Pane Tab",
+   "role": "region",
+   "bounds": [
+    42,
+    34,
+    78,
+    43
+   ],
+   "selector": "pane-general",
+   "check": "xywh"
+  },
+  {
+   "name": "Accounts Pane Tab",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons / Accounts Pane Tab",
+   "role": "region",
+   "bounds": [
+    124,
+    34,
+    78,
+    43
+   ],
+   "selector": "pane-accounts",
+   "check": "xywh"
+  },
+  {
+   "name": "Accounts Pane Label",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons / Accounts Pane Tab / Accounts Pane Label",
+   "role": "text",
+   "bounds": [
+    140.5,
+    60,
+    45,
+    12
+   ],
+   "selector": "pane-label-accounts",
+   "check": "xyh",
+   "text": {
+    "content": "Accounts",
+    "size": 10,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "General Pane Label",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons / General Pane Tab / General Pane Label",
+   "role": "text",
+   "bounds": [
+    62.5,
+    60,
+    37,
+    12
+   ],
+   "selector": "pane-label-general",
+   "check": "xyh",
+   "text": {
+    "content": "General",
+    "size": 10,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#A8A8AF"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Advanced Pane Tab",
+   "path": "Settings — Accounts / Settings Toolbar / Pane Icons / Advanced Pane Tab",
+   "role": "region",
+   "bounds": [
+    780,
+    34,
+    78,
+    43
+   ],
+   "selector": "pane-advanced",
+   "check": "xywh"
+  },
+  {
+   "name": "Settings Body",
+   "path": "Settings — Accounts / Settings Body",
+   "role": "region",
+   "bounds": [
+    0,
+    85,
+    900,
+    562
+   ],
+   "selector": "settings-body",
+   "check": "xywh"
+  },
+  {
+   "name": "Settings Body / Setting Row[0]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[0]",
+   "role": "region",
+   "bounds": [
+    40,
+    97,
+    820,
+    39
+   ],
+   "selector": "set-row-description",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[0] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[0] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    108.5,
+    548,
+    16
+   ],
+   "selector": "set-label-description",
+   "check": "xyh",
+   "text": {
+    "content": "Description",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[1]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[1]",
+   "role": "region",
+   "bounds": [
+    40,
+    136,
+    820,
+    39
+   ],
+   "selector": "set-row-short-label",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[1] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[1] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    147.5,
+    565,
+    16
+   ],
+   "selector": "set-label-short-label",
+   "check": "xyh",
+   "text": {
+    "content": "Short label",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[2]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[2]",
+   "role": "region",
+   "bounds": [
+    40,
+    175,
+    820,
+    32
+   ],
+   "selector": "set-row-colour",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[2] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[2] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    183,
+    634,
+    16
+   ],
+   "selector": "set-label-colour",
+   "check": "xyh",
+   "text": {
+    "content": "Colour",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[3]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[3]",
+   "role": "region",
+   "bounds": [
+    40,
+    207,
+    820,
+    39
+   ],
+   "selector": "set-row-ownership",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[3] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[3] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    218.5,
+    530,
+    16
+   ],
+   "selector": "set-label-ownership",
+   "check": "xyh",
+   "text": {
+    "content": "Ownership",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[4]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[4]",
+   "role": "region",
+   "bounds": [
+    40,
+    246,
+    820,
+    36
+   ],
+   "selector": "set-row-include-in-unified-views",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[4] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[4] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    256,
+    770,
+    16
+   ],
+   "selector": "set-label-include-in-unified-views",
+   "check": "xyh",
+   "text": {
+    "content": "Include in unified views",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[5]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[5]",
+   "role": "region",
+   "bounds": [
+    40,
+    282,
+    820,
+    36
+   ],
+   "selector": "set-row-sync-this-account",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[5] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[5] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    292,
+    770,
+    16
+   ],
+   "selector": "set-label-sync-this-account",
+   "check": "xyh",
+   "text": {
+    "content": "Sync this account",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[6]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[6]",
+   "role": "region",
+   "bounds": [
+    40,
+    318,
+    820,
+    46
+   ],
+   "selector": "set-row-send-as-addresses",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[6] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[6] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    333,
+    484,
+    16
+   ],
+   "selector": "set-label-send-as-addresses",
+   "check": "xyh",
+   "text": {
+    "content": "Send-as addresses",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[7]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[7]",
+   "role": "region",
+   "bounds": [
+    40,
+    364,
+    820,
+    36
+   ],
+   "selector": "set-row-screen-first-time-senders",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[7] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[7] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    374,
+    770,
+    16
+   ],
+   "selector": "set-label-screen-first-time-senders",
+   "check": "xyh",
+   "text": {
+    "content": "Screen first-time senders",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[8]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[8]",
+   "role": "region",
+   "bounds": [
+    40,
+    400,
+    820,
+    39
+   ],
+   "selector": "set-row-default-from-address",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[8] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[8] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    411.5,
+    651,
+    16
+   ],
+   "selector": "set-label-default-from-address",
+   "check": "xyh",
+   "text": {
+    "content": "Default From address",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[9]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[9]",
+   "role": "region",
+   "bounds": [
+    40,
+    439,
+    820,
+    39
+   ],
+   "selector": "set-row-oauth-client",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[9] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[9] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    450.5,
+    625,
+    16
+   ],
+   "selector": "set-label-oauth-client",
+   "check": "xyh",
+   "text": {
+    "content": "OAuth client",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[10]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[10]",
+   "role": "region",
+   "bounds": [
+    40,
+    478,
+    820,
+    32
+   ],
+   "selector": "set-row-status",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[10] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[10] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    486,
+    484,
+    16
+   ],
+   "selector": "set-label-status",
+   "check": "xyh",
+   "text": {
+    "content": "Status",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[11]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[11]",
+   "role": "region",
+   "bounds": [
+    40,
+    510,
+    820,
+    39
+   ],
+   "selector": "set-row-re-authenticate-",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[11] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[11] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    521.5,
+    679,
+    16
+   ],
+   "selector": "set-label-re-authenticate-",
+   "check": "xyh",
+   "text": {
+    "content": "Re-authenticate…",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[12]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[12]",
+   "role": "region",
+   "bounds": [
+    40,
+    549,
+    820,
+    39
+   ],
+   "selector": "set-row-full-resync-",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[12] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[12] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    560.5,
+    705,
+    16
+   ],
+   "selector": "set-label-full-resync-",
+   "check": "xyh",
+   "text": {
+    "content": "Full Resync…",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Settings Body / Setting Row[13]",
+   "path": "Settings — Accounts / Settings Body / Setting Row[13]",
+   "role": "region",
+   "bounds": [
+    40,
+    588,
+    820,
+    39
+   ],
+   "selector": "set-row-revoke-access-and-remove-",
+   "check": "xyw"
+  },
+  {
+   "name": "Setting Row[13] / Setting Label",
+   "path": "Settings — Accounts / Settings Body / Setting Row[13] / Setting Label",
+   "role": "text",
+   "bounds": [
+    40,
+    599.5,
+    609,
+    16
+   ],
+   "selector": "set-label-revoke-access-and-remove-",
+   "check": "xyh",
+   "text": {
+    "content": "Revoke Access and Remove…",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "text",
+    "colour": "#F2F2F4"
+   },
+   "check_text": "size,weight,colour"
+  }
+ ]
+}

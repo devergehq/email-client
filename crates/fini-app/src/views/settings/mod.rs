@@ -5,6 +5,7 @@
 //! The shell calls [`init`] once after `app::init` (it starts the live reload
 //! of `settings.json`) and [`open`] for `Request::Settings` (⌘,).
 
+use crate::views::probe::Probe;
 use crate::app;
 use crate::keymap::{Keymap, Stroke};
 use crate::settings::model::VIEWS;
@@ -812,7 +813,7 @@ impl SettingsView {
                     .when(on, |d| d.bg(t.hsla("bg.row.hover")))
                     .cursor_pointer()
                     .child(div().debug_selector(move || ico.clone()).child(crate::icons::icon(pane_icon(p), 17.0, if on { t.accent_hsla(AccentRole::DefaultButton) } else { t.hsla("text.secondary") })))
-                    .child(div().whitespace_nowrap().text_size(px(10.5)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).child(p.short()))
+                    .child(div().whitespace_nowrap().text_size(px(10.5)).text_color(t.hsla(if on { "text.primary" } else { "text.secondary" })).probe(format!("pane-label-{}", p.id())).child(p.short()))
                     .on_click(cx.listener(move |this, _, window, cx| this.select_pane(p, window, cx))),
             );
         }
@@ -826,7 +827,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_center()
-            .child(div().debug_selector(|| "settings-title".into()).text_size(px(13.)).font_weight(gpui::FontWeight(600.)).text_color(t.hsla("text.primary")).child(self.pane.title()))
+            .child(div().text_size(px(13.)).font_weight(gpui::FontWeight(600.)).text_color(t.hsla("text.primary")).probe("settings-title").child(self.pane.title()))
             .child(
                 div()
                     .id("settings-search")
@@ -1391,8 +1392,24 @@ impl SettingsView {
 
     fn account_detail(&self, t: &Theme, s: &Settings, a: crate::settings::model::AccountSettings, cx: &mut Context<Self>) -> AnyElement {
         let id = a.id.clone();
+        // Each line is named for the parity manifests: `set-row-…`, `set-label-…`
+        // after the schema's row id ("Full Resync…" → `full-resync-`).
         let line = |label: &'static str, ctl: AnyElement| {
-            div().flex().flex_row().items_center().justify_between().gap(px(SPACING[3])).py(px(6.)).min_h(px(ROW_H - 12.)).border_b_1().border_color(t.hsla("border.subtle")).child(text(t, label, "text.primary", "font.ui")).child(ctl)
+            let key = label.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+            let row = format!("set-row-{key}");
+            div()
+                .debug_selector(move || row.clone())
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(SPACING[3]))
+                .py(px(6.))
+                .min_h(px(ROW_H - 12.))
+                .border_b_1()
+                .border_color(t.hsla("border.subtle"))
+                .child(text(t, label, "text.primary", "font.ui").probe(format!("set-label-{key}")))
+                .child(ctl)
         };
         let mut col = div().flex().flex_col();
         col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.name, "Description", cx)));

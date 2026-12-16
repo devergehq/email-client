@@ -1,0 +1,33 @@
+{
+ "_about": "Pixel gate thresholds (scripts/design-gate.sh, docs/design/PARITY.md): per frame, the largest mean absolute difference (0..255) and share of pixels changed by more than 24 that a capture of the live offline app may show against docs/design/frames/<frame>.png. Lower a threshold as the app converges; raising one is a review-flagged change (PR template).",
+ "window-unified-inbox-light": {
+  "scene": "inbox",
+  "appearance": "light",
+  "max_mean_abs_diff": 8.0,
+  "max_changed_px": 7.5
+ },
+ "window-unified-inbox-dark": {
+  "scene": "inbox",
+  "appearance": "dark",
+  "max_mean_abs_diff": 8.5,
+  "max_changed_px": 7.5
+ },
+ "window-thread-reading-light": {
+  "scene": "reading",
+  "appearance": "light",
+  "max_mean_abs_diff": 11.0,
+  "max_changed_px": 9.0
+ },
+ "window-thread-reading-dark": {
+  "scene": "reading",
+  "appearance": "dark",
+  "max_mean_abs_diff": 11.0,
+  "max_changed_px": 8.5
+ },
+ "settings-accounts": {
+  "scene": "settings-accounts",
+  "appearance": "dark",
+  "max_mean_abs_diff": 14.0,
+  "max_changed_px": 9.5
+ }
+}

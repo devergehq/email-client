@@ -206,25 +206,19 @@ fn tri_28_sidebar_counts_from_live_hub_and_done_updates_in_one_frame(cx: &mut Te
     runtime::uninstall();
 }
 
-/// Without the integration the counts come from the shell's mailbox, with
-/// the same split: band rows count only against Inbox.
+/// One data path: without the integration the sidebar draws no counts and
+/// no Critical figure. The shell's mailbox mirrors the hub and is never a
+/// second source of numbers (docs/design/PARITY.md).
 #[test]
-fn tri_28_sidebar_counts_from_shell_mailbox_without_integration() {
+fn tri_28_no_sidebar_counts_without_integration() {
     let mut b = three().saved_search("Invoices");
     for i in 0..2 {
         b = b.thread("dev", &format!("c{i}"), "Google", "Alert", MailClass::Critical, &[]);
     }
-    for i in 0..3 {
-        b = b.thread("me", &format!("i{i}"), "Ann", "Hi", MailClass::Important, &[]);
-    }
-    b = b.thread("me", "o0", "CI", "Build", MailClass::Notification, &[]);
     let m = WindowModel::new(shared_with(b.build()), WindowKind::Viewer);
-    let labels: Vec<String> = m.sidebar().into_iter().map(|(l, _)| l).collect();
-    let c = m.sidebar_counts();
-    let at = |n: &str| labels.iter().position(|l| l == n).unwrap();
-    assert_eq!(m.sidebar_critical(), 2);
-    assert_eq!((c[at("Inbox")], c[at("Important")], c[at("Other")]), (Some(5), Some(3), Some(1)));
-    assert_eq!(c[at("Searches")], None, "headings carry no count");
+    assert_eq!(m.sidebar_critical(), 0);
+    assert!(m.sidebar_counts().iter().all(Option::is_none));
+    assert_eq!(m.sidebar_counts().len(), m.sidebar().len());
 }
 
 // ───────────────────────── Ctrl-Tab order ─────────────────────────

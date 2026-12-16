@@ -206,12 +206,9 @@ fn win_24_window_draws_status_and_feed_and_copies_both(cx: &mut TestAppContext) 
 /// The design-capture scene draws headless before anything screenshots it.
 #[gpui::test]
 fn win_24_capture_scene_renders_headless(cx: &mut TestAppContext) {
-    let mut s = Shared::new(fini_app::design_capture::mailbox("sync-activity"), Keymap::defaults(Platform::Mac, Preset::Fini));
-    s.now_ms = fini_app::design_capture::NOW;
-    s.tz_offset_min = fini_app::design_capture::TZ;
-    let shared: SharedRef = Rc::new(RefCell::new(s));
+    let shared: SharedRef = fini_app::design_capture::shared("sync-activity", false);
     cx.update(|cx| {
-        app::init(cx, shared);
+        app::init(cx, shared.clone());
         fini_app::design_capture::sync_activity(cx);
         av::open(cx, None);
     });
@@ -224,6 +221,13 @@ fn win_24_capture_scene_renders_headless(cx: &mut TestAppContext) {
         assert!(avcx.debug_bounds(sel(s)).is_some(), "{s} drawn");
     }
     let blocks: Vec<(String, String)> = h.update(&mut avcx, |v, _, cx| v.blocks(cx)).unwrap().into_iter().map(|b| (b.name, b.state)).collect();
-    let want = [("Personal", "Catching up"), ("Deverge", "Up to date"), ("Client", "Rate limited, retrying at 09:41:25")];
-    assert_eq!(blocks, want.map(|(a, b)| (a.to_string(), b.to_string())), "named, in the sidebar's order");
+    // In the sidebar's order, whatever it is (the mirror's account order is
+    // fini-dogfood-bugs' to settle), each account named with its own state.
+    let state = |id: &str| match id {
+        "personal" => ("Personal", "Catching up"),
+        "deverge" => ("Deverge", "Up to date"),
+        _ => ("Client", "Rate limited, retrying at 09:41:25"),
+    };
+    let want: Vec<(String, String)> = shared.borrow().mailbox.accounts.iter().map(|a| state(a.id().as_str())).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    assert_eq!(blocks, want, "named, in the sidebar's order");
 }
