@@ -1201,6 +1201,7 @@ impl MainView {
         // with no subject line, keeps them beside the sender.
         let has_chips = lane.is_some() || tag.is_some() || possibly_critical || has_draft;
         let chips = div()
+            .debug_selector(move || format!("row-chips-{i}"))
             .flex_none()
             .flex()
             .items_center()
@@ -1277,10 +1278,11 @@ impl MainView {
                 .probe(format!("row-subject-{i}"));
             main = main
                 .child(div().mt(px(metrics.list_line_gap)).w_full().min_w_0().flex().items_center().gap(px(8.)).child(subject_el).children(chips.take()))
-                // The snippet stops about two thirds across, as in the inbox
-                // frames, leaving the space under the time empty (D148). A larger
-                // gap above it sets the preview apart from the subject.
-                .child(snippet_el.mt(px(metrics.list_snippet_gap)).max_w(gpui::relative(0.68)).probe(format!("row-snippet-{i}")));
+                // The snippet runs to the content edge and ends in an ellipsis
+                // there, not at a fixed fraction of the row (Patrick, 0.1.11;
+                // D148's two-thirds cap withdrawn). A larger gap above it sets the
+                // preview apart from the subject.
+                .child(snippet_el.mt(px(metrics.list_snippet_gap)).w_full().probe(format!("row-snippet-{i}")));
         }
         // A hairline between unselected rows, from the text column to the right
         // padding; the selected card and the row just above it draw none.
@@ -1379,6 +1381,7 @@ impl MainView {
                 d.when_some(done_key, |d, k| {
                     d.child(
                         div()
+                            .debug_selector(|| "row-done-hint".into())
                             .flex_none()
                             // The frame's 7 pt inset includes its inner stroke.
                             .px(px(6.))

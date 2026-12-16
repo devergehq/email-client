@@ -1686,6 +1686,60 @@ fn win_row_hierarchy_sender_leads_and_gaps_match_tokens(cx: &mut TestAppContext)
     integration::runtime::uninstall();
 }
 
+/// Patrick (0.1.9, again 0.1.11): a long subject or snippet ends at the row's content
+/// edge, not at a fixed fraction of it. The edge is the row's right padding, or the
+/// done hint's gap on the cursor row. The text is far wider than the row, so a box
+/// that reaches the edge is truncated there.
+#[gpui::test]
+fn win_long_snippet_and_subject_fill_to_the_content_edge(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    let long = "Quarterly reconciliation of every outstanding invoice, credit note and refund across all three trading entities before the auditors arrive";
+    for i in 0..3 {
+        world.deliver_text("dev", &format!("edge{i}"), &format!("{long} {i}"), &long.repeat(3));
+    }
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    for density in [fini_app::theme::Density::Comfortable, fini_app::theme::Density::Roomy] {
+        view.update(vcx, |v, cx| {
+            v.model.go(View::Inbox);
+            v.model.cursor = 0;
+            v.model.shared.borrow_mut().settings.density = density;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        for i in 0..3 {
+            let sel = |k: &str| -> &'static str { Box::leak(format!("{k}-{i}").into_boxed_str()) };
+            let row = vcx.debug_bounds(sel("row")).unwrap();
+            // The content edge: 12 pt in from the row (1 pt border, 11 pt padding),
+            // or, on the cursor row, 12 pt before the done hint.
+            let edge = if i == 0 {
+                let hint = vcx.debug_bounds("row-done-hint").expect("cursor row draws its done hint");
+                hint.origin.x - px(12.)
+            } else {
+                row.origin.x + row.size.width - px(12.)
+            };
+            // Chips sit at the end of the subject line: they end at the edge, and
+            // the subject ends 8 pt before them.
+            let chips = vcx.debug_bounds(sel("row-chips"));
+            if let Some(c) = chips {
+                assert!((c.origin.x + c.size.width - edge).abs() <= px(2.), "{density:?} row {i}: chips end at the content edge: {c:?}, edge {edge:?}");
+            }
+            for k in ["row-subject", "row-snippet"] {
+                let b = vcx.debug_bounds(sel(k)).unwrap_or_else(|| panic!("{k}-{i} drawn"));
+                let end = b.origin.x + b.size.width;
+                let edge = match chips {
+                    Some(c) if k == "row-subject" => c.origin.x - px(8.),
+                    _ => edge,
+                };
+                assert!((end - edge).abs() <= px(2.), "{density:?} {k}-{i} ends at {end:?}, content edge {edge:?} (row {row:?})");
+            }
+        }
+    }
+    integration::runtime::uninstall();
+}
+
 fn unread_in_triage(hub: &Hub, thread: &str) -> bool {
     let k = fini_triage::ThreadKey { account: AccountId::new("dev"), thread: fini_core::ids::ThreadId::new(thread) };
     hub.triage.lock().unwrap().inbox.is_unread(&k)
