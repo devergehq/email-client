@@ -1718,3 +1718,37 @@ fn rdr_29_mark_read_gmail_refuses_reverts_with_a_visible_notice(cx: &mut TestApp
     vcx.run_until_parked();
     integration::runtime::uninstall();
 }
+
+/// The sidebar lists accounts in Settings › Accounts' order with Settings'
+/// colours (REQ-PRV-26), not in account-id order: ids `client`, `deverge`,
+/// `personal` sort the other way round from the design's Personal, Deverge,
+/// Client. A drag in Settings reorders them.
+#[test]
+fn prv_26_accounts_listed_in_settings_order_not_id_order() {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("client", "CLI"), ("deverge", "DEV"), ("personal", "ME")]);
+    for a in ["client", "deverge", "personal"] {
+        world.deliver(a, &format!("m-{a}"), MailClass::Important);
+    }
+    world.tick();
+    let mut settings = fini_app::settings::Settings::default();
+    for (id, name) in [("personal", "Personal"), ("deverge", "Deverge"), ("client", "Client")] {
+        settings.add_account(id, ProviderKind::Gmail, &format!("{id}@fini.example"), name, Ownership::Mine);
+    }
+    let hub = world.hub();
+    integration::runtime::apply_settings(&hub, &settings);
+    let accounts = |w: &WindowModel| -> Vec<(String, usize)> {
+        let rows = w.sidebar();
+        (0..rows.len()).filter_map(|i| w.sidebar_account(i).map(|id| (rows[i].0.clone(), w.shared.borrow().mailbox.account(&id).unwrap().color))).collect()
+    };
+    let w = viewer(&hub);
+    let colour = |id: &str| settings.account(id).unwrap().color as usize - 1;
+    assert_eq!(accounts(&w), [("Personal".to_string(), colour("personal")), ("Deverge".into(), colour("deverge")), ("Client".into(), colour("client"))]);
+    // Drag Client to the top in Settings.
+    let client = settings.accounts.pop().unwrap();
+    settings.accounts.insert(0, client);
+    integration::runtime::apply_settings(&hub, &settings);
+    let names: Vec<String> = accounts(&viewer(&hub)).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["Client", "Personal", "Deverge"]);
+    integration::runtime::uninstall();
+}

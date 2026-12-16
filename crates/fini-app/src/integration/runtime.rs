@@ -187,9 +187,13 @@ pub fn apply_settings(hub: &Hub, s: &crate::settings::Settings) {
         for id in ids {
             if let (Some(core), Some(a)) = (s.core_account(id.as_str()), t.inbox.account_mut(&id)) {
                 a.account = core;
+                if let Some(label) = s.account(id.as_str()).map(|x| x.label.clone()).filter(|l| !l.is_empty()) {
+                    a.short_name = label;
+                }
             }
         }
     }
+    *hub.account_order.lock().unwrap() = s.accounts.iter().map(|a| (a.account_id(), a.color)).collect();
     hub.request(super::engine::Cmd::PollInterval(s.general.poll_interval_ms()));
     hub.bump();
 }

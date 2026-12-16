@@ -37,6 +37,7 @@ pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
     }
     mirror_triage(&t, mb);
     mb.notices = t.banners.clone();
+    order_accounts(&hub.account_order.lock().unwrap(), mb);
     for a in &mut mb.accounts {
         if let Some(s) = status.get(a.id()) {
             a.health = shell_health(&s.state);
@@ -83,6 +84,25 @@ pub fn row_tag(c: &fini_rules::pipeline::Classification) -> Option<&'static str>
     } else {
         return None;
     })
+}
+
+/// Put the mailbox's accounts in Settings › Accounts' order with Settings'
+/// colours (REQ-PRV-26). Triage keeps accounts by id, so without this the
+/// sidebar listed Client, Deverge, Personal, and colours went by id too.
+/// Accounts Settings does not list yet keep their place after the rest.
+pub fn order_accounts(order: &[(fini_core::ids::AccountId, u8)], mb: &mut Mailbox) {
+    let mut pos = 1;
+    for (id, colour) in order {
+        if mb.registry.get(id).is_none() {
+            continue;
+        }
+        let _ = mb.registry.move_to(id, pos);
+        if let Some(c) = fini_provider::accounts::PaletteColour::new(*colour) {
+            let _ = mb.registry.set_colour(id, c);
+        }
+        pos += 1;
+    }
+    mb.reindex();
 }
 
 /// The triage half of [`mirror`] (no sync status).

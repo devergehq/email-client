@@ -177,6 +177,10 @@ pub struct Hub {
     pub aliases: Mutex<BTreeMap<AccountId, Vec<String>>>,
     /// Every fetched message source, fetched once (REQ-PRV-40).
     pub raw: Arc<SharedRaw>,
+    /// Settings › Accounts' order (account position, REQ-PRV-26) and each
+    /// account's colour (1–8), set by `apply_settings`; the mirror lists
+    /// accounts in this order everywhere, not in id order.
+    pub account_order: Mutex<Vec<(AccountId, u8)>>,
     /// Sources `Cmd::FetchBodies` brought in, for the UI to reload readers showing them.
     pub bodies_arrived: Mutex<Vec<(AccountId, MessageId)>>,
 }
@@ -200,6 +204,7 @@ impl Hub {
             providers: Mutex::default(),
             aliases: Mutex::default(),
             raw: Arc::new(SharedRaw::default()),
+            account_order: Mutex::default(),
             bodies_arrived: Mutex::default(),
         })
     }
