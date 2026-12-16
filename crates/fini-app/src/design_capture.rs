@@ -452,6 +452,37 @@ pub fn empty_list(model: &mut WindowModel, state: &str) {
     model.view = View::Important;
 }
 
+/// Sync Activity (REQ-WIN-24): Deverge up to date, Client rate limited with a refused
+/// label set aside, Personal in its first full sync, and the feed those cycles logged.
+pub fn sync_activity(cx: &mut App) {
+    use fini_core::ids::AccountId;
+    use fini_platform::log::{ActivityLine, ActivityRing};
+    use fini_sync::{AccountStatus, SyncState};
+    use tracing::Level;
+    let at = |secs_before: i64| (NOW - secs_before * 1000) as u64;
+    let statuses = vec![
+        (AccountId::new("deverge"), AccountStatus { state: SyncState::Ok, last_ok_ms: Some(at(12)), next_due_ms: Some(at(-48)), ..Default::default() }),
+        (AccountId::new("client"), AccountStatus { state: SyncState::Syncing, catching_up: true, pending: 3, set_aside: 2, last_ok_ms: Some(at(340)), next_due_ms: Some(at(-25)), ..Default::default() }),
+        (AccountId::new("personal"), AccountStatus { state: SyncState::FullResync { pages_done: 7, messages_fetched: 3_480 }, last_ok_ms: None, next_due_ms: Some(at(-1)), ..Default::default() }),
+    ];
+    let ring = ActivityRing::new(fini_platform::log::ACTIVITY_LINES);
+    let lines: &[(i64, Level, &str, &str)] = &[
+        (95, Level::INFO, "fini_sync::engine", "sync: cycle account=deverge state=ok ms=742 pending=0 set_aside=0 next_in_s=60"),
+        (88, Level::INFO, "fini_app::integration", "inbox: loading messages=3480 first_load=true"),
+        (79, Level::WARN, "fini_sync::engine", "sync: label refused, changes needing it set aside account=client label=fini/class/critical status=400 Invalid request"),
+        (79, Level::WARN, "fini_sync::engine", "sync: outbox flushed with refusals account=client set_aside=2 of=5 labels=[\"fini/class/critical\"]"),
+        (61, Level::INFO, "fini_sync::engine", "sync: cycle account=personal state=full_resync ms=2310 pending=0 set_aside=0 full_sync_fetched=3480 next_in_s=1"),
+        (47, Level::INFO, "fini_app::integration", "inbox: loaded messages=3480 ms=1904 in_model=3480"),
+        (35, Level::WARN, "fini_sync::engine", "sync: cycle failed account=client error=RateLimited { retry_after_ms: Some(60000) }"),
+        (12, Level::INFO, "fini_sync::engine", "sync: cycle account=deverge state=ok ms=655 pending=0 set_aside=0 next_in_s=60"),
+        (2, Level::INFO, "fini_sync::engine", "sync: cycle account=personal state=full_resync ms=1988 pending=0 set_aside=0 full_sync_fetched=3480 next_in_s=1"),
+    ];
+    for (b, level, target, text) in lines {
+        ring.push(ActivityLine { at_ms: NOW - b * 1000, level: *level, target: (*target).into(), text: (*text).into() });
+    }
+    crate::views::activity::set_sources(cx, std::rc::Rc::new(move |_| statuses.clone()), ring);
+}
+
 /// Open the scene's window and capture it once it has painted, then quit.
 pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
     if let Some(state) = req.scene.strip_prefix("add-") {
@@ -486,6 +517,12 @@ pub fn run(cx: &mut App, shared: SharedRef, req: CaptureRequest) {
         let id = req.scene.strip_prefix("settings-").unwrap_or("compose").to_string();
         settings_pane(&mut shared.borrow_mut().settings, &id);
         crate::views::settings::open(cx);
+        cx.activate(true);
+        return capture_after(cx, req, false);
+    }
+    if req.scene == "sync-activity" {
+        sync_activity(cx);
+        crate::views::activity::open(cx, None);
         cx.activate(true);
         return capture_after(cx, req, false);
     }

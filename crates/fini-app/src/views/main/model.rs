@@ -133,6 +133,8 @@ pub enum Request {
     Minimize,
     Quit,
     AgentActivity,
+    /// Window › Sync Activity (REQ-WIN-24).
+    SyncActivity,
     /// "Check for Updates…" (REQ-PLT-14).
     CheckForUpdates,
     /// About Fini: name and version, as a native alert.
@@ -520,7 +522,7 @@ impl WindowModel {
         out
     }
 
-    /// The window title (REQ-WIN-23): "Inbox · DEV — Fini".
+    /// The window title (REQ-WIN-24): "Inbox · DEV — Fini".
     pub fn title(&self) -> String {
         let s = self.shared.borrow();
         if let Some(t) = &self.thread {
@@ -700,7 +702,7 @@ impl WindowModel {
         out
     }
 
-    /// The account filter tokens beside the view title (REQ-WIN-23).
+    /// The account filter tokens beside the view title (REQ-WIN-24).
     pub fn filter_tokens(&self) -> Vec<(String, usize)> {
         let s = self.shared.borrow();
         self.filter.iter().filter_map(|a| s.mailbox.account(a)).map(|a| (format!("● {} ×", a.short_label), a.color)).collect()
@@ -1336,6 +1338,7 @@ impl WindowModel {
             }
             "fini.window.new_viewer" => self.requests.push(Request::OpenViewer),
             "fini.window.agent_activity" => self.requests.push(Request::AgentActivity),
+            "fini.window.sync_activity" => self.requests.push(Request::SyncActivity),
             "fini.settings" => self.requests.push(Request::Settings),
             "fini.check_updates" => self.requests.push(Request::CheckForUpdates),
             "fini.about" => self.requests.push(Request::About),
