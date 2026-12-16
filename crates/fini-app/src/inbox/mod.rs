@@ -172,6 +172,31 @@ pub fn act_live(w: &mut WindowModel, action: TriageAction, threads: &[fini_core:
     Some(true)
 }
 
+/// Undo Send after Send and Done (05 D5): when the next entry on triage's
+/// undo stack is the Done of `thread`, undo it too, so cancelling the send
+/// brings the thread back. `None` without a live hub; otherwise whether a
+/// Done was undone.
+pub fn undo_done_of(w: &mut WindowModel, thread: &fini_core::ids::ThreadId) -> Option<bool> {
+    let hub = live_hub()?;
+    let now = now_ms(w);
+    let undone = {
+        let mut t = hub.triage.lock().unwrap();
+        let Some(k) = key_for(&t, thread) else { return Some(false) };
+        let is_done = match t.peek_undo() {
+            Some(fini_core::UndoEntry::Triage { action: TriageAction::Done | TriageAction::DoneLabel, deltas }) => deltas.iter().any(|(a, d)| {
+                a == &k.account && t.inbox.message(&MessageKey { account: a.clone(), message: d.message.clone() }).is_some_and(|m| m.thread_id == k.thread)
+            }),
+            _ => false,
+        };
+        is_done && t.undo(now).is_some()
+    };
+    if undone {
+        tracing::info!(threads = 1, "triage: action Done undone with its send");
+        after_change(&hub, w);
+    }
+    Some(undone)
+}
+
 /// Mirror the model into the window's mailbox, keep the cursor on a row
 /// (the next one after a removal), push the badge and wake the sync side.
 pub fn after_change(hub: &Hub, w: &mut WindowModel) {

@@ -1970,5 +1970,12 @@ fn cmp_30_send_and_done_archives_the_thread_in_gmail() {
     world.tick();
     assert!(!world.gmail("dev").label_names("a").contains("INBOX"), "archived in Gmail");
     assert!(!row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "and stays out after a sync");
+
+    // Undo Send brings the reply back and the thread with it, in Gmail too.
+    assert!(w.run("fini.undo"));
+    assert!(w.compose.is_some(), "the reply reopens");
+    assert!(row_ids(&viewer(&hub)).contains(&"th-a".to_string()), "back in the inbox");
+    world.tick();
+    assert!(world.gmail("dev").label_names("a").contains("INBOX"), "back in Gmail's inbox");
     integration::runtime::uninstall();
 }

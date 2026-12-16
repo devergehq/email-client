@@ -356,8 +356,9 @@ impl ComposeArea {
                 }
                 let r = eng.borrow_mut().cancel_hold(draft.as_str());
                 if let Some((id, done)) = r {
-                    if let Some(t) = done {
-                        // Send and Done: the Done entry sits right under the hold.
+                    if let Some(t) = done.filter(|t| crate::inbox::undo_done_of(w, t).is_none()) {
+                        // Send and Done: the Done entry sits right under the hold
+                        // (live mail keeps it on triage's stack: undo_done_of).
                         let mut s = w.shared.borrow_mut();
                         let is_done = matches!(s.mailbox.undo.peek(), Some(UndoEntry::Triage { action: TriageAction::Done, deltas }) if deltas.iter().any(|(_, d)| s.mailbox.messages.get(&d.message).is_some_and(|m| m.thread_id == t)));
                         if is_done {

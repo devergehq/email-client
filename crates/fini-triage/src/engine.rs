@@ -587,6 +587,11 @@ impl Triage {
         self.undo.push(e, Extras::default())
     }
 
+    /// The entry Undo would reverse next.
+    pub fn peek_undo(&self) -> Option<&UndoEntry> {
+        self.undo.stack.peek()
+    }
+
     pub fn undo_len(&self) -> usize {
         self.undo.stack.len()
     }
