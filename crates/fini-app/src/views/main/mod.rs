@@ -23,8 +23,17 @@ pub struct MainView {
     focus: FocusHandle,
     list_scroll: UniformListScrollHandle,
     drag: Option<(Column, f32, f32)>,
+    /// ⌘-hold shortcut hints (D160): ⌘ is down on its own, the hints are
+    /// showing, and the generation that cancels a pending reveal.
+    cmd_held: bool,
+    pub cmd_hints: bool,
+    cmd_gen: u64,
     _subs: Vec<Subscription>,
 }
+
+/// How long ⌘ must be held alone before the sidebar shows its shortcut
+/// hints (D160): long enough that a ⌘-shortcut never flashes them.
+pub const HINT_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 fn appearance_of(a: WindowAppearance) -> crate::theme::Appearance {
     match a {
@@ -50,7 +59,59 @@ impl MainView {
         let mut model = model;
         model.width = f32::from(s.width);
         model.height = f32::from(s.height);
-        MainView { model, origin, focus, list_scroll: UniformListScrollHandle::new(), drag: None, _subs: vec![appearance, bounds] }
+        // Hints hide when the window loses focus (⌘-Tab must not leave them on).
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.hide_hints(cx);
+            }
+        });
+        MainView {
+            model,
+            origin,
+            focus,
+            list_scroll: UniformListScrollHandle::new(),
+            drag: None,
+            cmd_held: false,
+            cmd_hints: false,
+            cmd_gen: 0,
+            _subs: vec![appearance, bounds, activation],
+        }
+    }
+
+    /// ⌘ went down alone: show the hints after [`HINT_DELAY`] unless ⌘ is
+    /// released, another modifier or key joins it, or the window blurs.
+    fn modifiers_changed(&mut self, m: gpui::Modifiers, window: &mut Window, cx: &mut Context<Self>) {
+        let cmd_only = m.platform && !m.control && !m.alt && !m.shift && !m.function;
+        if !cmd_only || !window.is_window_active() {
+            self.hide_hints(cx);
+            return;
+        }
+        if self.cmd_held {
+            return;
+        }
+        self.cmd_held = true;
+        self.cmd_gen += 1;
+        let gen = self.cmd_gen;
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(HINT_DELAY).await;
+            this.update(cx, |this, cx| {
+                if this.cmd_held && this.cmd_gen == gen {
+                    this.cmd_hints = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn hide_hints(&mut self, cx: &mut Context<Self>) {
+        self.cmd_held = false;
+        self.cmd_gen += 1;
+        if self.cmd_hints {
+            self.cmd_hints = false;
+            cx.notify();
+        }
     }
 
     /// The system appearance changed: recolour on the next frame (REQ-APP-02).
@@ -172,6 +233,13 @@ impl Render for MainView {
             .font_family(t.font("font.ui").family)
             .text_color(h(&t, "text.primary"))
             .on_action(cx.listener(|this, a: &RunCommand, window, cx| this.run(&a.id, a.arg.as_deref(), window, cx)))
+            .on_modifiers_changed(cx.listener(|this, e: &gpui::ModifiersChangedEvent, window, cx| this.modifiers_changed(e.modifiers, window, cx)))
+            // Any key pressed while ⌘ is down is a ⌘-shortcut: it cancels the
+            // reveal (capture phase, so it runs before any handler stops it).
+            .capture_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, _| {
+                this.cmd_held = false;
+                this.cmd_gen += 1;
+            }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
                 if let Some((col, start_x, start_w)) = this.drag {
                     if e.pressed_button == Some(MouseButton::Left) {
@@ -556,7 +624,10 @@ impl MainView {
                         .hover(|d| d.bg(h(t, "bg.row.hover")))
                         .child(crate::icons::icon("layers", 15.0, h(t, "text.secondary")))
                         .child(div().flex_1().child(text("All accounts".into(), h(t, "text.secondary"), 13.0, 400.0).probe("sidebar-label-all-accounts")))
-                        .child(text(total.to_string(), h(t, "text.tertiary"), 12.0, 400.0))
+                        .child(match self.cmd_hints.then(|| self.model.shared.borrow().keymap.shortcut_label("fini.account.all")).flatten() {
+                            Some(k) => div().debug_selector(|| "sidebar-hint-all-accounts".into()).child(text(k, h(t, "text.tertiary"), 12.0, 400.0).font_family(mono.family.clone())),
+                            None => text(total.to_string(), h(t, "text.tertiary"), 12.0, 400.0),
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.model.filter.clear();
                             this.after_change(window, cx);
@@ -569,20 +640,22 @@ impl MainView {
                 }
                 continue;
             }
-            let (icon, indent, short, key) = match &view {
-                Some(View::Inbox) => (Some("inbox"), 8.0, "Inbox".to_string(), Some("G I")),
-                Some(View::Important) => (Some("zap"), 22.0, "Important".into(), None),
-                Some(View::Other) => (Some("layers-2"), 22.0, "Other".into(), Some("G O")),
-                Some(View::Notifications) => (Some("bell"), 36.0, "Notifications".into(), Some("G N")),
-                Some(View::Marketing) => (Some("megaphone"), 36.0, "Marketing".into(), None),
-                Some(View::Screener) => (Some("user-check"), 8.0, "Screener".into(), Some("G K")),
-                Some(View::Starred) => (Some("star"), 8.0, "Starred".into(), Some("G S")),
-                Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into(), Some("G Z")),
-                Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into(), None),
-                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone(), None),
-                Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone(), None),
-                _ => (None, 8.0, label_text.clone(), None),
+            let (icon, indent, short) = match &view {
+                Some(View::Inbox) => (Some("inbox"), 8.0, "Inbox".to_string()),
+                Some(View::Important) => (Some("zap"), 22.0, "Important".into()),
+                Some(View::Other) => (Some("layers-2"), 22.0, "Other".into()),
+                Some(View::Notifications) => (Some("bell"), 36.0, "Notifications".into()),
+                Some(View::Marketing) => (Some("megaphone"), 36.0, "Marketing".into()),
+                Some(View::Screener) => (Some("user-check"), 8.0, "Screener".into()),
+                Some(View::Starred) => (Some("star"), 8.0, "Starred".into()),
+                Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into()),
+                Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into()),
+                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone()),
+                Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone()),
+                _ => (None, 8.0, label_text.clone()),
             };
+            // ⌘ held: the key that reaches this row, from the live keymap (D160).
+            let hint = if self.cmd_hints { sidebar_hint(&self.model.shared.borrow(), account_id.as_ref(), view.as_ref()) } else { None };
             let fg = if selected { h(t, "text.primary") } else { h(t, "text.secondary") };
             // Accounts by id, views by name (the parity manifests' selectors).
             let item = match (&account_id, &view) {
@@ -633,7 +706,9 @@ impl MainView {
                     row = row.child(crate::icons::icon(name, 14.0, fg));
                 }
                 if !rail {
-                    row = row.child(div().flex_1().min_w_0().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 }).probe(format!("sidebar-label-{item}"))));
+                    // One line, always: the label never reflows when the count's slot
+                    // shows a hint instead (D160).
+                    row = row.child(div().flex_1().min_w_0().overflow_hidden().child(text(short, fg, 13.0, if selected { 600.0 } else { 400.0 }).whitespace_nowrap().probe(format!("sidebar-label-{item}"))));
                 }
             }
             if !rail {
@@ -656,12 +731,14 @@ impl MainView {
                             })),
                     );
                 }
-                if let Some(n) = count {
+                // One slot at the row's end: the count, or under ⌘ the hint
+                // (D160). The label is flex_1, so nothing else moves.
+                if let Some(k) = hint {
+                    let hint_sel = format!("sidebar-hint-{item}");
+                    row = row.child(div().debug_selector(move || hint_sel.clone()).child(text(k, h(t, "text.tertiary"), 12.0, 400.0).font_family(mono.family.clone())));
+                } else if let Some(n) = count {
                     let color = if selected { t.accent_hsla(AccentRole::Link) } else { h(t, "text.tertiary") };
                     row = row.child(div().debug_selector(move || format!("sidebar-count-{i}")).child(text(n, color, 12.0, 400.0).probe(format!("sidebar-countv-{item}"))));
-                }
-                if let Some(k) = key {
-                    row = row.child(div().w(px(26.)).flex().justify_end().font_family(mono.family).text_size(px(11.)).line_height(px(16.)).text_color(h(t, "text.tertiary")).child(k));
                 }
             }
             row = row.on_click(cx.listener(move |this, _, window, cx| {
@@ -1874,4 +1951,38 @@ impl MainView {
         );
         Some(div().absolute().inset_0().bg(t.hsla("bg.overlay.scrim")).flex().items_center().justify_center().child(sheet).into_any_element())
     }
+}
+
+/// The Go command a sidebar view row stands for (11 › Go). Important has
+/// none: Inbox and Important are one destination (09, D73).
+pub fn sidebar_command(v: &View) -> Option<&'static str> {
+    Some(match v {
+        View::Inbox => "fini.go_to.inbox",
+        View::Other => "fini.go_to.other",
+        View::Notifications => "fini.go_to.notifications",
+        View::Marketing => "fini.go_to.marketing",
+        View::Screener => "fini.go_to.screener",
+        View::Starred => "fini.go_to.starred",
+        View::Snoozed => "fini.go_to.snoozed",
+        View::Muted => "fini.go_to.muted",
+        View::AgentDrafts => "fini.go_to.agent_drafts",
+        _ => return None,
+    })
+}
+
+/// What a sidebar row shows while ⌘ is held (D160): the key that reaches
+/// it, read from the live keymap, so a rebinding shows at once. `None` for
+/// a row with no Go item of its own (Important, a saved search).
+pub fn sidebar_hint(shared: &model::Shared, account: Option<&fini_core::AccountId>, view: Option<&View>) -> Option<String> {
+    match (account, view) {
+        (Some(a), _) => (1..=9u8).find(|n| shared.mailbox.registry.shortcut_account(*n).is_some_and(|e| &e.id == a)).and_then(|n| sidebar_hint_account(&shared.keymap, n)),
+        (None, Some(v)) => sidebar_command(v).and_then(|c| shared.keymap.shortcut_label(c)),
+        _ => None,
+    }
+}
+
+/// The key of `fini.account.n` that reaches account shortcut `n` (⌘1 … ⌘9),
+/// found as Go › Account finds it (menus::account_items).
+fn sidebar_hint_account(keymap: &crate::keymap::Keymap, n: u8) -> Option<String> {
+    keymap.bindings_for("fini.account.n").into_iter().find(|b| b.keys.is_modifier_shortcut() && b.keys.first().key == n.to_string()).map(|b| b.keys.display(keymap.platform))
 }
