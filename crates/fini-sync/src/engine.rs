@@ -472,26 +472,41 @@ impl AccountSync {
             self.refresh_pending();
             return Ok(());
         }
+        let mut accepted: Vec<LabelOp> = Vec::new();
         match self.provider.apply_label_ops(&ops).await {
-            Ok(()) => {}
+            Ok(()) => accepted = originals,
             Err(e) if is_rejection(&e).is_some() => {
                 // Something in the batch was refused: replay one at a time, in order, to find
                 // which. A transient error part-way returns with nothing acknowledged; the
                 // operations are idempotent, so the next replay is safe.
                 for (op, original) in ops.iter().zip(originals) {
-                    if let Err(e) = self.provider.apply_label_ops(std::slice::from_ref(op)).await {
-                        match is_rejection(&e) {
+                    match self.provider.apply_label_ops(std::slice::from_ref(op)).await {
+                        Ok(()) => accepted.push(original),
+                        Err(e) => match is_rejection(&e) {
                             Some((status, message)) => {
-                                tracing::warn!(account = %self.account.as_str(), status, %message, "sync: change refused, set aside");
+                                tracing::warn!(
+                                    account = %self.account.as_str(),
+                                    status,
+                                    %message,
+                                    messages = original.message_ids.len(),
+                                    add = ?original.add,
+                                    remove = ?original.remove,
+                                    "sync: change refused, set aside"
+                                );
                                 self.rejected.push(RejectedOp { op: original, status, message });
                                 self.status.set_aside += 1;
                             }
                             None => return Err(e),
-                        }
+                        },
                     }
                 }
             }
             Err(e) => return Err(e),
+        }
+        // One line per change the provider took, the other half of fini-app's
+        // "triage: change queued": a change queued and never accepted shows in the log.
+        for op in &accepted {
+            tracing::info!(account = %self.account.as_str(), messages = op.message_ids.len(), add = ?op.add, remove = ?op.remove, "sync: change accepted");
         }
         self.store.ack(&self.account, last);
         self.refresh_pending();

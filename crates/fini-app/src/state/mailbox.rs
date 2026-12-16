@@ -763,6 +763,8 @@ pub fn action_name(a: &TriageAction) -> String {
         TriageAction::Reclassify(c) => format!("Classify as {}", c.short_name()),
         TriageAction::ScreenIn => "Allow Sender".into(),
         TriageAction::ScreenOut => "Screen Out".into(),
+        TriageAction::Trash => "Move to Trash".into(),
+        TriageAction::Spam => "Report Spam".into(),
     }
 }
 

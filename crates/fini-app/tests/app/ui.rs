@@ -891,3 +891,172 @@ fn fini_menu_services_is_the_system_submenu(cx: &mut TestAppContext) {
         assert!(!app.items.iter().any(|i| matches!(i, gpui::OwnedMenuItem::Action { name, .. } if name.contains('▸'))), "no item carries a ▸ in its title");
     });
 }
+
+// ⌘-hold sidebar hints (D161) ------------------------------------------------
+
+/// The main window, active (as the frontmost window is): the hints only
+/// show in the key window.
+fn open_active(cx: &mut TestAppContext) -> (gpui::Entity<MainView>, &mut VisualTestContext, SharedRef) {
+    // The inbox frame's mail: counts on Inbox, Other, the accounts…
+    let shared = fini_app::design_capture::shared("inbox", false);
+    let s2 = shared.clone();
+    cx.update(|cx| app::init(cx, s2));
+    let s3 = shared.clone();
+    let (view, vcx) = cx.add_window_view(move |window, cx| MainView::new(WindowModel::new(s3, WindowKind::Viewer), None, window, cx));
+    vcx.simulate_resize(size(px(1300.), px(800.)));
+    vcx.run_until_parked();
+    vcx.update(|w, _| w.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.update(|w, _| w.is_window_active()));
+    (view, vcx, shared)
+}
+
+fn cmd_down() -> Modifiers {
+    Modifiers { platform: true, ..Default::default() }
+}
+
+/// The sidebar rows and labels whose geometry must not move when hints show.
+const HINT_ROWS: [&str; 8] = ["inbox", "important", "other", "notifications", "marketing", "screener", "starred", "muted"];
+
+fn sidebar_geometry(vcx: &mut VisualTestContext) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    let mut v = vec![];
+    for r in HINT_ROWS {
+        for sel in [format!("sidebar-item-{r}"), format!("sidebar-label-{r}")] {
+            if let Some(b) = vcx.debug_bounds(Box::leak(sel.clone().into_boxed_str())) {
+                // A label's width is the slot it fills; where its text sits is
+                // its origin and height.
+                let b = if sel.starts_with("sidebar-label") { gpui::Bounds { origin: b.origin, size: gpui::size(px(0.), b.size.height) } } else { b };
+                v.push((sel, b));
+            }
+        }
+    }
+    if let Some(b) = vcx.debug_bounds("sidebar-all-accounts") {
+        v.push(("sidebar-all-accounts".into(), b));
+    }
+    v
+}
+
+fn shows_hints(view: &gpui::Entity<MainView>, vcx: &mut VisualTestContext) -> bool {
+    let flag = view.read_with(vcx, |v, _| v.cmd_hints);
+    let drawn = vcx.debug_bounds("sidebar-hint-inbox").is_some();
+    assert_eq!(flag, drawn, "the drawn hints follow the state");
+    drawn
+}
+
+fn reveal(view: &gpui::Entity<MainView>, vcx: &mut VisualTestContext) {
+    vcx.simulate_modifiers_change(cmd_down());
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(fini_app::views::main::HINT_DELAY + std::time::Duration::from_millis(20));
+    vcx.run_until_parked();
+    assert!(shows_hints(view, vcx), "⌘ held past the delay shows the hints");
+}
+
+#[gpui::test]
+fn win_25_sidebar_hints_hidden_by_default(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open_active(cx);
+    assert!(!shows_hints(&view, vcx));
+    assert!(vcx.debug_bounds("sidebar-hint-screener").is_none() && vcx.debug_bounds("sidebar-hint-all-accounts").is_none());
+    // A row shows its label and its count, and no key.
+    assert!(vcx.debug_bounds("sidebar-label-inbox").is_some());
+    let counts = HINT_ROWS.iter().filter(|r| vcx.debug_bounds(Box::leak(format!("sidebar-countv-{r}").into_boxed_str())).is_some()).count();
+    assert!(counts > 0, "counts drawn");
+}
+
+#[gpui::test]
+fn win_25_holding_cmd_past_the_delay_shows_hints_in_the_count_slot(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open_active(cx);
+    let before = sidebar_geometry(vcx);
+    assert!(before.len() >= 10, "{before:?}");
+    vcx.simulate_modifiers_change(cmd_down());
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(fini_app::views::main::HINT_DELAY - std::time::Duration::from_millis(50));
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx), "not before the delay");
+    vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+    vcx.run_until_parked();
+    assert!(shows_hints(&view, vcx), "after the delay");
+    assert!(vcx.debug_bounds("sidebar-hint-screener").is_some() && vcx.debug_bounds("sidebar-hint-all-accounts").is_some());
+    assert!(vcx.debug_bounds("sidebar-hint-important").is_none(), "Important has no Go item of its own (09, D73)");
+    // The hint takes the count's slot: no row or label moves or resizes.
+    assert_eq!(sidebar_geometry(vcx), before);
+}
+
+#[gpui::test]
+fn win_25_a_quick_cmd_shortcut_never_shows_hints(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open_active(cx);
+    vcx.simulate_modifiers_change(cmd_down());
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(std::time::Duration::from_millis(120));
+    vcx.simulate_keystrokes("cmd-1");
+    // ⌘ is still down, well past the delay: the shortcut cancelled the reveal.
+    vcx.executor().advance_clock(std::time::Duration::from_millis(900));
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx));
+    vcx.simulate_modifiers_change(Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx));
+}
+
+#[gpui::test]
+fn win_25_releasing_cmd_hides_hints_at_once(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open_active(cx);
+    reveal(&view, vcx);
+    vcx.simulate_modifiers_change(Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx), "no delay on release");
+    // ⌘ plus another modifier is not "⌘ held" either.
+    reveal(&view, vcx);
+    vcx.simulate_modifiers_change(Modifiers { platform: true, shift: true, ..Default::default() });
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx));
+}
+
+#[gpui::test]
+fn win_25_losing_focus_hides_hints(cx: &mut TestAppContext) {
+    let (view, vcx, _) = open_active(cx);
+    reveal(&view, vcx);
+    vcx.deactivate_window();
+    vcx.run_until_parked();
+    assert!(!shows_hints(&view, vcx), "⌘-Tab away must not leave them on");
+}
+
+/// The audit: every sidebar destination with a hint has a Go menu item with
+/// the same key, and the hint is the keymap's binding (so Screener is G Y,
+/// as 09 binds it, not the frame's old G K).
+#[gpui::test]
+fn win_25_every_sidebar_hint_is_its_go_menu_items_key(cx: &mut TestAppContext) {
+    use fini_app::views::main::{sidebar_command, sidebar_hint};
+    let (view, vcx, shared) = open_active(cx);
+    let (state, dynamic, entries) = view.read_with(vcx, |v, _| (v.model.menu_state(), v.model.dynamic(), v.model.sidebar()));
+    let sh = shared.borrow();
+    let menus = fini_app::menus::build(&state, &dynamic, &sh.keymap);
+    let go = menus.iter().find(|m| m.title == "Go").unwrap().flat();
+    let key_of = |i: &fini_app::menus::BuiltItem| i.key_equivalent.as_ref().map(|k| k.display(sh.keymap.platform)).or(i.hint.clone());
+    let mut checked = 0;
+    for (k, (_, v)) in entries.iter().enumerate() {
+        match v {
+            Some(fini_app::state::mailbox::View::Important) => assert_eq!(sidebar_hint(&sh, None, v.as_ref()), None),
+            Some(v) => {
+                let Some(c) = sidebar_command(v) else { continue };
+                let hint = sidebar_hint(&sh, None, Some(v)).unwrap_or_else(|| panic!("{v:?} has a key"));
+                let item = go.iter().find(|i| i.command.as_deref() == Some(c)).unwrap_or_else(|| panic!("Go has {c}"));
+                assert_eq!(key_of(item).as_deref(), Some(hint.as_str()), "{c}");
+                checked += 1;
+            }
+            None => {
+                let Some(a) = view.read_with(vcx, |m, _| m.model.sidebar_account(k)) else { continue };
+                let hint = sidebar_hint(&sh, Some(&a), None).unwrap_or_else(|| panic!("{a:?} has ⌘n"));
+                let item = go.iter().find(|i| i.command.as_deref() == Some("fini.account.n") && key_of(i).as_deref() == Some(hint.as_str()));
+                assert!(item.is_some(), "Go › Account has {hint} for {a:?}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 9, "{checked}");
+    assert_eq!(sidebar_hint(&sh, None, Some(&fini_app::state::mailbox::View::Screener)).as_deref(), Some("G Y"));
+    assert_eq!(sidebar_hint(&sh, None, Some(&fini_app::state::mailbox::View::Other)).as_deref(), Some("G O"));
+    assert_eq!(sidebar_hint(&sh, Some(&fini_core::ids::AccountId::from("personal")), None).as_deref(), Some("⌘1"));
+    drop(sh);
+    assert_eq!(view.read_with(vcx, |v, _| v.model.sidebar_count_labels())[entries.iter().position(|(_, v)| *v == Some(fini_app::state::mailbox::View::Other)).unwrap()].as_deref(), Some("2"));
+}
+

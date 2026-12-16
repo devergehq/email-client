@@ -208,7 +208,7 @@
    "bounds": [
     44,
     135,
-    107,
+    137,
     16
    ],
    "selector": "sidebar-label-inbox",
@@ -227,13 +227,13 @@
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Count",
    "role": "text",
    "bounds": [
-    161,
+    191,
     135.5,
     13,
     15
    ],
    "selector": "sidebar-countv-inbox",
-   "check": "xyh",
+   "check": "ryh",
    "text": {
     "content": "12",
     "size": 12,
@@ -297,7 +297,7 @@
    "bounds": [
     58,
     195,
-    93,
+    123,
     16
    ],
    "selector": "sidebar-label-other",
@@ -399,7 +399,7 @@
    "bounds": [
     44,
     285,
-    112,
+    142,
     16
    ],
    "selector": "sidebar-label-screener",
@@ -433,7 +433,7 @@
    "bounds": [
     44,
     315,
-    130,
+    160,
     16
    ],
    "selector": "sidebar-label-starred",

@@ -1099,10 +1099,8 @@ impl WindowModel {
                 self.triage(TriageAction::ScreenIn, targets);
             }
             "fini.screener.block" => self.triage(TriageAction::ScreenOut, targets),
-            "fini.trash" | "fini.spam" => {
-                let label = if cmd == "fini.trash" { Label::Trash } else { Label::Spam };
-                self.move_to(&targets, label);
-            }
+            "fini.trash" => self.triage(TriageAction::Trash, targets),
+            "fini.spam" => self.triage(TriageAction::Spam, targets),
             "fini.undo" => {
                 let t = self.shared.borrow_mut().mailbox.undo();
                 if let Some(t) = t {
@@ -1443,29 +1441,17 @@ impl WindowModel {
         self.requests.push(Request::Close);
     }
 
-    fn move_to(&mut self, targets: &[ThreadId], label: Label) {
-        let mut s = self.shared.borrow_mut();
-        for t in targets {
-            let ids: Vec<MessageId> = s.mailbox.thread(t).map(|t| t.messages.clone()).unwrap_or_default();
-            for id in ids {
-                if let Some(m) = s.mailbox.messages.get_mut(&id) {
-                    m.labels.remove(&Label::Inbox);
-                    m.labels.insert(label.clone());
-                }
-            }
-            s.mailbox.touch();
-        }
-        drop(s);
-        self.selection.clear();
-        self.clamp_cursor();
-    }
-
     fn triage(&mut self, action: TriageAction, targets: Vec<ThreadId>) {
         if targets.is_empty() {
             return;
         }
-        let removes = matches!(action, TriageAction::Done | TriageAction::Mute | TriageAction::ScreenOut);
-        let applied = {
+        let removes = matches!(action, TriageAction::Done | TriageAction::Mute | TriageAction::ScreenOut | TriageAction::Trash | TriageAction::Spam);
+        // Live mail goes through triage, which queues the change for Gmail;
+        // the window's mailbox is only a mirror of it.
+        let live = crate::inbox::act_live(self, action.clone(), &targets);
+        let applied = if let Some(applied) = live {
+            applied
+        } else {
             let mut s = self.shared.borrow_mut();
             if action == TriageAction::Done {
                 // E follows Settings › Inbox › Done action (REQ-SET-09).

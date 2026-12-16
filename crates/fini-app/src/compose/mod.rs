@@ -356,8 +356,9 @@ impl ComposeArea {
                 }
                 let r = eng.borrow_mut().cancel_hold(draft.as_str());
                 if let Some((id, done)) = r {
-                    if let Some(t) = done {
-                        // Send and Done: the Done entry sits right under the hold.
+                    if let Some(t) = done.filter(|t| crate::inbox::undo_done_of(w, t).is_none()) {
+                        // Send and Done: the Done entry sits right under the hold
+                        // (live mail keeps it on triage's stack: undo_done_of).
                         let mut s = w.shared.borrow_mut();
                         let is_done = matches!(s.mailbox.undo.peek(), Some(UndoEntry::Triage { action: TriageAction::Done, deltas }) if deltas.iter().any(|(_, d)| s.mailbox.messages.get(&d.message).is_some_and(|m| m.thread_id == t)));
                         if is_done {
@@ -452,7 +453,11 @@ impl ComposeArea {
         let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
         let done = if and_done { thread.clone() } else { None };
         if let Some(t) = &done {
-            w.shared.borrow_mut().mailbox.triage(TriageAction::Done, std::slice::from_ref(t));
+            // Live mail: Done goes through triage, so it reaches Gmail; the
+            // window's mailbox alone is a mirror the next sync overwrites.
+            if crate::inbox::act_live(w, TriageAction::Done, std::slice::from_ref(t)).is_none() {
+                w.shared.borrow_mut().mailbox.triage(TriageAction::Done, std::slice::from_ref(t));
+            }
         }
         let held = eng.borrow_mut().hold(id, done.clone());
         let Some((key, release)) = held else { return true };

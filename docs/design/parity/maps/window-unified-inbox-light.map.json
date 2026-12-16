@@ -19,7 +19,10 @@
   "Views Heading": "sidebar-heading-views",
   "Inbox Item": "sidebar-item-inbox",
   "Inbox Label": "sidebar-label-inbox",
-  "Inbox Count": "sidebar-countv-inbox",
+  "Inbox Count": {
+   "selector": "sidebar-countv-inbox",
+   "check": "ryh"
+  },
   "Important Item": "sidebar-item-important",
   "Important Label": "sidebar-label-important",
   "Other Item": "sidebar-item-other",
