@@ -937,16 +937,16 @@
    "role": "text",
    "bounds": [
     266,
-    179,
-    74,
-    16
+    177,
+    80,
+    18
    ],
    "selector": "row-sender-2",
    "check": "xyh",
    "text": {
     "content": "Sam Okafor",
-    "size": 13,
-    "weight": 600,
+    "size": 14,
+    "weight": 700,
     "colour_token": "text",
     "colour": "#1D1D1F"
    },
@@ -958,9 +958,9 @@
    "role": "text",
    "bounds": [
     780,
-    179.5,
+    177,
     24,
-    15
+    18
    ],
    "selector": "row-time-2",
    "check": "ryh",
@@ -996,24 +996,37 @@
   },
   {
    "name": "Snippet 2",
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet Gap 2 / Snippet 2",
    "role": "text",
    "bounds": [
     266,
-    219,
+    221,
     538,
     15
    ],
    "selector": "row-snippet-2",
    "check": "xyh",
    "text": {
-    "content": "Thanks for the breakdown. Can we move the refund flow into…",
+    "content": "Thanks for the breakdown. Can we move the refund flow into t",
     "size": 12,
     "weight": 400,
     "colour_token": "muted",
     "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Row Divider 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Divider 2",
+   "role": "shape",
+   "bounds": [
+    266,
+    245,
+    538,
+    1
+   ],
+   "selector": "row-divider-2",
+   "check": "xywh"
   },
   {
    "name": "Row 3",
@@ -1034,16 +1047,16 @@
    "role": "text",
    "bounds": [
     266,
-    258,
-    59,
-    16
+    256,
+    64,
+    18
    ],
    "selector": "row-sender-3",
    "check": "xyh",
    "text": {
     "content": "Mia Chen",
-    "size": 13,
-    "weight": 500,
+    "size": 14,
+    "weight": 600,
     "colour_token": "text-2",
     "colour": "#3A3A3F"
    },
@@ -1065,31 +1078,44 @@
     "content": "Dinner Saturday?",
     "size": 13,
     "weight": 400,
-    "colour_token": "text-2",
-    "colour": "#3A3A3F"
+    "colour_token": "text",
+    "colour": "#1D1D1F"
    },
    "check_text": "size,weight,colour"
   },
   {
    "name": "Snippet 3",
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet Gap 3 / Snippet 3",
    "role": "text",
    "bounds": [
     266,
-    298,
+    300,
     538,
     15
    ],
    "selector": "row-snippet-3",
    "check": "xyh",
    "text": {
-    "content": "We could do the new place on Brunswick St, 7pm works for…",
+    "content": "We could do the new place on Brunswick St, 7pm works for us.",
     "size": 12,
     "weight": 400,
     "colour_token": "muted",
     "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
+  },
+  {
+   "name": "Row Divider 3",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Divider 3",
+   "role": "shape",
+   "bounds": [
+    266,
+    324,
+    538,
+    1
+   ],
+   "selector": "row-divider-3",
+   "check": "xywh"
   },
   {
    "name": "List Footer",

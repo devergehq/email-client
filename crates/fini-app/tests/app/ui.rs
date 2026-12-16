@@ -644,10 +644,10 @@ fn inline_reply_follows_the_reply_frame(cx: &mut TestAppContext) {
 }
 
 /// D148: a Critical band item from a sender still waiting in the Screener is
-/// marked "New sender"; a screened sender's is not. Snippets stop about two
-/// thirds across the row, as in the inbox frames.
+/// marked "New sender"; a screened sender's is not. D148's two-thirds snippet cap
+/// is withdrawn (Patrick, 2026-12-16): snippets run to the row's content edge.
 #[gpui::test]
-fn critical_band_marks_unscreened_senders_and_snippets_stop_short(cx: &mut TestAppContext) {
+fn critical_band_marks_unscreened_senders_and_snippets_reach_the_edge(cx: &mut TestAppContext) {
     use fini_core::label::Label;
     let mb = Builder::default()
         .account("me", "ME", "me@example.com")
@@ -665,11 +665,18 @@ fn critical_band_marks_unscreened_senders_and_snippets_stop_short(cx: &mut TestA
     let k_known = rows.iter().position(|t| t == "t-known").expect("t-known in the band");
     assert!(vcx.debug_bounds(Box::leak(format!("band-new-sender-{k_new}").into_boxed_str())).is_some(), "unscreened sender marked");
     assert!(vcx.debug_bounds(Box::leak(format!("band-new-sender-{k_known}").into_boxed_str())).is_none(), "screened sender not marked");
-    let list = vcx.debug_bounds("list").or_else(|| vcx.debug_bounds("message-list")).expect("list drawn");
+    let hint = vcx.debug_bounds("row-done-hint");
     let mut checked = 0;
     for i in 0..6 {
         if let Some(sn) = vcx.debug_bounds(Box::leak(format!("row-snippet-{i}").into_boxed_str())) {
-            assert!(sn.size.width <= list.size.width * 0.7, "snippet {i} stops short: {sn:?} in {list:?}");
+            let row = vcx.debug_bounds(Box::leak(format!("row-{i}").into_boxed_str())).expect("row drawn");
+            // The content edge: the row's padding, or 12 pt before the cursor row's done hint.
+            let edge = match hint {
+                Some(h) if h.origin.y >= row.origin.y && h.origin.y < row.origin.y + row.size.height => h.origin.x - gpui::px(12.),
+                _ => row.origin.x + row.size.width - gpui::px(12.),
+            };
+            let end = sn.origin.x + sn.size.width;
+            assert!((end - edge).abs() <= gpui::px(2.), "snippet {i} ends at {end:?}, not the content edge {edge:?}");
             checked += 1;
         }
     }

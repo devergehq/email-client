@@ -1276,16 +1276,31 @@ impl MainView {
         let cursor = i == m.cursor;
         let selected = cursor || m.selection.contains(&r.thread);
         let bg = if selected { Some(t.row_selected(focused_list)) } else { None };
-        let snippet_lines = t.metrics().snippet_lines;
+        let metrics = t.metrics();
+        let snippet_lines = metrics.snippet_lines;
         let mono = t.font("font.mono").family;
-        // Unread is carried by weight and colour, as the design draws it (D133).
-        let (sender_weight, sender_color) = if unread { (600.0, h(t, "text.primary")) } else { (500.0, h(t, "text.sender.read")) };
-        let line1 = div()
-            .w_full()
+        // The sender leads the row: larger than the lines under it, unread one step
+        // heavier than read and in text.primary (D133; Patrick, 0.1.11).
+        let sender_tok = t.font(if unread { "font.list.sender.unread" } else { "font.list.sender" });
+        let sender_color = if unread { h(t, "text.primary") } else { h(t, "text.sender.read") };
+        let sender_el = div()
+            .font_family(sender_tok.family)
+            .text_size(px(sender_tok.size))
+            .line_height(px(sender_tok.line))
+            .font_weight(gpui::FontWeight(sender_tok.weight as f32))
+            .text_color(sender_color)
+            .child(sender)
+            .probe(format!("row-sender-{i}"));
+        // The chips (lane, reason, possibly critical, draft) sit at the end of the
+        // subject line, leaving the sender line to the sender and the time; Compact,
+        // with no subject line, keeps them beside the sender.
+        let has_chips = lane.is_some() || tag.is_some() || possibly_critical || has_draft;
+        let chips = div()
+            .debug_selector(move || format!("row-chips-{i}"))
+            .flex_none()
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, sender, 13.0, sender_weight, sender_color).probe(format!("row-sender-{i}"))))
             .when_some(lane, |d, lane| {
                 d.child(
                     div()
@@ -1312,26 +1327,61 @@ impl MainView {
                         .child(txt(t, "Possibly critical", 11.0, 400.0, h(t, "critical.text"))),
                 )
             })
-            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")))
+            .when(has_draft, |d| d.child(label(t, "Draft", "warning.text", "font.footer")));
+        let chips_on_line1 = has_chips && snippet_lines == 0;
+        let mut chips = Some(chips).filter(|_| has_chips);
+        let line1 = div()
+            .w_full()
+            .h(px(sender_tok.line))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(sender_el))
+            .when(chips_on_line1, |d| d.children(chips.take()))
             .child(div().flex_1())
             .when(starred, |d| d.child(crate::icons::icon("star", 13.0, t.accent_hsla(AccentRole::Link))))
-            .child(txt(t, time, 12.0, 400.0, h(t, "text.tertiary")).probe(format!("row-time-{i}")));
+            // The time shares the sender's line box, so the two sit on one baseline.
+            .child(
+                div()
+                    .font_family(t.font("font.ui").family)
+                    .text_size(px(12.))
+                    .line_height(px(sender_tok.line))
+                    .font_weight(gpui::FontWeight(400.))
+                    .text_color(h(t, "text.tertiary"))
+                    .flex_none()
+                    .child(time)
+                    .probe(format!("row-time-{i}")),
+            );
         // Every line ends in an ellipsis inside the row's padding: min_w_0 and
         // overflow_hidden all the way down, or a long subject pushes past the
         // column into the reader (Patrick, 0.1.9).
-        let mut main = div().flex_1().min_w_0().overflow_hidden().flex().flex_col().gap(px(4.)).child(line1);
+        let mut main = div().flex_1().min_w_0().overflow_hidden().flex().flex_col().child(line1);
         if snippet_lines > 0 {
             // The preview is the density's snippet lines (Settings › Appearance ›
             // Density: Compact 0, Comfortable 1, Roomy 2), clamped with an ellipsis.
             let snippet_el = label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
             let snippet_el = if snippet_lines >= 2 { snippet_el.line_clamp(2) } else { snippet_el.whitespace_nowrap() };
+            // The subject is regular, in text.primary: the sender carries unread, the
+            // subject one step (500) only when unread (Patrick, 0.1.11).
+            let subject_el = label_hl(t, subject, hl_subject, "text.primary", "font.list.subject")
+                .font_weight(gpui::FontWeight(if unread { 500. } else { 400. }))
+                .flex_1()
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .probe(format!("row-subject-{i}"));
             main = main
-                // The frames set an unread subject at 500 in $text, a read one at 400 in $text-2.
-                .child(label_hl(t, subject, hl_subject, "text.primary", "font.list.subject").font_weight(gpui::FontWeight(if unread { 500. } else { 400. })).text_color(h(t, if unread { "text.primary" } else { "text.sender.read" })).w_full().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().probe(format!("row-subject-{i}")))
-                // The snippet stops about two thirds across, as in the inbox
-                // frames, leaving the space under the time empty (D148).
-                .child(snippet_el.max_w(gpui::relative(0.68)).probe(format!("row-snippet-{i}")));
+                .child(div().mt(px(metrics.list_line_gap)).w_full().min_w_0().flex().items_center().gap(px(8.)).child(subject_el).children(chips.take()))
+                // The snippet runs to the content edge and ends in an ellipsis
+                // there, not at a fixed fraction of the row (Patrick, 0.1.11;
+                // D148's two-thirds cap withdrawn). A larger gap above it sets the
+                // preview apart from the subject.
+                .child(snippet_el.mt(px(metrics.list_snippet_gap)).w_full().probe(format!("row-snippet-{i}")));
         }
+        // A hairline between unselected rows, from the text column to the right
+        // padding; the selected card and the row just above it draw none.
+        let divider = !selected && m.cursor != i + 1;
         if !decisions.is_empty() {
             let mut chips = div().debug_selector(|| "screener-actions".into()).flex().flex_wrap().gap(px(8.)).pt(px(6.));
             for (k, key, cmd, text) in decisions {
@@ -1373,8 +1423,9 @@ impl MainView {
             .overflow_hidden()
             // 12 pt inside the frame's inner stroke: the 1 pt border plus 11.
             .px(px(11.))
-            // Compact's 32 pt row holds one 16 pt line: its padding shrinks to fit.
-            .py(px(if snippet_lines > 0 || m.view == View::Screener { 12. } else { ((row_h - 16.) / 2.).clamp(0., 12.) }))
+            // The density's padding, inside the 1 pt border (Compact 8, Comfortable 10,
+            // Roomy 12): the stack under it adds up to the row height.
+            .py(px((metrics.list_row_padding_y - 1.).max(0.)))
             .flex()
             .gap(px(12.))
             .items_start()
@@ -1386,7 +1437,7 @@ impl MainView {
             .child(
                 div()
                     .w(px(10.))
-                    .h(px(16.))
+                    .h(px(sender_tok.line))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -1407,10 +1458,25 @@ impl MainView {
                     ),
             )
             .child(main)
+            .when(divider, |d| {
+                d.child(
+                    div()
+                        .debug_selector(move || format!("row-divider-{i}"))
+                        .absolute()
+                        // From the text column (the 1 pt border, 11 pt padding, the
+                        // 10 pt gutter and its 12 pt gap) to the right padding.
+                        .left(px(33.))
+                        .right(px(11.))
+                        .bottom(px(-1.))
+                        .h(px(1.))
+                        .bg(h(t, "border.subtle")),
+                )
+            })
             .when(cursor && snippet_lines > 0 && !screener, |d| {
                 d.when_some(done_key, |d, k| {
                     d.child(
                         div()
+                            .debug_selector(|| "row-done-hint".into())
                             .flex_none()
                             // The frame's 7 pt inset includes its inner stroke.
                             .px(px(6.))
