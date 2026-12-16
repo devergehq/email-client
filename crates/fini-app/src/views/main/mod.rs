@@ -71,7 +71,12 @@ impl MainView {
             crate::views::compose::pick_files(window, cx);
         }
         window.set_window_title(&self.model.title());
-        self.list_scroll.scroll_to_item(self.model.cursor, gpui::ScrollStrategy::Top);
+        // The list draws no band rows (they are the band card's lines), so its
+        // items start after them.
+        let band = self.model.rows().iter().take_while(|r| r.critical_band).count();
+        if self.model.cursor >= band {
+            self.list_scroll.scroll_to_item(self.model.cursor - band, gpui::ScrollStrategy::Top);
+        }
         if self.model.chord.is_pending() {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(crate::keymap::chord::CHORD_HINT_AFTER).await;
@@ -743,14 +748,19 @@ impl MainView {
         }
         let rows = m.rows();
         let n = rows.len();
+        // Critical mail is in the band only (P5): band rows are the band
+        // card's lines, never list items, and always lead the rows.
+        let nb = rows.iter().take_while(|r| r.critical_band).count();
         let row_h = t.metrics().list_row_height;
         let focused_list = m.focus == Pane::List;
         let list = uniform_list(
             "thread-rows",
-            n,
+            n - nb,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 let t = this.theme();
                 let rows = this.model.rows();
+                let nb = rows.iter().take_while(|r| r.critical_band).count();
+                let range = range.start + nb..range.end + nb;
                 // Search results the mailbox never synced draw from the provider's row.
                 let hits = crate::search::view_hits(&mut this.model);
                 range
@@ -772,7 +782,7 @@ impl MainView {
         // not uniform; a new-senders list is short enough to lay out whole.
         let list = if m.view == View::Screener {
             let mut col = div().id("screener-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(2.));
-            for (i, r) in rows.iter().enumerate() {
+            for (i, r) in rows.iter().enumerate().skip(nb) {
                 col = col.child(self.row(t, i, r, None, row_h, focused_list, cx));
             }
             col.into_any_element()
@@ -956,18 +966,26 @@ impl MainView {
                     .child(crate::icons::icon("triangle-alert", 13.0, t.accent_hsla(AccentRole::Link)))
                     .child(txt(t, format!("CRITICAL · {}", band.len()), 11.0, 700.0, t.accent_hsla(AccentRole::Link)).probe("critical-band-title")),
             );
+        // The cursor on a band line: that line is the open thread (P5).
+        let on = (self.model.thread.is_none()).then_some(self.model.cursor);
         for (k, r) in band.iter().enumerate() {
             let unscreened = mb.awaiting_screen(&r.thread);
+            let selected = on == Some(k);
             let sender = mb.latest(&r.thread).map(|m| m.from.name.clone().unwrap_or_else(|| m.from.email.clone())).unwrap_or_default();
             let subject = mb.thread(&r.thread).map(|t| t.subject.clone()).unwrap_or_default();
             let color = mb.account(&r.account).map(|a| a.color).unwrap_or(0);
             card = card.child(
                 div()
+                    .id(("band-row", k))
+                    .debug_selector(move || format!("band-row-{k}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{sender} — {subject}"))
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .child(div().size(px(7.)).rounded_full().flex_none().bg(crate::theme::to_hsla(t.account_color(color))))
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, 400.0, h(t, "text.primary"))))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(txt(t, format!("{sender} — {subject}"), 12.0, if selected { 600.0 } else { 400.0 }, h(t, "text.primary")).probe(format!("band-text-{k}"))))
                     .when(unscreened, |d| {
                         d.child(
                             div()
