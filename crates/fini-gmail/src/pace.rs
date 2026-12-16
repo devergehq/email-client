@@ -158,7 +158,17 @@ impl Pacer {
     /// Wait until a call costing `units` may go at priority `p`.
     pub async fn acquire_at(&self, units: u32, p: Priority) {
         let interactive = p == Priority::Interactive;
-        let mut queued = false;
+        // Counts this call among the waiting interactive calls until it returns or is
+        // dropped mid-wait (a cancelled search), so backfill never waits for a ghost.
+        struct Waiting<'a>(&'a Pacer, bool);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    self.0.state.lock().unwrap().interactive_waiting -= 1;
+                }
+            }
+        }
+        let mut queued = Waiting(self, false);
         loop {
             let wait = {
                 let mut s = self.state.lock().unwrap();
@@ -185,15 +195,16 @@ impl Pacer {
                         if self.rate > 0 {
                             s.tokens -= cost;
                         }
-                        if queued {
+                        if queued.1 {
                             s.interactive_waiting -= 1;
+                            queued.1 = false;
                         }
                         Self::record(&mut s, now, units);
                         return;
                     }
                     Some(w) => {
-                        if interactive && !queued {
-                            queued = true;
+                        if interactive && !queued.1 {
+                            queued.1 = true;
                             s.interactive_waiting += 1;
                         }
                         w
@@ -299,6 +310,20 @@ mod tests {
         let o = order.lock().unwrap();
         let pos = o.iter().position(|x| x == "i").unwrap();
         assert!(pos < o.len() - 1, "backfill calls still queued when interactive went: {o:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prv_39_a_cancelled_interactive_wait_does_not_stall_backfill() {
+        let p = Arc::new(Pacer::new(150));
+        p.acquire_at(75, Priority::Interactive).await; // drain the bucket
+        let p2 = p.clone();
+        let waiting = tokio::spawn(async move { p2.acquire_at(75, Priority::Interactive).await });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        waiting.abort();
+        let _ = waiting.await;
+        let t0 = Instant::now();
+        p.acquire_at(5, Priority::Backfill).await;
+        assert!(t0.elapsed() < Duration::from_secs(2), "backfill stalled: {:?}", t0.elapsed());
     }
 
     #[tokio::test(start_paused = true)]

@@ -168,3 +168,18 @@ fn prv_40_coalescing_keeps_each_message_in_order() {
     // b and c still share one call with a's first Done.
     assert_eq!(reqs.len(), 3, "{reqs:?}");
 }
+
+/// A write Gmail refuses (a label deleted in Gmail web) clears the label cache, so the
+/// next `ensure_label` lists again and recreates the label (REQ-PRV-43).
+#[tokio::test]
+async fn prv_43_refused_write_clears_the_label_cache() {
+    let mock = MockGmail::start().await;
+    let p = provider(&mock);
+    let id = p.ensure_label("fini/class/critical").await.unwrap();
+    mock.clear_requests();
+    mock.script(Some("POST"), "batchModify", 400, r#"{"error":{"code":400,"message":"Invalid label","errors":[{"reason":"invalidArgument"}]}}"#, None, 1);
+    let op = LabelOp { message_ids: vec!["18c1a0000000a001".into()], add: vec![id], remove: vec![] };
+    assert!(p.apply_label_ops(&[op]).await.is_err());
+    p.ensure_label("fini/class/critical").await.unwrap();
+    assert_eq!(mock.count("GET", "/labels"), 1, "listed again after the refusal");
+}

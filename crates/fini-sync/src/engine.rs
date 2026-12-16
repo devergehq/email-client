@@ -355,6 +355,13 @@ impl AccountSync {
         // A first sync's backfill: new mail first (history.list, interactive), then one
         // slice of old mail at backfill priority (REQ-PRV-42).
         if backfilling(&self.store.full_sync(&self.account)) && fetched < budget {
+            // A first sync saved before phases existed resumes here with no cursor: take
+            // the one it started from, so new mail polls while it backfills.
+            if self.store.cursor(&self.account).is_none() {
+                if let Some(p) = self.store.full_sync(&self.account) {
+                    self.store.set_cursor(&self.account, Some(p.cursor_at_start));
+                }
+            }
             let now = self.clock.now_ms();
             if now >= self.next_poll_ms && self.store.cursor(&self.account).is_some() {
                 self.incremental().await?;
@@ -612,14 +619,32 @@ impl AccountSync {
             // After an expired cursor, cached messages may have changed labels in the gap:
             // refetch their metadata (never bodies). An initial sync fetches only new ones.
             let refetch_cached = !initial;
+            let mut uncached: HashSet<String> = HashSet::new();
             let missing: Vec<String> = page
                 .items
                 .iter()
                 .map(|r| r.provider_message_id.clone())
-                .filter(|id| refetch_cached || self.store.message(&self.account, id).is_none())
+                .filter(|id| {
+                    let held = self.store.message(&self.account, id).is_some();
+                    if !held {
+                        uncached.insert(id.clone());
+                    }
+                    refetch_cached || !held
+                })
                 .collect();
             if !missing.is_empty() {
                 let metas = self.provider.get_messages(&missing).await?;
+                // New mail found by a full sync rather than history.list: mail a resync
+                // finds for the first time arrived in the gap, and mail dated after a first
+                // sync began arrived during it. Either is screened and may notify.
+                for m in &metas {
+                    let id = &m.provider_message_id;
+                    let gap = !initial && uncached.contains(id);
+                    let during = initial && progress.started_ms.is_some_and(|t| m.internal_date_ms >= 0 && m.internal_date_ms as u64 >= t);
+                    if gap || during {
+                        self.new_mail.push(id.clone());
+                    }
+                }
                 for meta in &metas {
                     self.store.put_message(&self.account, meta.clone());
                 }
@@ -649,7 +674,11 @@ impl AccountSync {
                         return Ok(fetched);
                     }
                     (true, FullSyncPhase::Backfill) => {
-                        // The cursor already moves with history.list.
+                        // The cursor already moves with history.list; a first sync saved
+                        // before phases existed has none yet.
+                        if self.store.cursor(&self.account).is_none() {
+                            self.store.set_cursor(&self.account, Some(progress.cursor_at_start.clone()));
+                        }
                         self.store.set_full_sync(&self.account, None);
                         tracing::info!(account = %self.account.as_str(), fetched = progress.messages_fetched, "sync: backfill complete");
                         return Ok(fetched);
@@ -675,7 +704,8 @@ impl AccountSync {
         let cursor_at_start = self.provider.current_cursor().await?;
         let total = self.provider.message_total().await.unwrap_or(None);
         let phase = if reason == FullSyncReason::Initial { FullSyncPhase::Inbox } else { FullSyncPhase::Backfill };
-        let p = FullSyncProgress { reason, cursor_at_start, next_page_token: None, pages_done: 0, messages_fetched: 0, phase, total };
+        let started_ms = Some(self.clock.now_ms());
+        let p = FullSyncProgress { reason, cursor_at_start, next_page_token: None, pages_done: 0, messages_fetched: 0, phase, total, started_ms };
         self.store.set_full_sync(&self.account, Some(p.clone()));
         Ok(p)
     }

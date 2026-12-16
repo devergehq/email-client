@@ -513,7 +513,15 @@ impl Provider for GmailProvider {
 
     async fn apply_label_ops(&self, ops: &[m::LabelOp]) -> ProviderResult<()> {
         for req in plan_batch_modify(ops) {
-            let _: serde_json::Value = self.send_json(Method::POST, "messages/batchModify", &req).await?;
+            let r: ProviderResult<serde_json::Value> = self.send_json(Method::POST, "messages/batchModify", &req).await;
+            if let Err(e) = r {
+                // A refused write may name a label deleted in Gmail: list again next time
+                // rather than keep handing out its old id (REQ-PRV-43).
+                if matches!(e, ProviderError::NotFound | ProviderError::Http { status: 400, .. }) {
+                    *self.labels_cache.lock().unwrap() = None;
+                }
+                return Err(e);
+            }
         }
         Ok(())
     }

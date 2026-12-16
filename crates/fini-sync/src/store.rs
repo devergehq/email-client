@@ -62,6 +62,10 @@ pub struct FullSyncProgress {
     /// Messages in the mailbox when the sync began, if the provider said.
     #[serde(default)]
     pub total: Option<u64>,
+    /// When the sync began (ms since the epoch): mail dated later arrived during it and
+    /// is new mail, not history.
+    #[serde(default)]
+    pub started_ms: Option<u64>,
 }
 
 /// One queued label operation (REQ-PLT-16). Label operations are idempotent, so a replay

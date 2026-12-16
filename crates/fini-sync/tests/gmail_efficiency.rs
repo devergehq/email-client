@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 const CLIENT_ID: &str = "000000000000-test.example";
 const SECRET: &str = "test-secret";
-const T0: u64 = 1_765_400_000_000;
 
 struct NoBrowser;
 
@@ -48,7 +47,8 @@ async fn harness(mock: Arc<MockGmail>) -> H {
     secrets.put(&fini_gmail::onboarding::refresh_token_key(&account), &SecretValue::from(rt.as_str())).unwrap();
     let store = Arc::new(MemorySyncStore::new());
     let raw = Arc::new(MemoryRawCache::new());
-    let clock = ManualClock::new(T0);
+    // The clock reads the real time, as in the app: the mock's mail is dated by it.
+    let clock = ManualClock::new(now_ms() as u64 + 60_000);
     let (sync, _creds) = gmail_account(GmailAccountConfig {
         account,
         display_name: "pat@example.com".into(),
@@ -185,4 +185,60 @@ async fn prv_42_new_mail_arrives_during_backfill() {
     assert_eq!(h.sync.take_new_mail(), vec![new.clone()]);
     assert!(h.raw.contains(&h.account(), &new), "new inbox mail's source kept for the DKIM check");
     assert_eq!(h.raw_gets().iter().filter(|id| **id == new).count(), 1);
+}
+
+/// Mail that arrives while the inbox and recent mail are still loading is new mail
+/// (screened, may notify), even when the listing reaches it before history.list does.
+#[tokio::test]
+async fn prv_42_mail_arriving_during_the_first_sync_is_new_mail() {
+    let mock = MockGmail::start_empty().await;
+    mock.add_mailbox(400, 300, now_ms() - 3_600_000);
+    let mut h = harness(mock).await;
+    h.tick().await;
+    assert!(h.store.full_sync(&h.account()).is_some_and(|p| p.phase == FullSyncPhase::Inbox), "still loading the inbox");
+    assert!(h.sync.take_new_mail().is_empty());
+    // Delivered now, after the sync began: the inbox listing (newest first) meets it.
+    let late = h.mock.add_mailbox(1, 1, now_ms() + 120_000).remove(0);
+    let mut new = vec![];
+    for _ in 0..40 {
+        h.tick().await;
+        new.extend(h.sync.take_new_mail());
+        if h.store.message(&h.account(), &late).is_some() && new.contains(&late) {
+            break;
+        }
+    }
+    assert!(new.contains(&late), "mail delivered during the first sync was loaded as history");
+    assert_eq!(new.iter().filter(|i| **i == late).count(), 1);
+}
+
+/// A first sync saved by 0.1.6 (no phase recorded) resumes as a backfill, takes its
+/// starting cursor so new mail polls, and ends with a cursor instead of starting over.
+#[tokio::test]
+async fn prv_42_first_sync_saved_before_phases_resumes_and_keeps_a_cursor() {
+    let mock = MockGmail::start_empty().await;
+    mock.add_mailbox(120, 10, now_ms() - 3_600_000);
+    let mut h = harness(mock).await;
+    let old = serde_json::json!({
+        "reason": "Initial",
+        "cursor_at_start": "1",
+        "next_page_token": null,
+        "pages_done": 0,
+        "messages_fetched": 0
+    });
+    let p: fini_sync::store::FullSyncProgress = serde_json::from_value(old).unwrap();
+    assert_eq!(p.phase, FullSyncPhase::Backfill);
+    h.store.set_full_sync(&h.account(), Some(p));
+    assert!(h.store.cursor(&h.account()).is_none());
+    for _ in 0..20 {
+        h.tick().await;
+        if h.store.full_sync(&h.account()).is_none() {
+            break;
+        }
+    }
+    assert!(h.store.full_sync(&h.account()).is_none(), "never finished");
+    assert!(h.store.cursor(&h.account()).is_some(), "finished without a cursor");
+    h.mock.clear_requests();
+    h.clock.advance(FOCUSED_POLL_MS);
+    h.sync.tick().await;
+    assert_eq!(h.metadata_gets(), 0, "started the first sync over");
 }
