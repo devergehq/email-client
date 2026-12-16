@@ -40,6 +40,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// `usr_08` measures one frame's wall-clock time. Run in parallel with this binary's
+/// other tests on a 3-core CI runner it measured their scheduling (20 ms, PR #33), so it
+/// takes this lock exclusively and every other test here takes it shared.
+static TIMING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+fn timing_shared() -> std::sync::RwLockReadGuard<'static, ()> {
+    TIMING.read().unwrap_or_else(|e| e.into_inner())
+}
+fn timing_exclusive() -> std::sync::RwLockWriteGuard<'static, ()> {
+    TIMING.write().unwrap_or_else(|e| e.into_inner())
+}
+
 const T0: u64 = 1_765_400_000_000;
 const ME: &str = "pat@fini.example";
 
@@ -459,6 +470,7 @@ fn class_of(w: &WindowModel, thread: &str) -> Option<MailClass> {
 /// Sync → rules → triage → the inbox view, end to end, for three accounts.
 #[gpui::test]
 fn integration_tri_02_usr_02_mock_gmail_through_sync_rules_triage_into_the_inbox_view(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
     let mut world = World::new(&[("me", "ME"), ("dev", "DEV"), ("acme", "ACME")]);
     world.deliver("me", "m1", MailClass::Important);
     world.deliver("dev", "d1", MailClass::Critical);
@@ -514,6 +526,7 @@ impl RowsAndAccounts for WindowModel {
 /// and the DNS lookups happen at sync.
 #[test]
 fn integration_mail_item_carries_local_dkim_and_dmarc_from_localauth() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "alert", MailClass::Critical);
     world.tick();
@@ -556,6 +569,7 @@ fn integration_mail_item_carries_local_dkim_and_dmarc_from_localauth() {
 /// change Gmail refuses (403) is reverted with a banner.
 #[test]
 fn integration_label_sink_outbox_reaches_gmail_and_a_403_reverts() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.deliver("dev", "b", MailClass::Important);
@@ -593,6 +607,7 @@ fn integration_label_sink_outbox_reaches_gmail_and_a_403_reverts() {
 /// A label change made in Gmail web reaches the triage model at the next sync.
 #[test]
 fn integration_remote_label_change_is_mirrored() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.tick();
@@ -614,6 +629,7 @@ fn integration_remote_label_change_is_mirrored() {
 /// D119: the process's one HumanCaller is claimed once; later claims fail.
 #[test]
 fn integration_human_caller_claimed_once() {
+    let _shared = timing_shared();
     let first = integration::claim_human();
     let second = integration::claim_human();
     // Another test in this binary may have claimed it first; either way, at most one.
@@ -624,6 +640,7 @@ fn integration_human_caller_claimed_once() {
 /// The one async executor: `spawn` runs provider-style work off the UI thread.
 #[test]
 fn integration_spawn_helper_runs_on_the_app_runtime() {
+    let _shared = timing_shared();
     let h = integration::spawn(async {
         tokio::time::sleep(Duration::from_millis(5)).await;
         std::thread::current().name().map(String::from)
@@ -638,6 +655,7 @@ fn integration_spawn_helper_runs_on_the_app_runtime() {
 /// four class counts add up to the inbox total.
 #[test]
 fn usr_01_two_hundred_mixed_messages_each_one_class_and_counts_sum_to_total() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..200 {
         world.deliver("dev", &format!("m{i}"), MailClass::ALL[i % 4]);
@@ -668,6 +686,7 @@ fn usr_01_two_hundred_mixed_messages_each_one_class_and_counts_sum_to_total() {
 /// scrolling, and is still there after a restart until it is done.
 #[gpui::test]
 fn usr_03_critical_among_300_is_in_the_top_band_and_survives_restart(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..300 {
         world.deliver("dev", &format!("m{i}"), MailClass::ALL[1 + i % 3]);
@@ -703,6 +722,7 @@ fn usr_03_critical_among_300_is_in_the_top_band_and_survives_restart(cx: &mut Te
 /// its subject; no class deletes, trashes or spams anything.
 #[test]
 fn usr_04_marketing_is_in_its_view_and_search_and_no_class_deletes() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for (i, c) in MailClass::ALL.into_iter().enumerate() {
         world.deliver("dev", &format!("m{i}"), c);
@@ -727,6 +747,7 @@ fn usr_04_marketing_is_in_its_view_and_search_and_no_class_deletes() {
 /// `fini/` labels in Gmail within one sync interval (60 s).
 #[test]
 fn usr_05_done_star_and_reclassify_reach_gmail_labels_within_one_sync() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.deliver("dev", "b", MailClass::Important);
@@ -755,6 +776,7 @@ fn usr_05_done_star_and_reclassify_reach_gmail_labels_within_one_sync() {
 /// next one within one frame (16.7 ms), before the provider answers.
 #[gpui::test]
 fn usr_08_done_reflects_within_one_frame_with_500ms_latency(cx: &mut TestAppContext) {
+    let _alone = timing_exclusive(); // measures wall-clock time: no other test in this binary runs meanwhile
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..50 {
         world.deliver("dev", &format!("m{i}"), MailClass::Important);
@@ -802,6 +824,7 @@ fn usr_08_done_reflects_within_one_frame_with_500ms_latency(cx: &mut TestAppCont
 /// classes, and every triage key works on it.
 #[test]
 fn usr_09_classification_and_every_triage_key_without_any_agent() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "x", MailClass::Notification);
     world.deliver("dev", "y", MailClass::Important);
@@ -837,6 +860,7 @@ fn usr_09_classification_and_every_triage_key_without_any_agent() {
 /// shown key starts the OAuth flow (one key).
 #[test]
 fn usr_14_revoked_token_shows_auth_needed_and_one_key_reauthenticates() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.tick();
@@ -865,6 +889,7 @@ fn usr_14_revoked_token_shows_auth_needed_and_one_key_reauthenticates() {
 /// banner not focused is Reply.
 #[test]
 fn prv_10_reauth_from_banner_replays_queued_writes_without_redownload() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for id in ["a", "b", "c", "d"] {
         world.deliver("dev", id, MailClass::Important);
@@ -932,6 +957,7 @@ fn prv_10_reauth_from_banner_replays_queued_writes_without_redownload() {
 /// show no band.
 #[gpui::test]
 fn tri_04_critical_band_on_every_inbox_view_not_in_starred_or_search(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
     let mut world = World::with(&[("dev", "DEV"), ("me", "ME")], |_| {});
     for i in 0..500 {
         let acct = if i % 2 == 0 { "dev" } else { "me" };
@@ -989,6 +1015,7 @@ fn tri_04_critical_band_on_every_inbox_view_not_in_starred_or_search(cx: &mut Te
 /// mail" line of row height or less.
 #[gpui::test]
 fn tri_31_empty_band_collapses_to_one_no_critical_mail_line(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..10 {
         world.deliver("dev", &format!("m{i}"), MailClass::Important);
@@ -1011,6 +1038,7 @@ fn tri_31_empty_band_collapses_to_one_no_critical_mail_line(cx: &mut TestAppCont
 /// Go to Other three times from Important ends on Other › Marketing.
 #[test]
 fn tri_44_go_to_keys_open_each_view_and_other_cycles() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.tick();
@@ -1049,6 +1077,7 @@ fn tri_44_go_to_keys_open_each_view_and_other_cycles() {
 /// account registry (Settings › Accounts).
 #[test]
 fn tri_02_every_row_shows_its_account_marker_and_short_name() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("me", "ME"), ("dev", "DEV"), ("acme", "ACME")]);
     for (i, a) in ["me", "dev", "acme", "me", "dev", "acme"].into_iter().enumerate() {
         world.deliver(a, &format!("m{i}"), MailClass::Important);
@@ -1072,6 +1101,7 @@ fn tri_02_every_row_shows_its_account_marker_and_short_name() {
 /// Done shows "Done · U to undo" for at least five seconds; Undo restores.
 #[test]
 fn tri_26_view_done_toast_and_undo_restores_the_row() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.deliver("dev", "b", MailClass::Important);
@@ -1096,6 +1126,7 @@ fn tri_26_view_done_toast_and_undo_restores_the_row() {
 /// important and 41 other unread reads 9; critical only reads 2.
 #[test]
 fn tri_29_dock_tile_through_badge_controller() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..2 {
         world.deliver("dev", &format!("c{i}"), MailClass::Critical);
@@ -1137,6 +1168,7 @@ fn tri_29_dock_tile_through_badge_controller() {
 /// with sound, important without, the other classes nothing.
 #[test]
 fn integration_new_mail_posts_notifications_per_class_policy() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "seed", MailClass::Important);
     world.tick();
@@ -1164,6 +1196,7 @@ fn integration_new_mail_posts_notifications_per_class_policy() {
 /// account added later, and Manually stops scheduled polls (REQ-SET-21).
 #[test]
 fn set_21_app_applies_settings_poll_interval_to_every_account_focused_or_not() {
+    let _shared = timing_shared();
     use fini_app::integration::engine::MANUAL_POLL_MS;
     use fini_app::integration::runtime::apply_settings;
     use fini_app::settings::Settings;
@@ -1205,6 +1238,7 @@ fn set_21_app_applies_settings_poll_interval_to_every_account_focused_or_not() {
 /// thread in the reader (REQ-TRI-42). An Important one posts without sound.
 #[gpui::test]
 fn tri_42_platform_notification_names_mail_and_click_opens_thread(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
     use fini_app::integration::engine::{route_notification_clicks, thread_of_notification, PlatformNotifier};
     use fini_app::integration::runtime::{open_threads, take_open_requests};
     use fini_platform::fake::FakePlatform;
@@ -1251,6 +1285,7 @@ fn tri_42_platform_notification_names_mail_and_click_opens_thread(cx: &mut TestA
 /// E adds `fini/done` in Gmail and leaves INBOX (REQ-SET-09).
 #[test]
 fn set_09_live_done_with_label_action_adds_fini_done_and_keeps_inbox() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     world.deliver("dev", "a", MailClass::Important);
     world.deliver("dev", "b", MailClass::Important);
@@ -1281,6 +1316,7 @@ fn set_09_live_done_with_label_action_adds_fini_done_and_keeps_inbox() {
 /// at a time.
 #[test]
 fn win_15_rows_appear_as_they_load_newest_first_with_parallel_fetches() {
+    let _shared = timing_shared();
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..200 {
         world.deliver("dev", &format!("m{i:03}"), MailClass::ALL[i % 4]);
