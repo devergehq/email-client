@@ -27,11 +27,17 @@ pub struct AccountStatus {
     pub pending: usize,
     /// Rate-limited and backing off: shown as "catching up", never as an error (REQ-PRV-28).
     pub catching_up: bool,
+    /// When the last cycle succeeded (ms since the epoch), for the Sync Activity window.
+    pub last_ok_ms: Option<u64>,
+    /// When the next cycle is due (ms since the epoch).
+    pub next_due_ms: Option<u64>,
+    /// Queued changes the provider refused and that were set aside, since launch.
+    pub set_aside: usize,
 }
 
 impl Default for AccountStatus {
     fn default() -> Self {
-        Self { state: SyncState::Syncing, pending: 0, catching_up: false }
+        Self { state: SyncState::Syncing, pending: 0, catching_up: false, last_ok_ms: None, next_due_ms: None, set_aside: 0 }
     }
 }
 
