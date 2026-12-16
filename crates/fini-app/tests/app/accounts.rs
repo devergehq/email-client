@@ -187,10 +187,12 @@ async fn prv_29_settings_minus_removes_the_account_revokes_and_wipes() {
     assert!(e.store.messages(&AccountId::new(account.as_str())).is_empty(), "store rows wiped");
 }
 
-/// With the store open, each message sync fetches is sealed into the raw
-/// cache, `cache::on_sync` reads its structure for attachment metadata, the
-/// reader's body source serves it from the store, and new windows' attachment
-/// areas get their services.
+/// With the store open, each inbox message's source is sealed into the raw cache
+/// when sync fetches it, `cache::on_sync` reads its structure for attachment
+/// metadata, the reader's body source serves it from the store, and new windows'
+/// attachment areas get their services. Mail outside the inbox syncs as metadata
+/// only; its source is fetched once when the reader asks for it, then sealed and
+/// served the same way (REQ-PRV-40).
 #[tokio::test]
 async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services() {
     let e = env().await;
@@ -212,14 +214,30 @@ async fn usr_25_synced_messages_reach_raw_cache_reader_and_attachment_services()
 
     let ids: Vec<String> = e.mock.with(|s| s.messages.keys().cloned().collect());
     assert!(!ids.is_empty(), "the mock has mail");
+    let inbox: Vec<String> = e.mock.with(|s| s.messages.values().filter(|m| m.labels.contains("INBOX")).map(|m| m.id.clone()).collect());
+    let other: Vec<String> = ids.iter().filter(|i| !inbox.contains(i)).cloned().collect();
+    assert!(!inbox.is_empty() && !other.is_empty(), "the mock has inbox and other mail");
+    // Outside the inbox: no source at sync; opening it fetches it once.
+    for id in &other {
+        assert!(storage.raw.get(id).unwrap().is_none(), "{id} fetched at sync though not in the inbox");
+    }
+    let wanted: Vec<_> = other.iter().map(|id| (account.clone(), fini_core::ids::MessageId::new(id.clone()))).collect();
+    integ.fetch_bodies(wanted.clone()).await;
+    integ.fetch_bodies(wanted).await;
+    for id in &other {
+        let n = e.mock.requests().iter().filter(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=raw")).count();
+        assert_eq!(n, 1, "{id}: source fetched {n} times");
+    }
     for id in &ids {
         let want = mock_raw(&e.mock, id);
         assert_eq!(storage.raw.get(id).unwrap().as_deref(), Some(want.as_slice()), "{id} sealed in the raw cache");
         // The reader's installed body source reads the same bytes.
         let got = fini_app::reader::shared().borrow().source.raw(&fini_core::ids::MessageId::new(id.clone()));
         assert_eq!(got.as_deref(), Some(want.as_slice()));
-        // cache::on_sync asked for the message's structure.
-        assert!(e.mock.requests().iter().any(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=full")), "{id}: on_sync ran");
+        // cache::on_sync asked for an inbox message's structure.
+        if inbox.contains(id) {
+            assert!(e.mock.requests().iter().any(|r| r.path.ends_with(&format!("messages/{id}")) && r.query.contains("format=full")), "{id}: on_sync ran");
+        }
     }
     // The raw cache is sealed on disk: no plaintext body in the cache dir.
     let first = String::from_utf8_lossy(&mock_raw(&e.mock, &ids[0])).lines().find(|l| l.starts_with("Subject:")).unwrap().to_string();
