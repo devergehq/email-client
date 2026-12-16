@@ -124,6 +124,10 @@ def main():
                     json.dump({"frame": slug, "pen_id": pen_id, "nodes": nodes}, f, indent=1, ensure_ascii=False)
                     f.write("\n")
                 print(f"imported {slug} ({len(nodes)} nodes)")
+            elif line.startswith("@@VARIABLES"):
+                with open(D("tree", "variables.json"), "w") as f:
+                    f.write(json.dumps(json.loads(src[k + 1]), separators=(",", ":"), ensure_ascii=False))
+                print("imported variables")
         return
     check = "--check" in sys.argv
     stale = []

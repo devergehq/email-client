@@ -74,7 +74,7 @@ fn file(h: &Harness) -> Value {
 }
 
 #[gpui::test]
-fn set_01_cmd_comma_twice_shows_one_680pt_window_with_ten_panes(cx: &mut TestAppContext) {
+fn set_01_cmd_comma_twice_shows_one_900pt_window_with_ten_panes(cx: &mut TestAppContext) {
     let _h = setup(cx, "set01", |_| {});
     cx.update(sv::open);
     cx.update(sv::open); // the second ⌘, before the first window is up
@@ -85,7 +85,7 @@ fn set_01_cmd_comma_twice_shows_one_680pt_window_with_ten_panes(cx: &mut TestApp
     assert_eq!(n, 1, "one Settings window");
     let handle = cx.update(|cx| sv::window(cx)).unwrap();
     let w = cx.update(|cx| handle.update(cx, |_, window, _| window.bounds().size.width)).unwrap();
-    assert_eq!(w, px(sv::WIDTH), "opened 680 pt wide");
+    assert_eq!(w, px(sv::WIDTH), "opened 900 pt wide");
     let (_h, mut vcx) = open(cx);
     let xs: Vec<f32> = Pane::ALL.iter().map(|p| f32::from(vcx.debug_bounds(sel(format!("pane-{}", p.id()))).unwrap().origin.x)).collect();
     assert!(xs.windows(2).all(|w| w[0] < w[1]), "toolbar order: {xs:?}");
@@ -202,6 +202,8 @@ fn set_07_accounts_pane_send_as_orchid_and_imap_alias(cx: &mut TestAppContext) {
     vcx.simulate_input("billing@imap.example");
     vcx.simulate_keystrokes("enter");
     assert!(h.shared.borrow().settings.account("i").unwrap().from_addresses().contains(&"billing@imap.example".to_string()));
+    // Default From is a pop-up (settings-accounts frame): open it to choose.
+    click(&mut vcx, "ctl-from");
     assert!(has(&mut vcx, "from-1"));
 }
 
@@ -573,4 +575,43 @@ fn add_account_capture_scenes_draw_headless(cx: &mut TestAppContext) {
         vcx.update(|w, _| w.remove_window());
         cx.run_until_parked();
     }
+}
+
+/// P6 (D159): Settings › Accounts is the settings-accounts frame. The window
+/// is 900 pt; the chosen account's settings are full-width rows (40 pt in,
+/// 820 pt wide) in the frame's order with a Status row; the account chooser
+/// sits under the last row and switches the rows to another account.
+#[gpui::test]
+fn p6_accounts_pane_is_full_width_rows_with_status_and_a_chooser_below(cx: &mut TestAppContext) {
+    let h = setup(cx, "p6", accounts);
+    let (_sh, mut vcx) = open(cx);
+    pane(&mut vcx, Pane::Accounts);
+    let keys = [
+        "description", "short-label", "colour", "ownership", "include-in-unified-views", "sync-this-account", "send-as-addresses",
+        "screen-first-time-senders", "default-from-address", "oauth-client", "status", "re-authenticate-", "full-resync-", "revoke-access-and-remove-",
+    ];
+    let mut last_bottom = 0.0f32;
+    for k in keys {
+        let r = vcx.debug_bounds(sel(format!("set-row-{k}"))).unwrap_or_else(|| panic!("{k} row drawn"));
+        assert!((f32::from(r.origin.x) - 40.).abs() < 1. && (f32::from(r.size.width) - 820.).abs() < 1., "{k}: full width {r:?}");
+        assert!(f32::from(r.origin.y) >= last_bottom - 0.5, "{k}: in the frame's order");
+        last_bottom = f32::from(r.origin.y + r.size.height);
+    }
+    assert!(!has(&mut vcx, "accounts-list") || {
+        let list = vcx.debug_bounds("accounts-list").unwrap();
+        f32::from(list.origin.y) >= last_bottom
+    }, "the chooser is below the rows, not beside them");
+    // Status: the engine is not running in this test, and says so.
+    assert!(has(&mut vcx, "account-status"));
+    let a = h.shared.borrow().settings.account("a").unwrap().clone();
+    assert_eq!(sv::account_status(&a), "Gmail: not connected");
+    let mut off = a.clone();
+    off.sync_enabled = false;
+    assert_eq!(sv::account_status(&off), "Gmail: sync is off for this account");
+    // The chooser switches the rows to another account: IMAP has aliases.
+    assert!(has(&mut vcx, "send-as-refresh"), "Gmail's send-as is read from the provider");
+    click(&mut vcx, "account-row-i");
+    assert!(has(&mut vcx, "field-NewAlias--i--") && !has(&mut vcx, "send-as-refresh"), "IMAP's aliases are typed in");
+    // + and − and Restore Defaults live in the chooser.
+    assert!(has(&mut vcx, "account-add") && has(&mut vcx, "account-remove") && has(&mut vcx, "restore-defaults"));
 }
