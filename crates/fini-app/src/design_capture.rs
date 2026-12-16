@@ -95,9 +95,9 @@ fn accounts(s: &mut crate::settings::Settings) {
         ..Default::default()
     };
     s.accounts = vec![
-        acc("personal", "patrick@personal.example", "Personal", "PER", 5, "mine"),
-        acc("deverge", "patrick@deverge.example", "Deverge", "DEV", 3, "mine"),
-        acc("client", "patrick@client.example", "Client", "CLI", 1, "client"),
+        acc("personal", "patrick@personal.example", "Personal", "PER", 1, "mine"),
+        acc("deverge", "patrick@deverge.example", "Deverge", "DEV", 2, "mine"),
+        acc("client", "patrick@client.example", "Client", "CLI", 3, "client"),
     ];
 }
 
