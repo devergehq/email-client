@@ -132,7 +132,7 @@ fn acct_popup(t: &Theme, id: &'static str, value: &str) -> gpui::Stateful<gpui::
         .role(Role::ComboBox)
         .aria_label(SharedString::from(value.to_string()))
         .cursor_pointer()
-        .child(crate::icons::icon("chevron-down", 11.0, t.hsla("text.tertiary")))
+        .child(crate::icons::icon("chevrons-up-down", 11.0, t.hsla("text.tertiary")))
 }
 
 /// The frame's Button: raised, hairline, 4 × 12 pt padding, 12/15 label.
