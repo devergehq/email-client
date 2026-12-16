@@ -671,6 +671,11 @@ async fn prv_28_one_refused_label_is_asked_for_once_per_cycle_not_once_per_chang
     h.until(120, |h| h.store.message(&h.account(), &new[0]).is_some()).await;
     assert_eq!(h.sync.status().pending, 0);
     assert_eq!(h.sync.take_rejections().len(), 40, "every change needing the label is set aside");
+    // The Sync Activity window reads these.
+    let st = h.sync.status();
+    assert_eq!(st.set_aside, 40);
+    assert!(st.last_ok_ms.is_some(), "a successful cycle is recorded");
+    assert!(st.next_due_ms.is_some_and(|d| d > st.last_ok_ms.unwrap_or(0)), "next sync is in the future: {st:?}");
     let creates = h.mock.count("POST", "/labels");
     assert!(creates <= 2, "one create and its name-only retry, not one per change: {creates}");
 }

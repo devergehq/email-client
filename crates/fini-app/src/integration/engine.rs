@@ -9,6 +9,7 @@
 //!   triage action is applied in the same frame (REQ-USR-08). The hub's lock
 //!   is only ever held for in-memory work, never across an await.
 
+use futures::StreamExt as _;
 use super::item::{labels_of, mail_item_verified, NoDns};
 use fini_core::ids::{AccountId, MessageId, ThreadId};
 use fini_core::label::Label;
@@ -251,6 +252,12 @@ impl Linked {
     }
 }
 
+/// Messages added to the inbox per step of a load: the window draws after each.
+pub const LOAD_CHUNK: usize = 50;
+/// Message sources fetched at once while loading. Gmail allows ~50 `messages.get`
+/// a second per user; 8 in flight stays well inside that.
+pub const RAW_FETCH_CONCURRENCY: usize = 8;
+
 /// fini-triage's queue drains into this: every batch becomes one label
 /// operation in fini-sync's durable outbox (REQ-PLT-16), applied to the
 /// local cache at once. The provider's answer comes back later through
@@ -488,48 +495,86 @@ impl Integration {
                 _ => {}
             }
         }
-        let mut items = vec![];
+        // New mail enters the inbox as it arrives, newest first (10 "First sync",
+        // REQ-WIN-15), not after every message's source has been fetched: 0.1.5 fetched
+        // the source of every cached message one at a time at each launch, and showed an
+        // empty inbox until the last one came back.
+        fresh.sort_by(|a, b| b.internal_date_ms.cmp(&a.internal_date_ms).then_with(|| a.provider_message_id.cmp(&b.provider_message_id)));
         let hook = self.hub.sync_hook.lock().unwrap().clone();
         let mut synced = vec![];
-        for m in &fresh {
-            let raw = l.provider.get_raw(&m.provider_message_id).await.ok();
-            if hook.is_some() {
-                synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: raw.clone(), now_ms });
-            }
-            // Sync verified DKIM/DMARC when it fetched the message and
-            // stored the verdict; ingest reads it rather than looking up again.
-            let local = l.store.local_auth(id, &m.provider_message_id);
-            items.push(mail_item_verified(id, m, &names, raw.as_deref(), local));
-            l.seen.insert(m.provider_message_id.clone(), labels_of(m, &names));
-        }
         let mut posted: Vec<NotificationRequest> = vec![];
+        let first_load = !l.connected;
+        let total = fresh.len();
+        let started = std::time::Instant::now();
+        if total > 0 {
+            tracing::info!(account = %id.as_str(), messages = total, first_load, "inbox: loading");
+        }
         {
             let mut t = self.hub.triage.lock().unwrap();
             for (message, add, remove) in changed {
                 t.inbox.apply_delta(id, &LabelDelta { message, add, remove });
             }
-            let mut auth = self.hub.local_auth.lock().unwrap();
-            for it in &items {
-                if let Some(a) = &it.local_auth {
-                    auth.insert(it.item.message.id.clone(), a.clone());
+        }
+        let mut loaded = 0usize;
+        for chunk in fresh.chunks(LOAD_CHUNK) {
+            let provider = l.provider.clone();
+            let fetches: Vec<_> = chunk
+                .iter()
+                .map(|m| {
+                    let p = provider.clone();
+                    let mid = m.provider_message_id.clone();
+                    async move { p.get_raw(&mid).await.ok() }
+                })
+                .collect();
+            let raws: Vec<Option<Vec<u8>>> = futures::stream::iter(fetches).buffered(RAW_FETCH_CONCURRENCY).collect().await;
+            let mut items = Vec::with_capacity(chunk.len());
+            for (m, raw) in chunk.iter().zip(raws) {
+                if hook.is_some() {
+                    synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: raw.clone(), now_ms });
+                }
+                // Sync verified DKIM/DMARC when it fetched the message and
+                // stored the verdict; ingest reads it rather than looking up again.
+                let local = l.store.local_auth(id, &m.provider_message_id);
+                items.push(mail_item_verified(id, m, &names, raw.as_deref(), local));
+                l.seen.insert(m.provider_message_id.clone(), labels_of(m, &names));
+            }
+            {
+                let mut t = self.hub.triage.lock().unwrap();
+                let mut auth = self.hub.local_auth.lock().unwrap();
+                for it in &items {
+                    if let Some(a) = &it.local_auth {
+                        auth.insert(it.item.message.id.clone(), a.clone());
+                    }
+                }
+                drop(auth);
+                if first_load {
+                    // First connection: seed the Screener from history, classify
+                    // what is already in the inbox without screening it (REQ-TRI-17).
+                    // Every chunk of the first load goes this way, so old mail never
+                    // reaches the Screener just because it loaded in a later chunk.
+                    let history: Vec<_> = items.iter().map(|i| i.item.message.clone()).collect();
+                    let all: Vec<_> = items.into_iter().map(|i| i.item).collect();
+                    t.connect_account(id, &history, all, &l.own, now_ms);
+                } else {
+                    for it in items {
+                        let out = t.ingest(it.item, now_ms);
+                        posted.extend(out.notification);
+                    }
                 }
             }
-            drop(auth);
-            if !l.connected && !items.is_empty() {
-                // First connection: seed the Screener from history, classify
-                // what is already in the inbox without screening it (REQ-TRI-17).
-                let history: Vec<_> = items.iter().map(|i| i.item.message.clone()).collect();
-                let all: Vec<_> = items.into_iter().map(|i| i.item).collect();
-                t.connect_account(id, &history, all, &l.own, now_ms);
-            } else {
-                for it in items {
-                    let out = t.ingest(it.item, now_ms);
-                    posted.extend(out.notification);
-                }
+            loaded += chunk.len();
+            // Let the window draw what has loaded so far.
+            self.hub.bump();
+            if total > LOAD_CHUNK {
+                tracing::info!(account = %id.as_str(), loaded, of = total, "inbox: loading");
             }
-            if !cached.is_empty() {
-                l.connected = true;
-            }
+        }
+        if total > 0 {
+            let t = self.hub.triage.lock().unwrap();
+            tracing::info!(account = %id.as_str(), messages = total, ms = started.elapsed().as_millis() as u64, in_model = t.inbox.message_count(), "inbox: loaded");
+        }
+        if !cached.is_empty() {
+            l.connected = true;
         }
         for n in &posted {
             self.notifier.post(n);
