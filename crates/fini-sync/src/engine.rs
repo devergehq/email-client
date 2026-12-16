@@ -141,6 +141,7 @@ impl AccountSync {
             // Pull the next poll in to the shorter interval.
             let now = self.clock.now_ms();
             self.next_due_ms = self.next_due_ms.min(now + FOCUSED_POLL_MS.min(self.poll_ms));
+            self.status.next_due_ms = Some(self.next_due_ms);
         }
         self.focused = focused;
     }
@@ -162,6 +163,7 @@ impl AccountSync {
         self.poll_ms = ms.max(1_000);
         let now = self.clock.now_ms();
         self.next_due_ms = self.next_due_ms.min(now + self.poll_interval_ms());
+        self.status.next_due_ms = Some(self.next_due_ms);
     }
 
     /// Builder form of [`AccountSync::set_poll_interval_ms`].
@@ -245,6 +247,7 @@ impl AccountSync {
         if now < self.next_due_ms || !self.status.state.allows_network() {
             return false;
         }
+        let started = now;
         let result = self.cycle().await;
         let now = self.clock.now_ms();
         match result {
@@ -252,10 +255,25 @@ impl AccountSync {
                 self.backoff.reset();
                 self.status.catching_up = false;
                 self.next_due_ms = now + self.poll_interval_ms();
+                self.status.last_ok_ms = Some(now);
             }
             Err(e) => self.on_error(e, now),
         }
         self.refresh_pending();
+        self.status.next_due_ms = Some(self.next_due_ms);
+        // One line per cycle, so the log and the Sync Activity window show sync working,
+        // not only failing (0.1.5 logged nothing while it worked).
+        let full = self.store.full_sync(&self.account).map(|p| p.messages_fetched);
+        tracing::info!(
+            account = %self.account.as_str(),
+            state = ?self.status.state,
+            ms = now.saturating_sub(started),
+            pending = self.status.pending,
+            set_aside = self.status.set_aside,
+            full_sync_fetched = ?full,
+            next_in_s = self.next_due_ms.saturating_sub(now) / 1000,
+            "sync: cycle"
+        );
         true
     }
 
@@ -338,6 +356,7 @@ impl AccountSync {
         for original in all {
             if let Some((status, message)) = original.add.iter().chain(original.remove.iter()).find_map(|l| refused.get(l)) {
                 self.rejected.push(RejectedOp { op: original, status: *status, message: message.clone() });
+                self.status.set_aside += 1;
                 continue;
             }
             let mut op = vec![original.clone()];
@@ -351,6 +370,7 @@ impl AccountSync {
                         tracing::warn!(account = %self.account.as_str(), %label, status, %message, "sync: label refused, changes needing it set aside");
                         refused.insert(label, (status, message.clone()));
                         self.rejected.push(RejectedOp { op: original, status, message });
+                        self.status.set_aside += 1;
                     }
                     None => return Err(e),
                 },
@@ -376,7 +396,8 @@ impl AccountSync {
                         match is_rejection(&e) {
                             Some((status, message)) => {
                                 tracing::warn!(account = %self.account.as_str(), status, %message, "sync: change refused, set aside");
-                                self.rejected.push(RejectedOp { op: original, status, message })
+                                self.rejected.push(RejectedOp { op: original, status, message });
+                                self.status.set_aside += 1;
                             }
                             None => return Err(e),
                         }
