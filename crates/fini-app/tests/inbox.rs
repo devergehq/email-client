@@ -1438,3 +1438,36 @@ fn prv_42_first_sync_progress_reaches_the_shell() {
     assert_ne!(health(&hub), Some(Health::FirstSync { done: 1240, total: 8000 }));
     integration::runtime::uninstall();
 }
+
+/// Inbox with no critical mail (Patrick's 0.1.1 and 0.1.7 screenshots): the "No critical
+/// mail" line sits above the rows, every row is a full row tall, and no row overlaps the
+/// next. A uniform list sizes every item like its first; with the half-height band line
+/// first, every row was drawn half height.
+#[gpui::test]
+fn tri_31_rows_keep_full_height_below_no_critical_line(cx: &mut TestAppContext) {
+    let _shared = timing_shared();
+    let mut world = World::new(&[("dev", "DEV")]);
+    for i in 0..10 {
+        world.deliver("dev", &format!("m{i}"), MailClass::Important);
+    }
+    world.tick();
+    let hub = world.hub();
+    let (view, vcx) = window(cx, &hub);
+    view.update(vcx, |v, _| v.model.view = fini_app::state::mailbox::View::Inbox);
+    vcx.run_until_parked();
+    let band = vcx.debug_bounds("no-critical").expect("the No critical mail line");
+    let full = fini_app::theme::Theme::default().metrics().list_row_height;
+    let mut prev = band;
+    for i in 0..5 {
+        let r = vcx.debug_bounds(Box::leak(format!("row-{i}").into_boxed_str())).unwrap_or_else(|| panic!("row-{i} drawn"));
+        assert!(r.size.height >= gpui::px(full - 0.5), "row {i} squashed: {r:?} (full {full})");
+        assert!(r.origin.y >= prev.origin.y + prev.size.height - gpui::px(0.5), "row {i} overlaps the line above: {prev:?} {r:?}");
+        prev = r;
+    }
+    for i in 0..5 {
+        let r = vcx.debug_bounds(Box::leak(format!("row-{i}").into_boxed_str())).unwrap();
+        let snip = vcx.debug_bounds(Box::leak(format!("row-snippet-{i}").into_boxed_str())).expect("row snippet drawn");
+        assert!(snip.origin.y + snip.size.height <= r.origin.y + r.size.height + gpui::px(0.5), "row {i}'s snippet spills out: {snip:?} {r:?}");
+    }
+    integration::runtime::uninstall();
+}
