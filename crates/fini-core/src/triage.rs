@@ -39,6 +39,11 @@ pub enum TriageAction {
     ScreenIn,
     /// Remove `Fini/Screener` and `INBOX`, add `Fini/Screened Out`.
     ScreenOut,
+    /// Add `TRASH`, remove `INBOX` (Move to Trash, Delete; Gmail
+    /// `messages.trash`).
+    Trash,
+    /// Add `SPAM`, remove `INBOX` (Report spam).
+    Spam,
 }
 
 /// The label [`TriageAction::DoneLabel`] adds.
@@ -59,6 +64,8 @@ impl TriageAction {
             TriageAction::Reclassify(c) => format!("Reclassified as {}", c.short_name()),
             TriageAction::ScreenIn => "Screened in".into(),
             TriageAction::ScreenOut => "Screened out".into(),
+            TriageAction::Trash => "Moved to Trash".into(),
+            TriageAction::Spam => "Reported spam".into(),
         }
     }
 
@@ -102,6 +109,8 @@ impl TriageAction {
             TriageAction::ScreenOut => {
                 messages.iter().for_each(|m| each(m, &[Label::ScreenedOut], &[Label::Screener, Label::Inbox]))
             }
+            TriageAction::Trash => messages.iter().for_each(|m| each(m, &[Label::Trash], &[Label::Inbox])),
+            TriageAction::Spam => messages.iter().for_each(|m| each(m, &[Label::Spam], &[Label::Inbox])),
         }
         out
     }
@@ -190,6 +199,8 @@ mod tests {
             TriageAction::Mute,
             TriageAction::Reclassify(MailClass::Critical),
             TriageAction::ScreenOut,
+            TriageAction::Trash,
+            TriageAction::Spam,
         ];
         for act in actions {
             let original = thread();

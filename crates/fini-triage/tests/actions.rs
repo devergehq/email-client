@@ -276,3 +276,57 @@ fn tri_42_notification_defaults_per_class() {
     t.settings.notify.per_account.insert(DEVERGE.into(), [Alert::None; 4]);
     assert!(deliver(&mut t, &mut g, critical(DEVERGE, "c2", NOW), NOW).notification.is_none());
 }
+
+/// Trash and Report spam are triage actions like Done: Inbox off, TRASH or
+/// SPAM on, sent to the provider, undone exactly (REQ-TRI-25).
+#[test]
+fn trash_and_spam_leave_the_inbox_reach_the_provider_and_undo() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "a", NOW - MIN), NOW);
+    deliver(&mut t, &mut g, important(DEVERGE, "b", NOW - 2 * MIN), NOW);
+    drain(&mut t, &mut g, NOW);
+    t.act(TriageAction::Trash, &[key(DEVERGE, "a")], NOW);
+    t.act(TriageAction::Spam, &[key(DEVERGE, "b")], NOW);
+    let a = &t.inbox.thread_messages_cloned(&key(DEVERGE, "a"))[0].labels;
+    assert!(a.contains(&Label::Trash) && !a.contains(&Label::Inbox), "{a:?}");
+    let b = &t.inbox.thread_messages_cloned(&key(DEVERGE, "b"))[0].labels;
+    assert!(b.contains(&Label::Spam) && !b.contains(&Label::Inbox), "{b:?}");
+    drain(&mut t, &mut g, NOW);
+    let (ga, gb) = (g.get(DEVERGE, "a-m"), g.get(DEVERGE, "b-m"));
+    assert!(ga.contains(&Label::Trash) && !ga.contains(&Label::Inbox), "{ga:?}");
+    assert!(gb.contains(&Label::Spam) && !gb.contains(&Label::Inbox), "{gb:?}");
+    t.undo(NOW);
+    t.undo(NOW);
+    drain(&mut t, &mut g, NOW);
+    let (ga, gb) = (g.get(DEVERGE, "a-m"), g.get(DEVERGE, "b-m"));
+    assert!(!ga.contains(&Label::Trash) && ga.contains(&Label::Inbox), "{ga:?}");
+    assert!(!gb.contains(&Label::Spam) && gb.contains(&Label::Inbox), "{gb:?}");
+}
+
+/// Redo replays an undone label change and queues it again (REQ-TRI-25). An
+/// entry that also changed local state (a reclassify's override) is not
+/// redone by replaying labels, and nothing older is redone past it; a new
+/// action clears what could be redone.
+#[test]
+fn redo_replays_label_only_actions_and_stops_at_side_state() {
+    let mut t = triage();
+    let mut g = Gmail::default();
+    deliver(&mut t, &mut g, important(DEVERGE, "a", NOW - MIN), NOW);
+    drain(&mut t, &mut g, NOW);
+    assert!(t.redo(NOW).is_none(), "nothing undone yet");
+    t.act(TriageAction::Trash, &[key(DEVERGE, "a")], NOW);
+    t.undo(NOW);
+    let toast = t.redo(NOW).expect("redoable");
+    assert_eq!(toast.text, "Redid Moved to Trash");
+    drain(&mut t, &mut g, NOW);
+    assert!(g.get(DEVERGE, "a-m").contains(&Label::Trash), "redo reached the provider");
+    assert!(t.redo(NOW).is_none(), "redo once");
+    // Undo the trash again, then undo a reclassify made before it: the
+    // reclassify is not redoable, and the trash behind it is not redone first.
+    t.undo(NOW);
+    t.reclassify(&key(DEVERGE, "a"), MailClass::Marketing, false, NOW);
+    assert!(t.redo(NOW).is_none(), "a new action clears redo");
+    t.undo(NOW);
+    assert!(t.redo(NOW).is_none(), "a reclassify is not redone by labels alone");
+}

@@ -58,6 +58,22 @@ pub struct GmailProvider {
 }
 
 impl GmailProvider {
+    /// Label operations as `batchModify` calls (up to 1,000 ids each).
+    async fn batch_modify(&self, ops: &[m::LabelOp]) -> ProviderResult<()> {
+        for req in plan_batch_modify(ops) {
+            let r: ProviderResult<serde_json::Value> = self.send_json(Method::POST, "messages/batchModify", &req).await;
+            if let Err(e) = r {
+                // A refused write may name a label deleted in Gmail: list again next time
+                // rather than keep handing out its old id (REQ-PRV-43).
+                if matches!(e, ProviderError::NotFound | ProviderError::Http { status: 400, .. }) {
+                    *self.labels_cache.lock().unwrap() = None;
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(http: reqwest::Client, endpoints: GoogleEndpoints, creds: Arc<GoogleCredentials>, address: impl Into<String>) -> Self {
         let pacer = Arc::new(Pacer::new(endpoints.units_per_sec));
         Self {
@@ -625,18 +641,32 @@ impl Provider for GmailProvider {
     }
 
     async fn apply_label_ops(&self, ops: &[m::LabelOp]) -> ProviderResult<()> {
-        for req in plan_batch_modify(ops) {
-            let r: ProviderResult<serde_json::Value> = self.send_json(Method::POST, "messages/batchModify", &req).await;
-            if let Err(e) = r {
-                // A refused write may name a label deleted in Gmail: list again next time
-                // rather than keep handing out its old id (REQ-PRV-43).
-                if matches!(e, ProviderError::NotFound | ProviderError::Http { status: 400, .. }) {
-                    *self.labels_cache.lock().unwrap() = None;
-                }
-                return Err(e);
+        // Trash has its own calls (`messages.trash` / `messages.untrash`): they move a
+        // message to Trash and back as Gmail's web UI does. The rest of each operation,
+        // and every other operation, stays a `batchModify`, in order.
+        let mut batch: Vec<m::LabelOp> = Vec::new();
+        for op in ops {
+            let trash = op.add.iter().any(|l| l == "TRASH");
+            let untrash = op.remove.iter().any(|l| l == "TRASH");
+            if !trash && !untrash {
+                batch.push(op.clone());
+                continue;
+            }
+            self.batch_modify(&std::mem::take(&mut batch)).await?;
+            let verb = if trash { "trash" } else { "untrash" };
+            for id in &op.message_ids {
+                let _: serde_json::Value = self.send_json(Method::POST, &format!("messages/{id}/{verb}"), &serde_json::json!({})).await?;
+            }
+            let rest = m::LabelOp {
+                message_ids: op.message_ids.clone(),
+                add: op.add.iter().filter(|l| *l != "TRASH").cloned().collect(),
+                remove: op.remove.iter().filter(|l| *l != "TRASH").cloned().collect(),
+            };
+            if !rest.add.is_empty() || !rest.remove.is_empty() {
+                batch.push(rest);
             }
         }
-        Ok(())
+        self.batch_modify(&batch).await
     }
 
     async fn ensure_label(&self, name: &str) -> ProviderResult<String> {

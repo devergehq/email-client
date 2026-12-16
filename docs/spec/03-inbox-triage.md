@@ -72,7 +72,10 @@ Key bindings are owned by `09-keyboard-commands.md` (D29), which is the single s
 | Mute thread | add `Fini/Muted`, remove `INBOX` | remove `Fini/Muted`, add `INBOX` |
 | Reclassify… (then choose class 1–4) | replace `Fini/<class>` | restore previous class label |
 | Screen in / Screen out (in Screener) | remove `Fini/Screener`; Screen out also removes `INBOX` and adds `Fini/Screened Out` | restore labels |
+| Move to Trash | `messages.trash` (Gmail's own Delete), with `INBOX` removed | `messages.untrash`, add `INBOX` |
+| Report spam | add `SPAM`, remove `INBOX` | remove `SPAM`, add `INBOX` |
 | Undo | reverses the last action above | n/a |
+| Redo | repeats the last undone action that changed labels only (not Reclassify or a Screener decision) | Undo |
 | Next thread / Previous thread | none | n/a |
 | Open thread | marks read per the Settings default | n/a |
 | Go to Important (unified inbox) | none | n/a |
