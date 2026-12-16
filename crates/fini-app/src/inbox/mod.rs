@@ -148,6 +148,27 @@ pub fn after_change(hub: &Hub, w: &mut WindowModel) {
     hub.bump();
 }
 
+/// The reader opened `thread` (REQ-RDR-29): mark it read in the triage
+/// model, which queues one change for the provider and pushes no undo
+/// entry, then mirror it into the window. Returns whether anything changed.
+pub fn mark_read_quietly(hub: &Hub, w: &WindowModel, thread: &fini_core::ids::ThreadId) -> bool {
+    let changed = {
+        let mut t = hub.triage.lock().unwrap();
+        let Some(k) = key_for(&t, thread) else { return false };
+        t.mark_read_quietly(std::slice::from_ref(&k))
+    };
+    if !changed {
+        return false;
+    }
+    // A borrowed mailbox catches up at the next mirror the bump triggers.
+    if let Ok(mut s) = w.shared.try_borrow_mut() {
+        mirror(hub, &mut s.mailbox);
+    }
+    hub.update_badge();
+    hub.bump();
+    true
+}
+
 /// `fini.reauth_account` (REQ-PRV-10, REQ-USR-14): the account named by
 /// the banner, else the first that needs it, re-authenticates through
 /// `AccountSync::reauthenticate` on the sync side.

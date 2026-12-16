@@ -199,7 +199,9 @@ impl AddAccount {
         match r {
             Ok(s) => {
                 self.consent_returned = true;
-                let name = if s.display_name.trim().is_empty() { s.address.clone() } else { s.display_name.clone() };
+                // The account's name is its label ("Deverge"), not the sender's
+                // name: the sidebar and the reader's chip show it (D158).
+                let name = crate::settings::accounts::default_name(&s.address);
                 let used: Vec<u8> = settings.accounts.iter().map(|a| a.color).collect();
                 let colour = (1..=8).find(|c| !used.contains(c)).unwrap_or(1);
                 self.go(Step::Confirm(ConfirmForm { account: s.account, address: s.address, name, colour, ownership: Ownership::Mine }));

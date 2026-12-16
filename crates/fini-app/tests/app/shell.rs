@@ -130,8 +130,10 @@ fn item(account: &str, thread: &str, from: &str, subject: &str, date: i64) -> Ma
 /// live `fini_triage::Triage` behind the hub.
 fn counts_hub() -> Arc<Hub> {
     let mut t = Triage::with_defaults();
-    for (id, short) in [("me", "ME"), ("dev", "DEV")] {
-        let info = AccountInfo::new(Account::new(AccountId::new(id), format!("{id}@example.com"), ProviderKind::Gmail, Ownership::Mine), short, "#3b82f6");
+    for (id, short, name) in [("me", "ME", "Personal"), ("dev", "DEV", "Deverge")] {
+        let mut account = Account::new(AccountId::new(id), format!("{id}@example.com"), ProviderKind::Gmail, Ownership::Mine);
+        account.display_name = name.into();
+        let info = AccountInfo::new(account, short, "#3b82f6");
         t.add_account(info);
     }
     for i in 0..2 {
@@ -158,6 +160,9 @@ fn counts_hub() -> Arc<Hub> {
 /// thread done changes 2 to 1 in the next frame.
 #[gpui::test]
 fn tri_28_sidebar_counts_from_live_hub_and_done_updates_in_one_frame(cx: &mut TestAppContext) {
+    // Counts only: the window opening shows the first critical thread in the
+    // reader, which would mark it read (REQ-RDR-29) and change the count.
+    fini_app::reader::configure(|s| s.mark_read = fini_render::readstate::MarkRead::Manually);
     let hub = counts_hub();
     runtime::install(hub.clone());
     let shared = shared_with(Mailbox::default());
@@ -178,8 +183,8 @@ fn tri_28_sidebar_counts_from_live_hub_and_done_updates_in_one_frame(cx: &mut Te
     assert_eq!(counts[at("Important")], Some(7));
     assert_eq!(counts[at("Other")], Some(41));
     assert_eq!(counts[at("Inbox")], Some(9), "Inbox: the band plus Important");
-    assert_eq!(counts[at("DEV")], Some(2 + 41), "per account");
-    assert_eq!(counts[at("ME")], Some(7));
+    assert_eq!(counts[at("Deverge")], Some(2 + 41), "per account, by the account's name (D158)");
+    assert_eq!(counts[at("Personal")], Some(7));
     // Drawn: the critical count on the Inbox row, the others as counts.
     let inbox = at("Inbox");
     assert!(vcx.debug_bounds(sel(format!("sidebar-critical-{inbox}"))).is_some(), "critical count drawn");
@@ -204,6 +209,7 @@ fn tri_28_sidebar_counts_from_live_hub_and_done_updates_in_one_frame(cx: &mut Te
     vcx.update(|w, _| w.remove_window());
     vcx.run_until_parked();
     runtime::uninstall();
+    fini_app::reader::configure(|s| s.mark_read = fini_render::readstate::MarkRead::default());
 }
 
 /// Without the integration the counts come from the shell's mailbox, with
@@ -252,4 +258,34 @@ fn prv_10_ctrl_tab_cycles_sidebar_list_reader_banner() {
     m.focus = Pane::Reader;
     keys(&mut m, "ctrl-tab");
     assert_eq!(m.focus, Pane::Sidebar);
+}
+
+/// The sidebar's account rows carry the account's name, as the sidebar frame
+/// draws them ("Personal", "Deverge", "Client"), not the short label, and a
+/// row still filters to its own account, even when two share a name (D158).
+#[test]
+fn win_sidebar_account_rows_show_the_account_name() {
+    use fini_app::state::fixture::Builder;
+    let mut mb = Builder::default()
+        .account("me", "ME", "pat@gmail.com")
+        .account("dev", "DEV", "patrick.dorival@deverge.com.au")
+        .account("me2", "ME2", "pat.two@gmail.com")
+        .build();
+    for a in &mut mb.accounts {
+        a.account.display_name = a.account.email.clone();
+    }
+    mb.accounts[1].account.display_name = "Deverge".into();
+    let s: fini_app::views::main::model::SharedRef = std::rc::Rc::new(std::cell::RefCell::new(fini_app::views::main::model::Shared::new(
+        mb,
+        fini_app::keymap::Keymap::defaults(fini_app::keymap::Platform::Mac, fini_app::keymap::Preset::Fini),
+    )));
+    let mut w = fini_app::views::main::model::WindowModel::new(s, fini_app::state::layout::WindowKind::Viewer);
+    let rows = w.sidebar();
+    let accounts: Vec<(usize, String)> = rows.iter().enumerate().filter(|(i, _)| w.sidebar_account(*i).is_some()).map(|(i, (l, _))| (i, l.clone())).collect();
+    let names: Vec<&str> = accounts.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(names, ["Personal", "Deverge", "Personal"]);
+    let ids: Vec<String> = accounts.iter().map(|(i, _)| w.sidebar_account(*i).unwrap().to_string()).collect();
+    assert_eq!(ids, ["me", "dev", "me2"], "each row is its own account");
+    w.click_sidebar(accounts[2].0);
+    assert_eq!(w.filter, vec![fini_core::ids::AccountId::new("me2")]);
 }

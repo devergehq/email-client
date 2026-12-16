@@ -52,7 +52,7 @@ The sidebar lists 03's views in 03's order and with 03's names; 10 adds no view 
 | Views | Inbox (unified: the Critical band, then Important), Important, Other, Other › Notifications, Other › Marketing, Screener, Starred, Snoozed (hidden until snooze ships), Muted, Screened Out | 03 (names, order, counts per REQ-TRI-28) |
 | Agent Drafts | The review queue for agent drafts, shown when the MCP server is on | 05 (UI name, D34) |
 | Searches | Saved searches, in the order set in 07; hidden when there are none | 07 |
-| Accounts | One row per account in account-position order (colour dot, short label, health). A disclosure triangle on each row reveals that account's provider folders and labels: Drafts, Sent, All Mail (Gmail) or Archive (Graph, IMAP), Spam, Trash, then user labels or folders as a tree | 02 (order and position), 03 (filter behaviour) |
+| Accounts | One row per account in account-position order (colour dot, the account's name from its Description, health; D158). A disclosure triangle on each row reveals that account's provider folders and labels: Drafts, Sent, All Mail (Gmail) or Archive (Graph, IMAP), Spam, Trash, then user labels or folders as a tree | 02 (order and position), 03 (filter behaviour) |
 
 Clicking an account row's name applies the account filter (REQ-TRI-03); clicking an item under its disclosure opens that label or folder for that account. "Possibly critical" is not a sidebar row: it opens from the Critical band's count line (03, REQ-TRI-39).
 

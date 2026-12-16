@@ -793,6 +793,71 @@ fn metadata_panel_hugs_its_grid(cx: &mut TestAppContext) {
     }
 }
 
+/// A Notifications thread Gmail marked IMPORTANT (Gmail marks most mail so)
+/// and an Important thread Gmail did not.
+fn important_split() -> Mailbox {
+    Builder::default()
+        .account("a1", "DEV", "patrick@deverge.example")
+        .thread("a1", "notif", "GitHub", "CI passed", MailClass::Notification, &[Label::Important])
+        .thread("a1", "other", "Shop", "Sale", MailClass::Marketing, &[Label::Important])
+        .thread("a1", "imp", "Jordan", "Contract", MailClass::Important, &[])
+        .build()
+}
+
+/// The reader's Important chip follows Fini's class, the one that splits
+/// Important from Other, not Gmail's IMPORTANT label (which put the chip on
+/// nearly everything in Other and Notifications).
+#[test]
+fn rdr_important_chip_follows_finis_class_not_gmails_marker() {
+    use fini_app::state::mailbox::ReaderChip;
+    let mb = important_split();
+    let has = |t: &str| mb.reader_chips(&ThreadId::new(t)).contains(&ReaderChip::Important);
+    assert!(!has("notif"), "a Notification Gmail calls IMPORTANT has no chip");
+    assert!(!has("other"), "nor does Marketing");
+    assert!(has("imp"), "an Important thread has it without Gmail's marker");
+    // Done (out of the inbox) keeps its class, and the chip with it.
+    let mut mb = important_split();
+    for m in mb.messages.values_mut() {
+        m.labels.remove(&Label::Inbox);
+    }
+    assert!(mb.reader_chips(&ThreadId::new("imp")).contains(&ReaderChip::Important));
+    assert!(!mb.reader_chips(&ThreadId::new("notif")).contains(&ReaderChip::Important));
+}
+
+/// The reader's account chip names the account ("Deverge"), as the design
+/// draws it, with the address in its tooltip; an account whose Description
+/// onboarding filled with the address shows the default name, not the address.
+#[test]
+fn rdr_account_chip_shows_the_account_name_with_the_address_as_tooltip() {
+    use fini_app::state::mailbox::ReaderChip;
+    let mut mb = important_split();
+    mb.accounts[0].account.email = "patrick.dorival@deverge.com.au".into();
+    mb.accounts[0].account.display_name = "patrick.dorival@deverge.com.au".into();
+    let chips = mb.reader_chips(&ThreadId::new("imp"));
+    assert_eq!(chips[0], ReaderChip::Account { name: "Deverge".into(), email: "patrick.dorival@deverge.com.au".into(), color: mb.accounts[0].color });
+    mb.accounts[0].account.display_name = "Client".into();
+    assert!(matches!(&mb.reader_chips(&ThreadId::new("imp"))[0], ReaderChip::Account { name, .. } if name == "Client"), "a name set in Settings is used");
+}
+
+/// Drawn: the chip row carries the Important chip only on an Important thread.
+#[gpui::test]
+fn rdr_important_chip_drawn_only_for_important_threads(cx: &mut TestAppContext) {
+    let mut src = MemorySource::default();
+    for t in ["notif", "other", "imp"] {
+        src.insert(MessageId::new(format!("{t}-m1")), format!("From: x@example.com\r\nSubject: {t}\r\nContent-Type: text/plain\r\n\r\nbody\r\n").into_bytes());
+    }
+    let mut o = open_with(cx, important_split(), src, "rdr-important-chip", false);
+    for (t, want) in [("notif", false), ("imp", true)] {
+        o.view.update(o.vcx, |v, cx| {
+            assert!(v.model.open_thread(&ThreadId::new(t)));
+            cx.notify();
+        });
+        redraw(&mut o);
+        assert!(o.vcx.debug_bounds("reader-account-chip").is_some(), "{t}: account chip drawn");
+        assert_eq!(o.vcx.debug_bounds("reader-important-chip").is_some(), want, "{t}");
+    }
+}
+
 // ---- HTML bodies at Retina scale: full height, column width, links where drawn ------------------
 //
 // The app paints bodies at scale 2. These tests run there: at scale 1 a
