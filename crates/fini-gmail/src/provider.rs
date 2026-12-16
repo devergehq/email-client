@@ -247,9 +247,17 @@ impl GmailProvider {
     /// (shown): Gmail refused the hide fields on Patrick's account (0.1.4), and Fini's
     /// labels are meant to be seen in Gmail (REQ-TRI-14).
     async fn create_label(&self, name: &str) -> ProviderResult<String> {
-        let created: Label = self
-            .send_json(Method::POST, "labels", &NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None })
-            .await?;
+        let body = NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None };
+        let created: Label = match self.send_json(Method::POST, "labels", &body).await {
+            Ok(l) => l,
+            // Gmail refused it (Patrick's 0.1.4: 400 "Invalid request"): say so in the log
+            // and the Sync Activity window (REQ-WIN-24), and ask once more.
+            Err(ProviderError::Http { status: 400, message }) => {
+                tracing::warn!(label = name, %message, "gmail: labels.create refused; retrying once");
+                self.send_json(Method::POST, "labels", &body).await?
+            }
+            Err(e) => return Err(e),
+        };
         self.remember_label(&created);
         Ok(created.id)
     }
