@@ -430,3 +430,49 @@ fn ui_thread_draws_reply_affordance_and_r_hint() {
         assert!(inline_open(&v, &mut c), "the Reply to … line opens the reply");
     });
 }
+
+// ------------------------------------------------------------- closing the compose window
+
+/// Esc does not close a compose window (REQ-KEY-26); ⌘W and the window's
+/// close button do, keeping the draft and handing focus back.
+fn close_compose_window(cx: &mut TestAppContext, how: &str) {
+    let (main, v, h) = open_compose(cx);
+    let shared = v.read_with(cx, |v, _| v.model.shared.clone());
+    let mut c = vcx(cx, h);
+    click_at(&mut c, "compose-subject", 140.);
+    type_text(&mut c, "Close test");
+    if how == "cmd-w" {
+        keys(&mut c, "cmd-w");
+    } else {
+        // GPUI's test platform only asks the window; macOS then closes it.
+        assert!(c.simulate_close(), "the close button is allowed to close the window");
+        c.update(|w, _| w.remove_window());
+    }
+    cx.run_until_parked();
+    assert!(compose_windows(cx).is_empty(), "{how} closes the compose window");
+    let eng = fini_app::compose::engine(&shared);
+    let e = eng.borrow();
+    let (id, saved) = e
+        .composers
+        .iter()
+        .find(|(_, c)| c.subject == "Close test")
+        .map(|(id, c)| (*id, c.saved_at_ms.is_some() || c.draft_id.is_some()))
+        .expect("the draft is kept");
+    // The app-wide driver (compose::boot) runs the queued save; a window
+    // closing does not stop it. Here: the save is saved or on its way.
+    let queued = e.jobs.iter().any(|j| matches!(j, fini_app::compose::engine::Job::SaveDraft { composer, .. } if *composer == id));
+    assert!(saved || queued, "{how} saves the draft to the provider");
+    assert!(e.closed.contains(&id), "{how} retires the composer");
+    drop(e);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(main), "{how} hands focus back to the main window");
+}
+
+#[test]
+fn ui_cmd_w_closes_the_compose_window_keeping_the_draft() {
+    real_text(|cx| close_compose_window(cx, "cmd-w"));
+}
+
+#[test]
+fn ui_close_button_closes_the_compose_window_keeping_the_draft() {
+    real_text(|cx| close_compose_window(cx, "close button"));
+}

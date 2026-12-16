@@ -1526,6 +1526,7 @@ impl WindowModel {
             if c.placement != Placement::Inline || self.kind == WindowKind::Compose {
                 self.close_compose();
                 if self.kind == WindowKind::Compose {
+                    self.requests.push(Request::FocusOrigin);
                     self.requests.push(Request::Close);
                 }
                 return;

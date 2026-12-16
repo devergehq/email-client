@@ -30,6 +30,9 @@ pub struct MainView {
     cmd_gen: u64,
     /// The caret's blink task is running (only while a composer has focus).
     blinking: bool,
+    /// The platform is closing this window (its close button): a close it
+    /// asks for is already happening, so the view does not remove it again.
+    pub platform_closing: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -60,6 +63,18 @@ impl MainView {
             this.model.height = f32::from(s.height);
             cx.notify();
         });
+        // The window's close button closes a compose window the way ⌘W does:
+        // the draft is saved and focus goes back to the window it came from.
+        if model.kind == crate::state::layout::WindowKind::Compose {
+            let me = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = me.update(cx, |v, cx| {
+                    v.platform_closing = true;
+                    v.run("window.close", None, window, cx);
+                });
+                true
+            });
+        }
         let s = window.viewport_size();
         let mut model = model;
         model.width = f32::from(s.width);
@@ -80,6 +95,7 @@ impl MainView {
             cmd_hints: false,
             cmd_gen: 0,
             blinking: false,
+            platform_closing: false,
             _subs: vec![appearance, bounds, activation],
         }
     }
