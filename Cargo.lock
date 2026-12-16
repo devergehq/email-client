@@ -2245,6 +2245,7 @@ dependencies = [
  "fini-provider",
  "fini-store",
  "fini-sync",
+ "futures",
  "mail-auth",
  "reqwest",
  "serde",

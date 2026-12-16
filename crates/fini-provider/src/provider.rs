@@ -54,6 +54,21 @@ pub trait Provider: Send + Sync {
     async fn get_messages(&self, ids: &[String]) -> ProviderResult<Vec<MessageMeta>>;
     /// The raw RFC 5322 bytes of one message, fetched on demand.
     async fn get_raw(&self, id: &str) -> ProviderResult<Vec<u8>>;
+    /// One page of message references matching a provider search `query` (`None`: all
+    /// mail), newest first, at most `page_size` (REQ-PRV-42: the first sync lists the inbox
+    /// and recent mail before the rest). Providers without search list everything.
+    async fn list_messages_matching(&self, _query: Option<&str>, page_token: Option<&str>, _page_size: u32) -> ProviderResult<Page<MessageRef>> {
+        self.list_messages(page_token).await
+    }
+    /// How many messages the mailbox holds, if the provider says (first-sync progress).
+    async fn message_total(&self) -> ProviderResult<Option<u64>> {
+        Ok(None)
+    }
+    /// Calls and quota units spent in the last minute, if the provider paces itself
+    /// (REQ-PRV-39). `None` for providers that do not count.
+    fn api_usage(&self) -> Option<ApiUsage> {
+        None
+    }
 
     // ---- sync ----
     /// The provider's current cursor, taken *before* a full sync starts.

@@ -111,6 +111,24 @@ pub struct MockState {
     scripted: VecDeque<Scripted>,
     pub requests: Vec<LoggedRequest>,
     counter: u64,
+    /// "Now" for `newer_than:` searches; the system clock when unset.
+    pub now_ms: Option<i64>,
+}
+
+/// The few Gmail search operators Fini sends (`in:inbox`, `newer_than:Nd`), all ANDed.
+fn matches_query(m: &MockMessage, query: &str, now_ms: Option<i64>) -> bool {
+    let now = now_ms.unwrap_or_else(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    });
+    query.split_whitespace().all(|term| {
+        if let Some(l) = term.strip_prefix("in:") {
+            m.labels.contains(&l.to_ascii_uppercase())
+        } else if let Some(d) = term.strip_prefix("newer_than:").and_then(|d| d.strip_suffix('d')).and_then(|d| d.parse::<i64>().ok()) {
+            m.internal_date >= now - d * 24 * 3600 * 1000
+        } else {
+            true
+        }
+    })
 }
 
 impl MockState {
@@ -377,6 +395,34 @@ impl MockGmail {
         })
     }
 
+    /// Adds `n` messages, newest first by id order, `inbox` of them in INBOX (the newest),
+    /// dated one hour apart back from `newest_ms`; returns their ids, newest first.
+    pub fn add_mailbox(&self, n: usize, inbox: usize, newest_ms: i64) -> Vec<String> {
+        self.with(|s| {
+            (0..n)
+                .map(|i| {
+                    let id = s.next("19f0");
+                    let raw = format!(
+                        "From: Sender {i} <s{i}@example.org>\r\nTo: pat@example.com\r\nSubject: Mail {i}\r\nMessage-ID: <mb-{i}@example.org>\r\n\r\nBody {i}\r\n"
+                    );
+                    let mut labels: BTreeSet<String> = BTreeSet::new();
+                    if i < inbox {
+                        labels.insert("INBOX".into());
+                    }
+                    s.insert_message(MockMessage {
+                        id: id.clone(),
+                        thread_id: id.clone(),
+                        labels,
+                        raw: raw.into_bytes(),
+                        internal_date: newest_ms - i as i64 * 3_600_000,
+                        snippet: format!("Body {i}"),
+                    });
+                    id
+                })
+                .collect()
+        })
+    }
+
     pub fn labels_of(&self, id: &str) -> BTreeSet<String> {
         self.with(|s| s.messages.get(id).map(|m| m.labels.clone()).unwrap_or_default())
     }
@@ -596,6 +642,7 @@ async fn handle(state: Arc<Mutex<MockState>>, req: Request<Incoming>) -> Respons
                 .values()
                 .filter(|m| !m.labels.contains("TRASH") && !m.labels.contains("SPAM"))
                 .filter(|m| label.as_ref().is_none_or(|l| m.labels.contains(l)))
+                .filter(|m| q.get("q").is_none_or(|query| matches_query(m, query, s.now_ms)))
                 .collect();
             all.sort_by(|a, b| b.internal_date.cmp(&a.internal_date).then(b.id.cmp(&a.id)));
             let page: Vec<MessageIdRef> =

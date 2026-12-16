@@ -33,11 +33,14 @@ pub struct AccountStatus {
     pub next_due_ms: Option<u64>,
     /// Queued changes the provider refused and that were set aside, since launch.
     pub set_aside: usize,
+    /// A first sync in progress: messages loaded, of the mailbox's total (10 "First
+    /// sync", REQ-PRV-42). `None` once every message is in.
+    pub first_sync: Option<(u32, u32)>,
 }
 
 impl Default for AccountStatus {
     fn default() -> Self {
-        Self { state: SyncState::Syncing, pending: 0, catching_up: false, last_ok_ms: None, next_due_ms: None, set_aside: 0 }
+        Self { state: SyncState::Syncing, pending: 0, catching_up: false, last_ok_ms: None, next_due_ms: None, set_aside: 0, first_sync: None }
     }
 }
 

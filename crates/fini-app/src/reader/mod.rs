@@ -195,6 +195,25 @@ pub fn remote_arrived(thread: fini_core::ids::ThreadId, messages: Vec<fini_core:
     }
 }
 
+/// Sources the reader asked for since the last call (REQ-PRV-40).
+pub fn take_wanted_bodies() -> Vec<(fini_core::ids::AccountId, fini_core::ids::MessageId)> {
+    std::mem::take(&mut shared().borrow_mut().remote.wanted)
+}
+
+/// Sources arrived: every reader showing one of these messages reloads its thread.
+/// Each message is asked for once per launch.
+pub fn bodies_arrived(ids: &[(fini_core::ids::AccountId, fini_core::ids::MessageId)]) {
+    if ids.is_empty() {
+        return;
+    }
+    for st in states() {
+        let mut st = st.borrow_mut();
+        if st.cards.iter().any(|c| ids.iter().any(|(a, m)| *a == c.account && *m == c.id)) {
+            st.thread = None;
+        }
+    }
+}
+
 /// A provider fetch failed: a later open may try again.
 pub fn remote_failed(thread: &fini_core::ids::ThreadId) {
     shared().borrow_mut().remote.fetching.remove(thread);

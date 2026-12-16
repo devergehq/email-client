@@ -126,6 +126,13 @@ pub fn boot(cx: &mut gpui::App, shared: SharedRef, integration: Integration) -> 
                 applied = shared.borrow().settings.clone();
                 apply_settings(&ui_hub, &applied);
             }
+            // Bodies the reader opened without a stored source: fetch them (REQ-PRV-40).
+            let wanted = crate::reader::take_wanted_bodies();
+            if !wanted.is_empty() {
+                ui_hub.request(super::engine::Cmd::FetchBodies(wanted));
+            }
+            let arrived = std::mem::take(&mut *ui_hub.bodies_arrived.lock().unwrap());
+            crate::reader::bodies_arrived(&arrived);
             let g = mirror_if_changed(&ui_hub, &shared, seen);
             let opens = take_open_requests(&ui_hub);
             if g != seen || !opens.is_empty() {

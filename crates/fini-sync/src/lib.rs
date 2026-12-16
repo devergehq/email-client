@@ -11,6 +11,7 @@ pub mod backoff;
 pub mod durable;
 pub mod engine;
 pub mod google;
+pub mod raw;
 pub mod status;
 pub mod store;
 #[cfg(feature = "test-support")]
@@ -25,7 +26,8 @@ pub use google::{
     BrowserOpener, GoogleAccessTokens, GoogleAccount, GoogleAccountError, GoogleAccountSpec, GoogleOrigin,
 };
 pub use status::{AccountStatus, Banner, BannerAction, SyncState};
-pub use store::{MemorySyncStore, SyncStore};
+pub use raw::{MemoryRawCache, RawCache};
+pub use store::{FullSyncPhase, MemorySyncStore, SyncStore};
 
 use fini_gmail::{GmailProvider, GoogleCredentials, GoogleEndpoints, GoogleOAuthClient};
 use fini_provider::AccountId;

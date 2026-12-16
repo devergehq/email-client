@@ -39,6 +39,11 @@ pub fn mirror(hub: &Hub, mb: &mut Mailbox) {
     for a in &mut mb.accounts {
         if let Some(s) = status.get(a.id()) {
             a.health = shell_health(&s.state);
+            // A first sync's progress line: "Deverge: syncing 1,240 of 8,000"
+            // (10 "First sync", REQ-PRV-42).
+            if let (Some((done, total)), SyncState::Ok | SyncState::Syncing) = (s.first_sync, &s.state) {
+                a.health = crate::state::mailbox::Health::FirstSync { done, total };
+            }
         }
     }
     mb.online = status.is_empty() || status.values().any(|s| s.state != SyncState::Offline);

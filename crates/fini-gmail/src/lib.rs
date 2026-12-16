@@ -6,6 +6,7 @@
 pub mod credentials;
 pub mod oauth;
 pub mod onboarding;
+pub mod pace;
 pub mod provider;
 pub mod revoke;
 pub mod wire;

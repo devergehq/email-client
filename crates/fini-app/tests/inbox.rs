@@ -332,6 +332,8 @@ struct Acct {
     id: AccountId,
     gmail: Arc<FakeGmail>,
     auth: Arc<FakeAuth>,
+    store: Arc<MemorySyncStore>,
+    info: AccountInfo,
 }
 
 struct World {
@@ -341,6 +343,8 @@ struct World {
     accts: Vec<Acct>,
     notes: RecordingNotifier,
     next_date: i64,
+    /// The raw-source cache, kept across a relaunch like the app's encrypted one.
+    raw: Arc<fini_sync::MemoryRawCache>,
 }
 
 fn account(id: &str, short: &str) -> AccountInfo {
@@ -360,16 +364,32 @@ impl World {
         let notes = RecordingNotifier::default();
         let mut integ = Integration::new(Triage::with_defaults()).with_dns(Box::new(google_dns())).with_notifier(Box::new(notes.clone()));
         let clock = ManualClock::new(T0);
+        let raw = Arc::new(fini_sync::MemoryRawCache::new());
+        integ.hub.raw.install(raw.clone());
         let mut accts = vec![];
         for (id, short) in accounts {
             let gmail = Arc::new(FakeGmail::default());
             let auth = Arc::new(FakeAuth { gmail: gmail.clone(), flows: AtomicUsize::new(0) });
             let mut info = account(id, short);
             tweak(&mut info);
-            integ.add_account(info, gmail.clone(), Arc::new(MemorySyncStore::new()), auth.clone(), clock.clone());
-            accts.push(Acct { id: AccountId::new(*id), gmail, auth });
+            let store = Arc::new(MemorySyncStore::new());
+            integ.add_account(info.clone(), gmail.clone(), store.clone(), auth.clone(), clock.clone());
+            accts.push(Acct { id: AccountId::new(*id), gmail, auth, store, info });
         }
-        World { rt, integ, clock, accts, notes, next_date: T0 as i64 }
+        World { rt, integ, clock, accts, notes, next_date: T0 as i64, raw }
+    }
+
+    /// Quit and launch again: a new integration and triage engine (sender memory
+    /// forgotten) over the same stores, raw cache and Gmail accounts.
+    fn relaunch(&mut self) {
+        let notes = RecordingNotifier::default();
+        let mut integ = Integration::new(Triage::with_defaults()).with_dns(Box::new(google_dns())).with_notifier(Box::new(notes.clone()));
+        integ.hub.raw.install(self.raw.clone());
+        for a in &self.accts {
+            integ.add_account(a.info.clone(), a.gmail.clone(), a.store.clone(), a.auth.clone(), self.clock.clone());
+        }
+        self.integ = integ;
+        self.notes = notes;
     }
 
     fn hub(&self) -> Arc<Hub> {
@@ -1276,11 +1296,11 @@ fn set_09_live_done_with_label_action_adds_fini_done_and_keeps_inbox() {
 }
 
 /// Patrick's 0.1.5: an empty window while Fini fetched the source of every cached
-/// message, one at a time, before showing any of them. Rows now enter the inbox as
-/// they load, newest first (10 "First sync", REQ-WIN-15), with sources fetched a few
-/// at a time.
+/// message, one at a time, before showing any of them; 0.1.6 still fetched each source
+/// twice (sync's DKIM check, then classification). Each source is now fetched once, a
+/// few at a time, and classification reads the stored copy (REQ-PRV-40).
 #[test]
-fn win_15_rows_appear_as_they_load_newest_first_with_parallel_fetches() {
+fn win_15_prv_40_each_source_fetched_once_a_few_at_a_time() {
     let mut world = World::new(&[("dev", "DEV")]);
     for i in 0..200 {
         world.deliver("dev", &format!("m{i:03}"), MailClass::ALL[i % 4]);
@@ -1288,19 +1308,95 @@ fn win_15_rows_appear_as_they_load_newest_first_with_parallel_fetches() {
     let hub = world.hub();
     let g = world.gmail("dev");
     g.raw_latency_ms.store(2, Ordering::SeqCst);
-    *g.raw_probe.lock().unwrap() = Some(hub.clone());
-    world.tick();
+    for _ in 0..8 {
+        world.tick();
+    }
     let g = world.gmail("dev");
-    let sizes = g.raw_model_sizes.lock().unwrap().clone();
     let order = g.raw_order.lock().unwrap().clone();
-    assert!(order.len() >= 200, "every message's source fetched: {}", order.len());
-    // The last fetches started with rows already in the inbox.
-    assert!(sizes.last().copied().unwrap_or(0) > 0, "nothing in the inbox until every source was fetched: {sizes:?}");
-    // Newest first: deliveries get increasing dates, so m199 is the newest.
-    // (Sync's own DKIM check fetches sources earlier in the tick; the load's are the last 200.)
-    let load = &order[order.len() - 200..];
-    assert_eq!(load.first().map(String::as_str), Some("m199"), "{:?}", &load[..5]);
+    let unique: BTreeSet<&String> = order.iter().collect();
+    assert_eq!(order.len(), 200, "each message's source once, not {}", order.len());
+    assert_eq!(unique.len(), 200);
     assert!(g.raw_max_in_flight.load(Ordering::SeqCst) > 1, "sources fetched one at a time");
     assert_eq!(hub.triage.lock().unwrap().inbox.message_count(), 200);
+    // New mail: its source once more, no other.
+    world.deliver("dev", "late", MailClass::Important);
+    world.tick();
+    let order = world.gmail("dev").raw_order.lock().unwrap().clone();
+    assert_eq!(order.len(), 201, "{:?}", &order[200..]);
+    assert_eq!(order.last().map(String::as_str), Some("late"));
+    integration::runtime::uninstall();
+}
+
+/// A second launch over a populated store builds the inbox from the store: no
+/// `messages.get` of any format, no label writes, no notifications, and every message
+/// keeps the class it was given on arrival even though the sender memory that decided
+/// it is gone (REQ-PRV-41).
+#[test]
+fn prv_41_relaunch_over_populated_store_makes_no_message_calls_and_keeps_classes() {
+    let mut world = World::new(&[("dev", "DEV")]);
+    let classes = [MailClass::Important, MailClass::Notification, MailClass::Marketing, MailClass::Critical];
+    for i in 0..40 {
+        world.deliver("dev", &format!("r{i:02}"), classes[i % 4]);
+    }
+    for _ in 0..4 {
+        world.tick();
+    }
+    let before: BTreeMap<String, Option<MailClass>> = {
+        let hub = world.hub();
+        let t = hub.triage.lock().unwrap();
+        (0..40)
+            .map(|i| {
+                let id = format!("r{i:02}");
+                let k = fini_triage::MessageKey { account: AccountId::new("dev"), message: fini_core::ids::MessageId::new(id.clone()) };
+                (id, t.inbox.message(&k).and_then(|m| fini_core::class::class_of(&m.labels)))
+            })
+            .collect()
+    };
+    assert!(before.values().all(Option::is_some), "{before:?}");
+    assert_eq!(world.integ.outbox_len(&AccountId::new("dev")), 0, "classes written before quitting");
+    let g = world.gmail("dev");
+    let (gets, raws) = (g.gets.load(Ordering::SeqCst), g.raw_order.lock().unwrap().len());
+    let writes = g.s.lock().unwrap().hid;
+
+    world.relaunch();
+    world.tick();
+    world.tick();
+
+    let g = world.gmail("dev");
+    assert_eq!(g.gets.load(Ordering::SeqCst), gets, "metadata fetched again at launch");
+    assert_eq!(g.raw_order.lock().unwrap().len(), raws, "sources fetched again at launch");
+    assert_eq!(g.s.lock().unwrap().hid, writes, "labels written again at launch");
+    assert!(world.notes.0.lock().unwrap().is_empty(), "launch notified");
+    let hub = world.hub();
+    let t = hub.triage.lock().unwrap();
+    assert_eq!(t.inbox.message_count(), 40);
+    for (id, class) in &before {
+        let k = fini_triage::MessageKey { account: AccountId::new("dev"), message: fini_core::ids::MessageId::new(id.clone()) };
+        let now = t.inbox.message(&k).and_then(|m| fini_core::class::class_of(&m.labels));
+        assert_eq!(&now, class, "{id} reclassified at launch");
+    }
+    drop(t);
+    integration::runtime::uninstall();
+}
+
+/// A first sync's progress reaches the shell as "syncing N of M" (10 "First sync",
+/// REQ-PRV-42), and goes away once every message is in.
+#[test]
+fn prv_42_first_sync_progress_reaches_the_shell() {
+    use fini_app::state::mailbox::Health;
+    let mut world = World::new(&[("dev", "DEV")]);
+    world.deliver("dev", "p1", MailClass::Important);
+    world.tick();
+    let hub = world.hub();
+    let id = AccountId::new("dev");
+    let health = |hub: &Arc<Hub>| {
+        let mut mb = Mailbox::default();
+        mirror(hub, &mut mb);
+        mb.accounts.iter().find(|a| a.id() == &id).map(|a| a.health.clone())
+    };
+    hub.status.lock().unwrap().get_mut(&id).unwrap().first_sync = Some((1240, 8000));
+    assert_eq!(health(&hub), Some(Health::FirstSync { done: 1240, total: 8000 }));
+    hub.status.lock().unwrap().get_mut(&id).unwrap().first_sync = None;
+    assert_ne!(health(&hub), Some(Health::FirstSync { done: 1240, total: 8000 }));
     integration::runtime::uninstall();
 }

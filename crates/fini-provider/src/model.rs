@@ -294,3 +294,11 @@ pub enum AttachmentFetchError {
     Cancelled,
     Failed(String),
 }
+
+/// Provider API use in the last minute (REQ-PRV-39), for the sync log and Sync Activity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiUsage {
+    pub calls: u32,
+    /// Quota units (Gmail: 5 per `messages.get`, 50 per `batchModify`, …).
+    pub units: u32,
+}
