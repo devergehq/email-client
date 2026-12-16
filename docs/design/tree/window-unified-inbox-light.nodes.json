@@ -1540,7 +1540,7 @@
    "type": "frame",
    "depth": 5,
    "x": 244,
-   "y": 179,
+   "y": 177,
    "w": 10,
    "h": 13
   },
@@ -1550,7 +1550,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 245,
-   "y": 184,
+   "y": 182,
    "w": 8,
    "h": 8,
    "fill": "$acct-client"
@@ -1561,9 +1561,9 @@
    "type": "frame",
    "depth": 5,
    "x": 266,
-   "y": 179,
+   "y": 177,
    "w": 538,
-   "h": 55
+   "h": 59
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Row Line 2",
@@ -1571,9 +1571,9 @@
    "type": "frame",
    "depth": 6,
    "x": 266,
-   "y": 179,
+   "y": 177,
    "w": 538,
-   "h": 16
+   "h": 18
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Row Line 2 / Sender 2",
@@ -1581,11 +1581,11 @@
    "type": "text",
    "depth": 7,
    "x": 266,
-   "y": 179,
-   "w": 74,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "600",
+   "y": 177,
+   "w": 80,
+   "h": 18,
+   "fontSize": 14,
+   "fontWeight": "700",
    "fill": "$text",
    "fontFamily": "$sans",
    "content": "Sam Okafor"
@@ -1595,9 +1595,9 @@
    "name": "Row Spacer 2",
    "type": "frame",
    "depth": 7,
-   "x": 348,
-   "y": 186.5,
-   "w": 424,
+   "x": 354,
+   "y": 185.5,
+   "w": 418,
    "h": 1
   },
   {
@@ -1606,9 +1606,9 @@
    "type": "text",
    "depth": 7,
    "x": 780,
-   "y": 179.5,
+   "y": 177,
    "w": 24,
-   "h": 15,
+   "h": 18,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -1631,19 +1631,40 @@
    "content": "Re: Sprint 12 scope — one change on payments"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet 2",
-   "name": "Snippet 2",
-   "type": "text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet Gap 2",
+   "name": "Snippet Gap 2",
+   "type": "frame",
    "depth": 6,
    "x": 266,
    "y": 219,
+   "w": 538,
+   "h": 17
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2 / Snippet Gap 2 / Snippet 2",
+   "name": "Snippet 2",
+   "type": "text",
+   "depth": 7,
+   "x": 266,
+   "y": 221,
    "w": 538,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
    "fontFamily": "$sans",
-   "content": "Thanks for the breakdown. Can we move the refund flow into…"
+   "content": "Thanks for the breakdown. Can we move the refund flow into t"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Divider 2",
+   "name": "Row Divider 2",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 266,
+   "y": 245,
+   "w": 538,
+   "h": 1,
+   "fill": "$line"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3",
@@ -1661,7 +1682,7 @@
    "type": "frame",
    "depth": 5,
    "x": 244,
-   "y": 258,
+   "y": 256,
    "w": 10,
    "h": 13
   },
@@ -1671,7 +1692,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 245,
-   "y": 263,
+   "y": 261,
    "w": 8,
    "h": 8,
    "fill": "$acct-personal"
@@ -1682,9 +1703,9 @@
    "type": "frame",
    "depth": 5,
    "x": 266,
-   "y": 258,
+   "y": 256,
    "w": 538,
-   "h": 55
+   "h": 59
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Row Line 3",
@@ -1692,9 +1713,9 @@
    "type": "frame",
    "depth": 6,
    "x": 266,
-   "y": 258,
+   "y": 256,
    "w": 538,
-   "h": 16
+   "h": 18
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Row Line 3 / Sender 3",
@@ -1702,11 +1723,11 @@
    "type": "text",
    "depth": 7,
    "x": 266,
-   "y": 258,
-   "w": 59,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "500",
+   "y": 256,
+   "w": 64,
+   "h": 18,
+   "fontSize": 14,
+   "fontWeight": "600",
    "fill": "$text-2",
    "fontFamily": "$sans",
    "content": "Mia Chen"
@@ -1716,9 +1737,9 @@
    "name": "Row Spacer 3",
    "type": "frame",
    "depth": 7,
-   "x": 333,
-   "y": 265.5,
-   "w": 437,
+   "x": 338,
+   "y": 264.5,
+   "w": 432,
    "h": 1
   },
   {
@@ -1727,9 +1748,9 @@
    "type": "text",
    "depth": 7,
    "x": 778,
-   "y": 258.5,
+   "y": 256,
    "w": 26,
-   "h": 15,
+   "h": 18,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -1747,24 +1768,45 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text-2",
+   "fill": "$text",
    "fontFamily": "$sans",
    "content": "Dinner Saturday?"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet 3",
-   "name": "Snippet 3",
-   "type": "text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet Gap 3",
+   "name": "Snippet Gap 3",
+   "type": "frame",
    "depth": 6,
    "x": 266,
    "y": 298,
+   "w": 538,
+   "h": 17
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3 / Snippet Gap 3 / Snippet 3",
+   "name": "Snippet 3",
+   "type": "text",
+   "depth": 7,
+   "x": 266,
+   "y": 300,
    "w": 538,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
    "fontFamily": "$sans",
-   "content": "We could do the new place on Brunswick St, 7pm works for…"
+   "content": "We could do the new place on Brunswick St, 7pm works for us."
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Divider 3",
+   "name": "Row Divider 3",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 266,
+   "y": 324,
+   "w": 538,
+   "h": 1,
+   "fill": "$line"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4",
@@ -1782,7 +1824,7 @@
    "type": "frame",
    "depth": 5,
    "x": 244,
-   "y": 337,
+   "y": 335,
    "w": 10,
    "h": 13
   },
@@ -1792,7 +1834,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 245,
-   "y": 342,
+   "y": 340,
    "w": 8,
    "h": 8,
    "fill": "$acct-work"
@@ -1803,9 +1845,9 @@
    "type": "frame",
    "depth": 5,
    "x": 266,
-   "y": 337,
+   "y": 335,
    "w": 538,
-   "h": 55
+   "h": 59
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4 / Row Line 4",
@@ -1813,9 +1855,9 @@
    "type": "frame",
    "depth": 6,
    "x": 266,
-   "y": 337,
+   "y": 335,
    "w": 538,
-   "h": 16
+   "h": 18
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4 / Row Line 4 / Sender 4",
@@ -1823,11 +1865,11 @@
    "type": "text",
    "depth": 7,
    "x": 266,
-   "y": 337,
-   "w": 30,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "500",
+   "y": 335,
+   "w": 32,
+   "h": 18,
+   "fontSize": 14,
+   "fontWeight": "600",
    "fill": "$text-2",
    "fontFamily": "$sans",
    "content": "Xero"
@@ -1837,9 +1879,9 @@
    "name": "Row Spacer 4",
    "type": "frame",
    "depth": 7,
-   "x": 304,
-   "y": 344.5,
-   "w": 466,
+   "x": 306,
+   "y": 343.5,
+   "w": 464,
    "h": 1
   },
   {
@@ -1848,9 +1890,9 @@
    "type": "text",
    "depth": 7,
    "x": 778,
-   "y": 337.5,
+   "y": 335,
    "w": 26,
-   "h": 15,
+   "h": 18,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -1868,24 +1910,45 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text-2",
+   "fill": "$text",
    "fontFamily": "$sans",
    "content": "BAS for Oct–Dec is ready to lodge"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4 / Snippet 4",
-   "name": "Snippet 4",
-   "type": "text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4 / Snippet Gap 4",
+   "name": "Snippet Gap 4",
+   "type": "frame",
    "depth": 6,
    "x": 266,
    "y": 377,
+   "w": 538,
+   "h": 17
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4 / Snippet Gap 4 / Snippet 4",
+   "name": "Snippet 4",
+   "type": "text",
+   "depth": 7,
+   "x": 266,
+   "y": 379,
    "w": 538,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
    "fontFamily": "$sans",
-   "content": "Your activity statement has been prepared and is ready for…"
+   "content": "Your activity statement has been prepared and is ready for r"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Divider 4",
+   "name": "Row Divider 4",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 266,
+   "y": 403,
+   "w": 538,
+   "h": 1,
+   "fill": "$line"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5",
@@ -1903,7 +1966,7 @@
    "type": "frame",
    "depth": 5,
    "x": 244,
-   "y": 416,
+   "y": 414,
    "w": 10,
    "h": 13
   },
@@ -1913,7 +1976,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 245,
-   "y": 421,
+   "y": 419,
    "w": 8,
    "h": 8,
    "fill": "$acct-client"
@@ -1924,9 +1987,9 @@
    "type": "frame",
    "depth": 5,
    "x": 266,
-   "y": 416,
+   "y": 414,
    "w": 538,
-   "h": 55
+   "h": 59
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5 / Row Line 5",
@@ -1934,9 +1997,9 @@
    "type": "frame",
    "depth": 6,
    "x": 266,
-   "y": 416,
+   "y": 414,
    "w": 538,
-   "h": 16
+   "h": 18
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5 / Row Line 5 / Sender 5",
@@ -1944,11 +2007,11 @@
    "type": "text",
    "depth": 7,
    "x": 266,
-   "y": 416,
-   "w": 43,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "500",
+   "y": 414,
+   "w": 47,
+   "h": 18,
+   "fontSize": 14,
+   "fontWeight": "600",
    "fill": "$text-2",
    "fontFamily": "$sans",
    "content": "GitHub"
@@ -1958,9 +2021,9 @@
    "name": "Row Spacer 5",
    "type": "frame",
    "depth": 7,
-   "x": 317,
-   "y": 423.5,
-   "w": 422,
+   "x": 321,
+   "y": 422.5,
+   "w": 418,
    "h": 1
   },
   {
@@ -1969,9 +2032,9 @@
    "type": "text",
    "depth": 7,
    "x": 747,
-   "y": 416.5,
+   "y": 414,
    "w": 57,
-   "h": 15,
+   "h": 18,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -1989,24 +2052,45 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text-2",
+   "fill": "$text",
    "fontFamily": "$sans",
    "content": "[tc-portal] Review requested on #9512"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5 / Snippet 5",
-   "name": "Snippet 5",
-   "type": "text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5 / Snippet Gap 5",
+   "name": "Snippet Gap 5",
+   "type": "frame",
    "depth": 6,
    "x": 266,
    "y": 456,
+   "w": 538,
+   "h": 17
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5 / Snippet Gap 5 / Snippet 5",
+   "name": "Snippet 5",
+   "type": "text",
+   "depth": 7,
+   "x": 266,
+   "y": 458,
    "w": 538,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
    "fontFamily": "$sans",
-   "content": "Patrick, you have been requested to review: Refactor bill…"
+   "content": "Patrick, you have been requested to review: Refactor billing"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Divider 5",
+   "name": "Row Divider 5",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 266,
+   "y": 482,
+   "w": 538,
+   "h": 1,
+   "fill": "$line"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6",
@@ -2024,7 +2108,7 @@
    "type": "frame",
    "depth": 5,
    "x": 244,
-   "y": 495,
+   "y": 493,
    "w": 10,
    "h": 13
   },
@@ -2034,7 +2118,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 245,
-   "y": 500,
+   "y": 498,
    "w": 8,
    "h": 8,
    "fill": "$acct-work"
@@ -2045,9 +2129,9 @@
    "type": "frame",
    "depth": 5,
    "x": 266,
-   "y": 495,
+   "y": 493,
    "w": 538,
-   "h": 55
+   "h": 59
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6 / Row Line 6",
@@ -2055,9 +2139,9 @@
    "type": "frame",
    "depth": 6,
    "x": 266,
-   "y": 495,
+   "y": 493,
    "w": 538,
-   "h": 16
+   "h": 18
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6 / Row Line 6 / Sender 6",
@@ -2065,11 +2149,11 @@
    "type": "text",
    "depth": 7,
    "x": 266,
-   "y": 495,
-   "w": 71,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "500",
+   "y": 493,
+   "w": 78,
+   "h": 18,
+   "fontSize": 14,
+   "fontWeight": "600",
    "fill": "$text-2",
    "fontFamily": "$sans",
    "content": "AWS Billing"
@@ -2079,9 +2163,9 @@
    "name": "Row Spacer 6",
    "type": "frame",
    "depth": 7,
-   "x": 345,
-   "y": 502.5,
-   "w": 394,
+   "x": 352,
+   "y": 501.5,
+   "w": 387,
    "h": 1
   },
   {
@@ -2090,9 +2174,9 @@
    "type": "text",
    "depth": 7,
    "x": 747,
-   "y": 495.5,
+   "y": 493,
    "w": 57,
-   "h": 15,
+   "h": 18,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$faint",
@@ -2110,24 +2194,45 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text-2",
+   "fill": "$text",
    "fontFamily": "$sans",
    "content": "Your invoice for November is available"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6 / Snippet 6",
-   "name": "Snippet 6",
-   "type": "text",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6 / Snippet Gap 6",
+   "name": "Snippet Gap 6",
+   "type": "frame",
    "depth": 6,
    "x": 266,
    "y": 535,
+   "w": 538,
+   "h": 17
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6 / Snippet Gap 6 / Snippet 6",
+   "name": "Snippet 6",
+   "type": "text",
+   "depth": 7,
+   "x": 266,
+   "y": 537,
    "w": 538,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
    "fill": "$muted",
    "fontFamily": "$sans",
-   "content": "Total due: USD 412.88. View the invoice in the Billing and…"
+   "content": "Total due: USD 412.88. View the invoice in the Billing and C"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Divider 6",
+   "name": "Row Divider 6",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 266,
+   "y": 561,
+   "w": 538,
+   "h": 1,
+   "fill": "$line"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / List Footer",
