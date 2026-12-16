@@ -130,3 +130,52 @@ impl TextBuffer {
         self.text.trim().is_empty()
     }
 }
+
+/// The entity at the start of `s` (which starts with `&`): its character and length.
+pub fn entity(s: &str) -> Option<(char, usize)> {
+    let end = s.find(';')?;
+    if end > 10 {
+        return None;
+    }
+    let name = &s[1..end];
+    let c = match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" | "#39" => '\'',
+        "nbsp" => ' ',
+        "mdash" => '—',
+        "hellip" => '…',
+        "lsquo" => '‘',
+        "rsquo" => '’',
+        "ldquo" => '“',
+        "rdquo" => '”',
+        "ndash" => '–',
+        n if n.starts_with("#x") => char::from_u32(u32::from_str_radix(&n[2..], 16).ok()?)?,
+        n if n.starts_with('#') => char::from_u32(n[1..].parse().ok()?)?,
+        _ => return None,
+    };
+    Some((c, end + 1))
+}
+
+/// Decode the common HTML entities. Gmail sends a message's snippet
+/// HTML-escaped (`Haven&#39;t`); Fini shows it as text (D162). Unknown
+/// entities and a bare `&` are left as they are.
+pub fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i..].chars().next().unwrap();
+        if c == '&' {
+            if let Some((d, n)) = entity(&s[i..]) {
+                out.push(d);
+                i += n;
+                continue;
+            }
+        }
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}

@@ -156,7 +156,7 @@ impl SearchArea {
                 if w.view != p.view {
                     w.go(p.view);
                 }
-                w.cursor = p.cursor;
+                w.put_cursor(p.cursor);
                 w.scroll_top = p.scroll_top;
                 w.selection = p.selection;
                 w.focus = if p.focus == Pane::Search { Pane::List } else { p.focus };
@@ -227,7 +227,7 @@ pub fn deliver_into(a: &mut SearchArea, w: &mut WindowModel, q: &str, m: &Merge)
     }
     list.replace(m.shown());
     if showing {
-        w.cursor = list.cursor;
+        w.put_cursor(list.cursor);
         w.scroll_top = list.scroll_top;
     }
     if !a.timings.contains_key(q) && !m.accounts.is_empty() && m.accounts.values().all(|s| s.answered || s.error.is_some()) {

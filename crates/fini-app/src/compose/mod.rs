@@ -271,7 +271,7 @@ impl ComposeArea {
         if (inline.is_some() || full) && w.kind != WindowKind::Compose {
             if let Some(t) = &inline {
                 if let Some(i) = w.rows().iter().position(|r| &r.thread == t) {
-                    w.cursor = i;
+                    w.put_cursor(i);
                 }
                 eng.borrow_mut().parked.remove(t);
             }

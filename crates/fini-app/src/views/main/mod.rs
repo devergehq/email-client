@@ -1404,7 +1404,7 @@ impl MainView {
                         .child(txt(t, text, 12.0, 400.0, h(t, "text.primary")))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.model.cursor = i;
+                            this.model.put_cursor(i);
                             this.run(cmd, None, window, cx);
                         })),
                 );
