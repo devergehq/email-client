@@ -23,28 +23,37 @@ fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> g
     div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
 }
 
-/// The list column.
+/// The list column. The band line (the Critical header or "No critical mail") is pinned
+/// above the rows, outside the `uniform_list`: a uniform list sizes every item like its
+/// first, and with the half-height band line first every row was drawn half height, each
+/// overlapping the next (Patrick's 0.1.7 screenshot).
 pub fn list(w: &WindowModel, cx: &mut Context<MainView>) -> AnyElement {
     let all = lines(w);
-    let n = all.len();
     let rows = all.iter().filter(|l| matches!(l, Line::Row(_))).count();
+    let t = w.shared.borrow().theme();
+    let band = all.iter().position(|l| !matches!(l, Line::Row(_))).map(|i| line(&t, w, i, all[i].clone(), cx));
     div()
         .id("thread-list")
         .debug_selector(|| "list".into())
         .role(Role::List)
         .aria_label(format!("{rows} threads"))
         .size_full()
+        .flex()
+        .flex_col()
+        .children(band)
         .child(
             uniform_list(
                 "inbox-lines",
-                n,
+                rows,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     let t = this.model.shared.borrow().theme();
-                    let all = lines(&this.model);
-                    range.filter_map(|i| all.get(i).cloned().map(|l| line(&t, &this.model, i, l, cx))).collect::<Vec<_>>()
+                    let row_h = t.metrics().list_row_height;
+                    let all: Vec<RowView> = lines(&this.model).into_iter().filter_map(|l| if let Line::Row(r) = l { Some(r) } else { None }).collect();
+                    range.filter_map(|i| all.get(i).cloned().map(|r| row(&t, &this.model, r, row_h, cx))).collect::<Vec<_>>()
                 }),
             )
-            .size_full(),
+            .flex_1()
+            .min_h_0(),
         )
         .into_any_element()
 }
@@ -132,8 +141,8 @@ fn row(t: &Theme, m: &WindowModel, r: RowView, row_h: f32, cx: &mut Context<Main
                         )
                         .when(r.possibly_critical, |d| d.child(label(t, "Possibly critical", "critical.text", "font.footer"))),
                 )
-                .child(label(t, r.subject.clone(), "text.primary", "font.list.subject"))
-                .child(label(t, r.snippet.clone(), "text.secondary", "font.list.snippet")),
+                .child(label(t, r.subject.clone(), "text.primary", "font.list.subject").whitespace_nowrap().overflow_hidden().text_ellipsis())
+                .child(label(t, r.snippet.clone(), "text.secondary", "font.list.snippet").whitespace_nowrap().overflow_hidden().text_ellipsis().debug_selector(move || format!("row-snippet-{i}"))),
         )
         .on_mouse_down(
             MouseButton::Left,
