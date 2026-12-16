@@ -173,7 +173,13 @@ impl Render for MainView {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None));
         root = root.child(self.toolbar(&t, cx));
+        // The update banner offers "Install and Relaunch" when clicked (REQ-PLT-14).
+        let update_banner = {
+            let sh = self.model.shared.borrow();
+            sh.update.staged.as_ref().and(sh.update.banner())
+        };
         for (i, b) in self.model.banners().into_iter().enumerate() {
+            let is_update = update_banner.as_ref() == Some(&b.text);
             let tok = if b.critical { "banner.critical" } else { "banner.warning" };
             let (_, bg) = crate::theme::tokens::COMPOSITES.iter().find(|c| c.0 == tok).map(|c| (c.1, c.2)).unwrap_or((&[], "bg.raised"));
             let focused = self.model.focus == Pane::Banner;
@@ -188,7 +194,13 @@ impl Render for MainView {
                     .bg(h(&t, bg))
                     .when(focused, |d| d.border_2().border_color(t.accent_hsla(AccentRole::FocusRing)))
                     .child(label(&t, b.text, if b.critical { "critical.text" } else { "warning.text" }, "font.ui"))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if is_update {
+                            if let Some(h) = window.window_handle().downcast::<MainView>() {
+                                cx.defer(move |cx| crate::update::offer_install(cx, h));
+                            }
+                            return;
+                        }
                         this.model.click_banner();
                         this.after_change(window, cx);
                     })),

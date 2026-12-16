@@ -646,3 +646,23 @@ async fn prv_34_state_record_written_when_the_hidden_label_is_refused() {
     assert!(label_named(&mock, "fini/state").is_some());
     assert_eq!(p.read_state_record().await.unwrap(), Some(serde_json::json!({"version":1})));
 }
+
+/// REQ-WIN-24: an event fini-gmail emits passes Fini's log filter and reaches both the
+/// log file and the Sync Activity ring. 0.1.4's refusal left no gmail line because that
+/// build had no warn there; this pins that one now does, through the real subscriber.
+#[tokio::test]
+async fn win_24_gmail_events_reach_the_activity_ring_and_the_log_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let ring = fini_platform::log::ActivityRing::new(50);
+    let writer = fini_platform::log::RotatingRedactedWriter::new(dir.path()).unwrap();
+    let _g = tracing::subscriber::set_default(fini_platform::log::subscriber_with(writer, ring.clone()));
+    let mock = MockGmail::start().await;
+    let (p, _) = provider(&mock).await;
+    mock.script(Some("POST"), "/labels", 400, r#"{"error":{"code":400,"message":"Invalid request"}}"#, None, 1);
+    p.ensure_label("fini/class/critical").await.expect("created on the retry");
+    let line = ring.lines().into_iter().find(|l| l.target == "fini_gmail::provider").expect("a fini_gmail line in the ring");
+    assert_eq!(line.level, tracing::Level::WARN);
+    assert!(line.text.contains("labels.create refused") && line.text.contains("Invalid request"), "{}", line.text);
+    let file = std::fs::read_to_string(dir.path().join(fini_platform::log::LOG_FILE)).unwrap();
+    assert!(file.contains("fini_gmail::provider") && file.contains("labels.create refused"), "{file}");
+}

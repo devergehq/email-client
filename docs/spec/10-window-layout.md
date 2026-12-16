@@ -107,6 +107,15 @@ Clicking an account row's name applies the account filter (REQ-TRI-03); clicking
 - **No in-app tabs, and native window tabbing is disabled** (`NSWindow.allowsAutomaticWindowTabbing = false`). See Decisions.
 - **State restoration:** on relaunch Fini restores every open viewer window, thread window and compose window: frame, view, selection and draft content (compose state comes from the local draft store, so this works even offline).
 
+## Sync Activity
+
+**Window › Sync Activity** (`fini.window.sync_activity`, `⌥⌘Y` in 09 and 11) opens one window that shows what sync is doing, so the person can see a stall without reading `fini.log`.
+
+- **Placement:** it opens 36 pt down and right of the window it was invoked from, on that window's screen; with none, centred. It is a single window: invoking it again brings it forward. `⌘W` (and Escape) closes it.
+- **Status, one block per account:** the state in words (Syncing, Up to date, Catching up, "Rate limited, retrying at hh:mm:ss", Offline, "Error: " followed by the provider's own message, or Needs sign-in); last successful sync (relative); next sync due; full-sync progress (messages fetched) while one runs; the outbox's pending count; and how many changes were set aside because the provider refused them. The source is the sync status the app already keeps per account.
+- **Activity feed:** every event Fini logs at INFO and above, timestamped, newest at the bottom, in the monospaced face, warnings and errors in the warning and critical text colours. It follows new lines while scrolled to the bottom and stays put once the person scrolls up. It holds the last 2,000 lines and comes from the same subscriber and filter as the log file, redacted the same way (REQ-PLT-23): what the file gets, the window gets.
+- **Copy** puts the status blocks and the feed on the clipboard as plain text.
+
 ## Full screen
 
 - Native full screen (system, `Ctrl-Cmd-F` in 09's View table, or the green traffic light) uses the system animation and its own Space.
@@ -229,6 +238,8 @@ Every state has a frame in `Window — Empty, Loading, Offline States`. States n
   Acceptance: With one saved search and three accounts, the sidebar rows read in that order with no "Critical", "Notifications" (top-level) or "Feed" row; expanding DEV shows Drafts, Sent, All Mail, Spam, Trash and its labels, and clicking DEV's Sent opens DEV's Sent mail.
 - **REQ-WIN-23** When the current view is filtered to one or more accounts, the list segment of the toolbar shows each account's short label and colour dot in a token with a `×` button beside the view title, the window title includes the labels, and clicking `×` clears the filter.
   Acceptance: With three accounts and DEV at position 2, pressing `⌘2` (`fini.account.n` in 09) in Inbox shows `● DEV ×` beside "Inbox" and the window title "Inbox · DEV — Fini"; clicking `×` shows all three accounts' threads, removes the token, and the title returns to "Inbox — Fini".
+- **REQ-WIN-24** Window › Sync Activity (`fini.window.sync_activity`, `⌥⌘Y`) opens a single window beside the window it was invoked from, showing one status block per account (state in words, last and next sync, full-sync progress, outbox pending, changes set aside) above a live feed of every event Fini logs at INFO and above (the last 2,000, the same lines and redaction as the log file), with a Copy button that puts both on the clipboard; `⌘W` closes it.
+  Acceptance: With one account up to date and one rate limited until 13:03:34, pressing `⌥⌘Y` in a viewer opens Sync Activity 36 pt down and right of it, showing "Up to date" and "Rate limited, retrying at 13:03:34"; a warning fini-gmail logs appears in the feed and in `fini.log`; an account in error shows "Error: 400 Invalid request"; Copy puts the blocks and the feed on the clipboard; a second `⌥⌘Y` opens no second window; `⌘W` closes it.
 
 ## Cross-file dependencies
 
