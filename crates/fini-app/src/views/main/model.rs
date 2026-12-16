@@ -253,7 +253,14 @@ pub struct WindowModel {
     pub overlay: Option<Overlay>,
     /// The message-row context menu, open at a window point (REQ-MNU-10, D150).
     pub row_menu: Option<RowMenu>,
+    /// The focused row's position in [`rows`](Self::rows). Its identity is
+    /// `anchor`: the thread the cursor was last put on (D162).
     pub cursor: usize,
+    /// `(cursor, thread)` when the cursor was last placed or settled. While
+    /// `cursor` still equals the position, the thread wins: a list that
+    /// reorders under the cursor (mail arriving, a sync) keeps the reader on
+    /// the same thread. Code that assigns `cursor` directly breaks the tie.
+    anchor: Option<(usize, ThreadId)>,
     pub selection: BTreeSet<ThreadId>,
     pub layout: Layout,
     pub width: f32,
@@ -339,6 +346,7 @@ impl WindowModel {
             expanded_accounts: BTreeSet::new(),
             spellcheck: true,
             notif_quiet: false,
+            anchor: None,
             key_window: true,
             frame: None,
             areas: crate::areas::all(),
@@ -398,7 +406,7 @@ impl WindowModel {
         m.filter = w.filter.iter().map(|a| AccountId::new(a.as_str())).collect();
         if let Some(sel) = &w.selection {
             if let Some(i) = m.rows().iter().position(|r| r.thread.as_str() == sel) {
-                m.cursor = i;
+                m.put_cursor(i);
             }
         }
         m
@@ -406,41 +414,75 @@ impl WindowModel {
 
     // ---- derived state -------------------------------------------------
 
-    pub fn rows(&self) -> Vec<Row> {
+    /// The list this window shows, in drawing order: the one list every row
+    /// index refers to (D162). A row index read against any other list (the
+    /// view's rows before the Notifications tab cut, say) names a different
+    /// thread: 0.1.12 showed and answered the wrong mail that way.
+    pub fn list(&self) -> Rc<Vec<Row>> {
         if let Some(t) = &self.thread {
             let s = self.shared.borrow();
-            return s.mailbox.thread(t).map(|th| vec![Row { thread: t.clone(), account: th.account_id.clone(), critical_band: false }]).unwrap_or_default();
+            return Rc::new(s.mailbox.thread(t).map(|th| vec![Row { thread: t.clone(), account: th.account_id.clone(), critical_band: false }]).unwrap_or_default());
         }
+        // An area's own list (search results, REQ-SRC-11) wins.
         if let Some(rows) = self.areas.iter().find_map(|a| a.rows(&self.view, self)) {
-            return rows;
+            return Rc::new(rows);
         }
         let s = self.shared.borrow();
-        let mut rows = s.mailbox.rows(&self.view, &self.filter);
+        let rows = s.mailbox.rows_shared(&self.view, &self.filter);
         if self.view == View::Notifications {
             // The Important / Unimportant tabs split the list by Gmail's
             // Important marker; the band above stays (D139).
-            rows.retain(|r| r.critical_band || s.mailbox.is_important(&r.thread) != self.notif_quiet);
+            return Rc::new(rows.iter().filter(|r| r.critical_band || s.mailbox.is_important(&r.thread) != self.notif_quiet).cloned().collect());
         }
         rows
     }
 
-    /// The focused row's thread without copying the list.
-    fn row_at(&self, i: usize) -> Option<ThreadId> {
-        if let Some(t) = &self.thread {
-            return (i == 0).then(|| t.clone());
-        }
-        // An area's own list (search results, REQ-SRC-11) wins, as in `rows`.
-        if let Some(rows) = self.areas.iter().find_map(|a| a.rows(&self.view, self)) {
-            return rows.get(i).map(|r| r.thread.clone());
-        }
-        self.shared.borrow().mailbox.rows_shared(&self.view, &self.filter).get(i).map(|r| r.thread.clone())
+    pub fn rows(&self) -> Vec<Row> {
+        (*self.list()).clone()
     }
 
+    /// Where the cursor's row is now: the anchored thread's position while
+    /// the cursor has not been moved since, else the cursor itself.
+    fn cursor_in(&self, rows: &[Row]) -> usize {
+        match &self.anchor {
+            Some((at, id)) if *at == self.cursor && rows.get(*at).map(|r| &r.thread) != Some(id) => {
+                rows.iter().position(|r| &r.thread == id).unwrap_or(self.cursor)
+            }
+            _ => self.cursor,
+        }
+    }
+
+    /// Put the cursor on row `i` of the list as it is now, and anchor it to
+    /// that row's thread. Use this, not `cursor = i`, when placing it.
+    pub fn put_cursor(&mut self, i: usize) {
+        self.cursor = i;
+        self.anchor = self.list().get(i).map(|r| (i, r.thread.clone()));
+    }
+
+    /// Bring `cursor` to its thread after the list changed under it, and
+    /// anchor it there. Run before anything reads or moves the cursor.
+    pub fn settle_cursor(&mut self) {
+        let rows = self.list();
+        let c = self.cursor_in(&rows);
+        if c != self.cursor {
+            self.cursor = c;
+            if self.cursor < self.scroll_top {
+                self.scroll_top = self.cursor;
+            } else if self.cursor >= self.scroll_top + LIST_PAGE {
+                self.scroll_top = self.cursor + 1 - LIST_PAGE;
+            }
+        }
+        self.anchor = rows.get(self.cursor).map(|r| (self.cursor, r.thread.clone()));
+    }
+
+    /// The thread the reader shows and R / A / F answer: the cursor's row
+    /// in [`list`](Self::list), by thread id (D162).
     pub fn focused_thread(&self) -> Option<ThreadId> {
         if let Some(t) = &self.thread {
             return Some(t.clone());
         }
-        self.row_at(self.cursor)
+        let rows = self.list();
+        rows.get(self.cursor_in(&rows)).map(|r| r.thread.clone())
     }
 
     /// The threads an action applies to: the selection, else the focused row.
@@ -873,6 +915,8 @@ impl WindowModel {
     /// Refresh what the frame draws from the areas: search highlight terms
     /// (also handed to the reader, REQ-SRC-12) and saved-search counts (REQ-SRC-20).
     pub fn refresh_derived(&mut self) {
+        // The highlighted row follows its thread when the list moved (D162).
+        self.settle_cursor();
         let terms = crate::search::area(self, |a, w| a.highlight_terms(&w.view)).unwrap_or_default();
         crate::areas::with_area(self, |r: &mut crate::reader::ReaderArea, _| r.state.borrow_mut().highlight = terms.clone());
         self.highlight = terms;
@@ -901,7 +945,7 @@ impl WindowModel {
         if self.highlight.is_empty() {
             return (vec![], vec![]);
         }
-        let Some(r) = self.row_at(i) else { return (vec![], vec![]) };
+        let Some(r) = self.list().get(i).map(|r| r.thread.clone()) else { return (vec![], vec![]) };
         let s = self.shared.borrow();
         let subject = s.mailbox.thread(&r).map(|t| t.subject.clone()).unwrap_or_default();
         let snippet = s.mailbox.latest(&r).map(|m| m.snippet.clone()).unwrap_or_default();
@@ -912,6 +956,7 @@ impl WindowModel {
 
     /// Feed one keystroke. Returns whether Fini consumed it.
     pub fn key(&mut self, stroke: Stroke, now: Instant) -> bool {
+        self.settle_cursor();
         self.chord.expire(now);
         let ctx = self.context();
         // Tab and Shift-Tab move between the composer's fields, From to the
@@ -1064,6 +1109,7 @@ impl WindowModel {
             return false;
         }
         self.ran.push(cmd.to_string());
+        self.settle_cursor();
         let mut areas = std::mem::take(&mut self.areas);
         let handled = areas.iter_mut().any(|a| a.run(self, cmd, arg));
         self.areas = areas;
@@ -1200,13 +1246,13 @@ impl WindowModel {
             "fini.history.back" => {
                 if let Some(v) = self.back.pop() {
                     self.forward.push(std::mem::replace(&mut self.view, v));
-                    self.cursor = 0;
+                    self.put_cursor(0);
                 }
             }
             "fini.history.forward" => {
                 if let Some(v) = self.forward.pop() {
                     self.back.push(std::mem::replace(&mut self.view, v));
-                    self.cursor = 0;
+                    self.put_cursor(0);
                 }
             }
             "fini.search" => self.focus = Pane::Search,
@@ -1534,6 +1580,7 @@ impl WindowModel {
     fn set_cursor(&mut self, i: usize) {
         self.cursor = i;
         self.clamp_cursor();
+        self.anchor = self.list().get(self.cursor).map(|r| (self.cursor, r.thread.clone()));
         if self.cursor < self.scroll_top {
             self.scroll_top = self.cursor;
         } else if self.cursor >= self.scroll_top + LIST_PAGE {
@@ -1549,6 +1596,7 @@ impl WindowModel {
         if n == 0 {
             return;
         }
+        self.settle_cursor();
         let c = (self.cursor as isize + d).clamp(0, n - 1);
         self.set_cursor(c as usize);
     }
@@ -1557,7 +1605,7 @@ impl WindowModel {
     /// Show thread `id` in the reader (a notification click, REQ-TRI-42): in
     /// the current list if it is there, else in Inbox, else in All Mail.
     pub fn open_thread(&mut self, id: &ThreadId) -> bool {
-        let find = |m: &Self| m.shared.borrow().mailbox.rows_shared(&m.view, &m.filter).iter().position(|r| &r.thread == id);
+        let find = |m: &Self| m.list().iter().position(|r| &r.thread == id);
         self.thread = None;
         let mut at = find(self);
         for v in [View::Inbox, View::AllMail] {
@@ -1568,7 +1616,7 @@ impl WindowModel {
             }
         }
         let Some(i) = at else { return false };
-        self.cursor = i;
+        self.set_cursor(i);
         self.selection.clear();
         self.focus = Pane::Reader;
         if self.mode() == Mode::Stacked {
@@ -1587,6 +1635,7 @@ impl WindowModel {
             self.forward.clear();
         }
         self.cursor = 0;
+        self.anchor = None;
         self.scroll_top = 0;
         self.selection.clear();
         self.stacked_open = false;
@@ -1628,7 +1677,7 @@ impl WindowModel {
             self.go(View::Inbox);
         }
         self.scroll_top = 0;
-        self.cursor = 0;
+        self.put_cursor(0);
         self.focus = Pane::List;
     }
 
@@ -1741,7 +1790,7 @@ impl WindowModel {
         if !self.selection.contains(&r.thread) {
             self.selection.clear();
         }
-        self.cursor = i;
+        self.put_cursor(i);
         let count = self.selection.len().max(1);
         let screener = self.menu_state().screener_sender;
         crate::menus::message_row_menu(&self.shared.borrow().keymap, count, screener)
@@ -1786,7 +1835,7 @@ impl WindowModel {
             None => {
                 if let Some(id) = self.sidebar_account(i) {
                     self.filter = vec![id];
-                    self.cursor = 0;
+                    self.put_cursor(0);
                     self.scroll_top = 0;
                     self.selection.clear();
                 }

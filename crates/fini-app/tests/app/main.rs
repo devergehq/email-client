@@ -16,6 +16,7 @@ mod privacy;
 mod reader;
 mod search_live;
 mod search_ui;
+mod selection;
 mod settings_ui;
 mod settings;
 mod shell;
