@@ -1,33 +1,58 @@
 {
- "_about": "Pixel gate thresholds (scripts/design-gate.sh, docs/design/PARITY.md): per frame, the largest mean absolute difference (0..255) and share of pixels changed by more than 24 that a capture of the live offline app may show against docs/design/frames/<frame>.png. Lower a threshold as the app converges; raising one is a review-flagged change (PR template).",
+ "_about": "Pixel gate thresholds (tests/app/pixels.rs, scripts/design-gate.sh, docs/design/PARITY.md): per frame, the scene and window size the live offline app is rendered at (offscreen, headless Metal, 2x), and the largest mean absolute difference (0..255) and share of pixels changed by more than 24 it may show against docs/design/frames/<frame>.png. Lower a threshold as the app converges; raising one is a review-flagged change (PR template).",
  "window-unified-inbox-light": {
   "scene": "inbox",
   "appearance": "light",
-  "max_mean_abs_diff": 8.0,
-  "max_changed_px": 7.5
+  "max_mean_abs_diff": 7.4,
+  "max_changed_px": 7.3,
+  "window": "main",
+  "size": [
+   1440,
+   944
+  ]
  },
  "window-unified-inbox-dark": {
   "scene": "inbox",
   "appearance": "dark",
-  "max_mean_abs_diff": 8.5,
-  "max_changed_px": 7.5
+  "max_mean_abs_diff": 7.6,
+  "max_changed_px": 7.4,
+  "window": "main",
+  "size": [
+   1440,
+   944
+  ]
  },
  "window-thread-reading-light": {
   "scene": "reading",
   "appearance": "light",
-  "max_mean_abs_diff": 11.0,
-  "max_changed_px": 9.0
+  "max_mean_abs_diff": 10.7,
+  "max_changed_px": 8.6,
+  "window": "main",
+  "size": [
+   1440,
+   944
+  ]
  },
  "window-thread-reading-dark": {
   "scene": "reading",
   "appearance": "dark",
-  "max_mean_abs_diff": 11.0,
-  "max_changed_px": 8.5
+  "max_mean_abs_diff": 10.4,
+  "max_changed_px": 8.2,
+  "window": "main",
+  "size": [
+   1440,
+   944
+  ]
  },
  "settings-accounts": {
   "scene": "settings-accounts",
   "appearance": "dark",
-  "max_mean_abs_diff": 14.0,
-  "max_changed_px": 9.5
+  "max_mean_abs_diff": 11.7,
+  "max_changed_px": 8.0,
+  "window": "settings",
+  "size": [
+   900,
+   647
+  ]
  }
 }

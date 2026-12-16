@@ -8,7 +8,7 @@
 //!
 //! - its debug selector is drawn (a missing selector fails);
 //! - its edges are within ±2 pt of the design's (the node's `check` edges:
-//!   x, y, w, h, and b for the bottom edge);
+//!   x, y, w, h, b for the bottom edge and r for the right edge);
 //! - a text node's size, weight and colour are the design's, read back from
 //!   the element's own style by `views::probe`.
 //!
@@ -16,9 +16,10 @@
 //! in docs/design/parity/waivers.json; that file is flagged for review in
 //! the PR template. A waived node that now matches fails too: drop its waiver.
 //!
-//! The test platform shapes text with its own metrics, not Core Text, so
-//! a text node's width is not checked unless its map asks; the pixel gate
-//! (scripts/design-gate.sh) checks the real app's pixels.
+//! Text is shaped by Core Text (see `real_text`), so text widths are real.
+//! A text node's width is still checked only when its map asks, because
+//! Pencil's text boxes are often wider than their text. The pixel half is
+//! tests/app/pixels.rs.
 
 use gpui::{px, size, TestAppContext, VisualTestContext};
 use fini_app::app;

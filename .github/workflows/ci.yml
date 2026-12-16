@@ -71,10 +71,10 @@ jobs:
               echo "::warning file=$f::This PR changes $f, which loosens or tightens the design gate. A reviewer must approve it (PR template)."
             fi
           done
-      - name: Pixel gate (design-diff per frame against stored thresholds)
-        run: |
-          pip3 install --quiet --break-system-packages pillow
-          bash scripts/design-gate.sh
+      # Offscreen (headless Metal) renders of the live offline app against the
+      # frames: independent of the runner's 1024x768 screen.
+      - name: Pixel gate (per-frame thresholds)
+        run: bash scripts/design-gate.sh
       - name: Pixel gate side-by-sides
         if: always()
         uses: actions/upload-artifact@v4

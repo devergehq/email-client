@@ -5,15 +5,15 @@ The app must look like the frames in `~/Documents/email-client.pen`. Two checks 
 | Gate | What it checks | Run it locally |
 |---|---|---|
 | **Structure** | Each mapped design node is drawn. Its bounds are within ±2 pt, and for text the size, weight and colour match. | `cargo test -p fini-app --test app parity -- --nocapture` |
-| **Pixels** | The whole frame stays under its stored mean-difference and changed-pixel thresholds. | `bash scripts/design-gate.sh` (needs Pillow) |
+| **Pixels** | The whole frame, rendered offscreen with headless Metal at 2x, stays under its stored mean-difference and changed-pixel thresholds. | `bash scripts/design-gate.sh` |
 
-Both render the **live code path**. The offline provider (`integration/offline.rs`) feeds fixture mail through the real hub, sync and store, as Patrick's Gmail would. No view has a fixture or design-mode branch. The structural test lays text out with the real macOS text system, so text widths are Inter's real advances.
+Both render the **live code path**. The offline provider (`integration/offline.rs`) feeds fixture mail through the real hub, sync and store, as Patrick's Gmail would. No view has a fixture or design-mode branch. Both gates lay text out with the real macOS text system, so text widths are Inter's real advances. Neither depends on the screen it runs on. `scripts/design-diff.sh` is still there for a live screen capture beside a frame while you iterate.
 
 ```
 .pen frame ──pencil──▶ tree/<frame>.nodes.json ─┐
                         parity/maps/<frame>.map.json ─┼─▶ parity-manifest.py ─▶ parity/frames/<frame>.json ─▶ tests/app/parity.rs
                         tree/variables.json ─┘
-frames/<frame>.png ───────────────────────────────────────▶ design-gate.sh ◀── parity/thresholds.json
+frames/<frame>.png ──────────────────────────────▶ tests/app/pixels.rs (design-gate.sh) ◀── parity/thresholds.json
 ```
 
 ## Adding a frame
@@ -38,7 +38,7 @@ frames/<frame>.png ────────────────────�
 4. **Give the app a selector.** Put `.probe("<selector>")` on the element that carries the text style. It sets the debug selector and records size, weight and colour in debug builds. Use `.debug_selector(...)` for boxes. A selector the app doesn't draw fails the test.
 5. **Generate the manifest.** Run `python3 scripts/parity-manifest.py`, which writes `parity/frames/<slug>.json`. CI runs `--check` and fails on a stale manifest.
 6. **Add the test.** Add `#[test] fn parity_<slug_with_underscores>() { real_text("<slug>"); }` to `tests/app/parity.rs`. `parity_every_manifest_has_a_test` fails until you do.
-7. **Add the pixel threshold.** Add an entry to `parity/thresholds.json` with the scene, the appearance and the values `design-gate.sh` measures, plus a small margin.
+7. **Add the pixel threshold.** Add an entry to `parity/thresholds.json` with `scene`, `appearance`, `window` and `size`, and the values `design-gate.sh <slug>` measures plus a small margin. Then add `#[test] fn pixels_<slug_with_underscores>() { gate("<slug>"); }` to `tests/app/pixels.rs`; `pixels_every_threshold_has_a_test` fails until you do. The render and a side-by-side land in `target/design-diff/`.
 
 When design and spec disagree, the design wins.
 

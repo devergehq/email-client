@@ -10,6 +10,7 @@ mod compose;
 mod keymap;
 mod menus;
 mod parity;
+mod pixels;
 mod privacy;
 mod reader;
 mod search_live;
