@@ -1,10 +1,10 @@
 {
- "_about": "Pixel gate thresholds (tests/app/pixels.rs, scripts/design-gate.sh, docs/design/PARITY.md): per frame, the scene and window size the live offline app is rendered at (offscreen, headless Metal, 2x), and the largest mean absolute difference (0..255) and share of pixels changed by more than 24 it may show against docs/design/frames/<frame>.png. Lower a threshold as the app converges; raising one is a review-flagged change (PR template).",
+ "_about": "Pixel gate thresholds (tests/app/pixels.rs, scripts/design-gate.sh, docs/design/PARITY.md): per frame, the scene and window size the live offline app is rendered at (offscreen, headless Metal, 2x, box-averaged to 1x), and the largest mean absolute difference (0..255) and share of pixels changed by more than 24 it may show against docs/design/frames/<frame>.png. Lower a threshold as the app converges; raising one is a review-flagged change (PR template).",
  "window-unified-inbox-light": {
   "scene": "inbox",
   "appearance": "light",
   "max_mean_abs_diff": 7.4,
-  "max_changed_px": 7.3,
+  "max_changed_px": 7.6,
   "window": "main",
   "size": [
    1440,
@@ -14,7 +14,7 @@
  "window-unified-inbox-dark": {
   "scene": "inbox",
   "appearance": "dark",
-  "max_mean_abs_diff": 7.6,
+  "max_mean_abs_diff": 7.4,
   "max_changed_px": 7.4,
   "window": "main",
   "size": [
@@ -25,8 +25,8 @@
  "window-thread-reading-light": {
   "scene": "reading",
   "appearance": "light",
-  "max_mean_abs_diff": 10.7,
-  "max_changed_px": 8.6,
+  "max_mean_abs_diff": 10.2,
+  "max_changed_px": 8.8,
   "window": "main",
   "size": [
    1440,
@@ -36,8 +36,8 @@
  "window-thread-reading-dark": {
   "scene": "reading",
   "appearance": "dark",
-  "max_mean_abs_diff": 10.4,
-  "max_changed_px": 8.2,
+  "max_mean_abs_diff": 9.8,
+  "max_changed_px": 8.0,
   "window": "main",
   "size": [
    1440,
@@ -47,8 +47,8 @@
  "settings-accounts": {
   "scene": "settings-accounts",
   "appearance": "dark",
-  "max_mean_abs_diff": 11.7,
-  "max_changed_px": 8.0,
+  "max_mean_abs_diff": 11.1,
+  "max_changed_px": 7.8,
   "window": "settings",
   "size": [
    900,

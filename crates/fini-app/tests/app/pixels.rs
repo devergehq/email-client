@@ -4,8 +4,8 @@
 //! the live offline path (the design's mail through the real hub), real
 //! Core Text shaping and GPUI's headless Metal renderer, at the frame's
 //! size and at 2x like a Retina screen. Nothing depends on the screen
-//! the test runs on. The render is scaled to the frame's 1x PNG and
-//! compared:
+//! the test runs on. The render is box-averaged to the frame's 1x and
+//! compared with its PNG:
 //!
 //! - mean_abs_diff: the mean luma of the per-pixel difference (0..255);
 //! - changed_px: the share of pixels whose difference exceeds 24.
@@ -73,15 +73,29 @@ fn compare(frame: &str) -> (f64, f64) {
     let (scene, dark, window) = (v["scene"].as_str().unwrap(), v["appearance"] == "dark", v["window"].as_str().unwrap_or("main"));
     let reference = image::open(root().join(format!("docs/design/frames/{frame}.png"))).unwrap().to_rgb8();
     let (rw, rh) = reference.dimensions();
-    // The frames are exported 1 px wider and taller than the window (their
-    // outer stroke); the window is the frame less that pixel.
     let (w, h) = (v["size"][0].as_f64().unwrap() as f32, v["size"][1].as_f64().unwrap() as f32);
     let app = render(frame, scene, dark, window, w, h);
-    let app = imageops::resize(&image::DynamicImage::ImageRgba8(app).to_rgb8(), rw, rh, imageops::FilterType::Lanczos3);
+    // 2x down to the frame's 1x by averaging each 2x2 block: exact, and
+    // cheap enough not to slow the timing-budget tests running beside it.
+    let app = image::DynamicImage::ImageRgba8(app).to_rgb8();
+    let (aw, ah) = (app.width() / 2, app.height() / 2);
+    let app = RgbImage::from_fn(aw, ah, |x, y| {
+        let mut c = [0u32; 3];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let p = app.get_pixel(2 * x + dx, 2 * y + dy);
+            for i in 0..3 {
+                c[i] += p[i] as u32;
+            }
+        }
+        Rgb(c.map(|v| ((v + 2) / 4) as u8))
+    });
+    // The frames are exported 1 px wider and taller than the window (their
+    // outer stroke): compare the window's area.
+    let (rw, rh) = (rw.min(aw), rh.min(ah));
     let mut diff = GrayImage::new(rw, rh);
     let (mut sum, mut changed) = (0u64, 0u64);
-    for (x, y, p) in reference.enumerate_pixels() {
-        let q = app.get_pixel(x, y);
+    for (x, y, q) in app.enumerate_pixels().filter(|(x, y, _)| *x < rw && *y < rh) {
+        let p = reference.get_pixel(x, y);
         let d = |i: usize| (p[i] as i32 - q[i] as i32).unsigned_abs() as f64;
         // Luma of the difference image, as PIL's convert("L").
         let l = (d(0) * 299. + d(1) * 587. + d(2) * 114.) / 1000.;
@@ -96,14 +110,19 @@ fn compare(frame: &str) -> (f64, f64) {
     let out = root().join("target/design-diff");
     std::fs::create_dir_all(&out).unwrap();
     app.save(out.join(format!("{frame}.app.png"))).unwrap();
-    let mut side = RgbImage::from_pixel(rw * 2 + 20, rh, Rgb([255, 255, 255]));
+    let mut side = RgbImage::from_pixel(reference.width() + 20 + app.width(), reference.height(), Rgb([255, 255, 255]));
     imageops::replace(&mut side, &reference, 0, 0);
-    imageops::replace(&mut side, &app, (rw + 20) as i64, 0);
+    imageops::replace(&mut side, &app, (reference.width() + 20) as i64, 0);
     side.save(out.join(format!("{frame}.side.png"))).unwrap();
     (sum as f64 / n, changed as f64 / n * 100.)
 }
 
+/// One frame renders at a time: the renders are heavy, and the timing
+/// budgets of REQ-USR-28 run in the same test binary.
+static RENDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn gate(frame: &str) {
+    let _one = RENDER.lock().unwrap_or_else(|e| e.into_inner());
     let t = thresholds();
     let (max_mean, max_changed) = (t[frame]["max_mean_abs_diff"].as_f64().unwrap(), t[frame]["max_changed_px"].as_f64().unwrap());
     let (mean, changed) = compare(frame);
