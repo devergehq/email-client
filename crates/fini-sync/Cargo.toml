@@ -16,6 +16,7 @@ fini-store = { path = "../fini-store" }
 # provider crate (REQ-PRV-01).
 fini-gmail = { path = "../fini-gmail" }
 fini-mime = { path = "../fini-mime" }
+futures = "0.3"
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -19,6 +19,7 @@ use fini_provider::model::{self as m, MailboxShape};
 use fini_provider::{AuthFailure, Provider, ProviderError, ProviderResult};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use crate::pace::Pacer;
 use std::sync::Arc;
 
 /// Gmail's `batchModify` limit (REQ-PRV-28).
@@ -27,6 +28,8 @@ pub const BATCH_MODIFY_MAX_IDS: usize = 1000;
 pub const METADATA_CONCURRENCY: usize = 8;
 /// Page size for `messages.list` during full sync.
 pub const LIST_PAGE_SIZE: u32 = 500;
+/// Search queries the first sync lists by (REQ-PRV-42).
+pub const QUERY_INBOX: &str = "in:inbox";
 
 /// The hidden label that marks the triage state record (03 Limitations, 02 D6).
 ///
@@ -44,6 +47,11 @@ pub struct GmailProvider {
     creds: Arc<GoogleCredentials>,
     /// The account's primary address (for building the state record).
     address: String,
+    /// The account's token bucket: every call waits here first (REQ-PRV-39).
+    pacer: Arc<Pacer>,
+    /// `labels.list`, kept until a label is created or the mailbox is listed again
+    /// (REQ-PRV-43): `ensure_label` lists only on a miss.
+    labels_cache: std::sync::Mutex<Option<Vec<Label>>>,
     /// Whether this provider has renamed the account's legacy `fini/…` labels yet
     /// (attempted once per launch; held while renaming so it runs once).
     migrated: tokio::sync::Mutex<bool>,
@@ -51,7 +59,27 @@ pub struct GmailProvider {
 
 impl GmailProvider {
     pub fn new(http: reqwest::Client, endpoints: GoogleEndpoints, creds: Arc<GoogleCredentials>, address: impl Into<String>) -> Self {
-        Self { http, endpoints, creds, address: address.into(), migrated: tokio::sync::Mutex::new(false) }
+        let pacer = Arc::new(Pacer::new(endpoints.units_per_sec));
+        Self {
+            http,
+            endpoints,
+            creds,
+            address: address.into(),
+            pacer,
+            labels_cache: std::sync::Mutex::new(None),
+            migrated: tokio::sync::Mutex::new(false),
+        }
+    }
+
+    /// The account's token bucket (REQ-PRV-39).
+    pub fn pacer(&self) -> &Arc<Pacer> {
+        &self.pacer
+    }
+
+    /// Replace the token bucket (tests set a budget on the mock, which has none).
+    pub fn with_pacer(mut self, pacer: Arc<Pacer>) -> Self {
+        self.pacer = pacer;
+        self
     }
 
     pub fn credentials(&self) -> &Arc<GoogleCredentials> {
@@ -79,7 +107,9 @@ impl GmailProvider {
         body: Option<serde_json::Value>,
     ) -> ProviderResult<(StatusCode, String)> {
         let mut retried = false;
+        let units = crate::pace::units_for(method.as_str(), path);
         loop {
+            self.pacer.acquire(units).await;
             let token = self.token().await?;
             let mut req = self.http.request(method.clone(), self.url(path)).bearer_auth(&token).query(query);
             if let Some(b) = &body {
@@ -105,7 +135,13 @@ impl GmailProvider {
                 }
                 return Err(ProviderError::Auth(AuthFailure::InvalidGrant { code: "401".into() }));
             }
-            return Err(map_api_error(status, &text, retry_after));
+            let err = map_api_error(status, &text, retry_after);
+            if let ProviderError::RateLimited { retry_after_ms } = &err {
+                // Every call of this account waits it out, not only this one.
+                self.pacer.hold_for(retry_after_ms.unwrap_or(crate::pace::DEFAULT_HOLD_MS));
+                tracing::warn!(path, retry_after_ms = ?retry_after_ms, "gmail: rate limited; account paused");
+            }
+            return Err(err);
         }
     }
 
@@ -122,18 +158,41 @@ impl GmailProvider {
         serde_json::from_str(&text).map_err(|e| ProviderError::Protocol(format!("{path}: {e}")))
     }
 
+    /// `labels.list`, refreshing the cache.
     async fn labels(&self) -> ProviderResult<Vec<Label>> {
         let labels = self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels;
-        let mut migrated = self.migrated.lock().await;
-        if *migrated {
-            return Ok(labels);
+        let labels = {
+            let mut migrated = self.migrated.lock().await;
+            if *migrated || !labels.iter().any(|l| is_legacy_label(&l.name)) {
+                *migrated = true;
+                labels
+            } else {
+                *migrated = true;
+                self.rename_legacy_labels(&labels).await;
+                self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels
+            }
+        };
+        // Cached only once the legacy labels are renamed, so the cache never hands out
+        // a pre-migration name (REQ-PRV-43, REQ-TRI-14).
+        *self.labels_cache.lock().unwrap() = Some(labels.clone());
+        Ok(labels)
+    }
+
+    /// The account's labels: the cache, or `labels.list` (with the rename migration)
+    /// when there is none (REQ-PRV-43).
+    async fn cached_labels(&self) -> ProviderResult<Vec<Label>> {
+        let cached = self.labels_cache.lock().unwrap().clone();
+        match cached {
+            Some(ls) => Ok(ls),
+            None => self.labels().await,
         }
-        *migrated = true;
-        if !labels.iter().any(|l| is_legacy_label(&l.name)) {
-            return Ok(labels);
+    }
+
+    fn remember_label(&self, l: &Label) {
+        if let Some(ls) = self.labels_cache.lock().unwrap().as_mut() {
+            ls.retain(|x| x.id != l.id);
+            ls.push(l.clone());
         }
-        self.rename_legacy_labels(&labels).await;
-        Ok(self.get_json::<ListLabelsResponse>("labels", &[]).await?.labels)
     }
 
     /// Renames every legacy `fini/…` label to its `Fini/…` name, in place, creating the
@@ -188,14 +247,28 @@ impl GmailProvider {
     /// (shown): Gmail refused the hide fields on Patrick's account (0.1.4), and Fini's
     /// labels are meant to be seen in Gmail (REQ-TRI-14).
     async fn create_label(&self, name: &str) -> ProviderResult<String> {
-        let created: Label = self
-            .send_json(Method::POST, "labels", &NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None })
-            .await?;
+        let body = NewLabel { name: name.into(), message_list_visibility: None, label_list_visibility: None };
+        let created: Label = match self.send_json(Method::POST, "labels", &body).await {
+            Ok(l) => l,
+            // Gmail refused it (Patrick's 0.1.4: 400 "Invalid request"): say so in the log
+            // and the Sync Activity window (REQ-WIN-24), and ask once more.
+            Err(ProviderError::Http { status: 400, message }) => {
+                tracing::warn!(label = name, %message, "gmail: labels.create refused; retrying once");
+                self.send_json(Method::POST, "labels", &body).await?
+            }
+            Err(e) => return Err(e),
+        };
+        self.remember_label(&created);
         Ok(created.id)
     }
 
     async fn state_label_id(&self, create: bool) -> ProviderResult<Option<String>> {
-        if let Some(l) = self.labels().await?.into_iter().find(|l| l.name.eq_ignore_ascii_case(STATE_LABEL_NAME)) {
+        let find = |ls: Vec<Label>| ls.into_iter().find(|l| l.name.eq_ignore_ascii_case(STATE_LABEL_NAME));
+        let mut found = find(self.cached_labels().await?);
+        if found.is_none() {
+            found = find(self.labels().await?);
+        }
+        if let Some(l) = found {
             return Ok(Some(l.id));
         }
         if !create {
@@ -210,7 +283,10 @@ impl GmailProvider {
             label_list_visibility: Some("labelHide".into()),
         };
         match self.send_json::<_, Label>(Method::POST, "labels", &hidden).await {
-            Ok(created) => Ok(Some(created.id)),
+            Ok(created) => {
+                self.remember_label(&created);
+                Ok(Some(created.id))
+            }
             Err(ProviderError::Http { status: 400, message }) => {
                 tracing::warn!(%message, "gmail: hidden state label refused; creating it with the name only");
                 self.create_label(STATE_LABEL_NAME).await.map(Some)
@@ -347,25 +423,45 @@ fn draft_model(d: &Draft) -> m::Draft {
     }
 }
 
-/// Merges **consecutive** label ops with the same (add, remove) sets and splits each run
-/// into `batchModify` calls of at most 1,000 ids. Only consecutive runs merge, so replay
-/// order is kept (Done, Undone, Done on one message must end without `INBOX`).
+/// Merges label ops with the same (add, remove) sets and splits each group into
+/// `batchModify` calls of at most 1,000 ids. An op joins an earlier group only when none
+/// of its messages appears in a later group, so every message's changes still reach
+/// Gmail in order (Done, Undone, Done on one message must end without `INBOX`). A first
+/// sync's classification writes, one per message and alternating between classes,
+/// become one call per class instead of one per run (REQ-PRV-40).
 pub fn plan_batch_modify(ops: &[m::LabelOp]) -> Vec<BatchModifyRequest> {
     let mut groups: Vec<(Vec<String>, Vec<String>, Vec<String>)> = Vec::new();
+    // Message id → index of the last group that touches it.
+    let mut last_group: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for op in ops {
         let mut add = op.add.clone();
         add.sort();
         let mut remove = op.remove.clone();
         remove.sort();
-        match groups.last_mut().filter(|g| g.0 == add && g.1 == remove) {
-            Some(g) => {
-                for id in &op.message_ids {
-                    if !g.2.contains(id) {
-                        g.2.push(id.clone());
-                    }
-                }
+        // The earliest group this op may join: after every group touching its messages.
+        let floor = op.message_ids.iter().filter_map(|id| last_group.get(id)).max().copied();
+        let target = groups
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(i, _)| floor.is_none_or(|f| *i >= f))
+            .find(|(_, g)| g.0 == add && g.1 == remove)
+            .map(|(i, _)| i);
+        let gi = match target {
+            Some(i) => i,
+            None => {
+                groups.push((add, remove, Vec::new()));
+                groups.len() - 1
             }
-            None => groups.push((add, remove, op.message_ids.clone())),
+        };
+        for id in &op.message_ids {
+            last_group.insert(id.clone(), gi);
+        }
+        let g = &mut groups[gi];
+        for id in &op.message_ids {
+            if !g.2.contains(id) {
+                g.2.push(id.clone());
+            }
         }
     }
     let mut out = Vec::new();
@@ -413,6 +509,35 @@ impl Provider for GmailProvider {
                 .collect(),
             next_page_token: r.next_page_token,
         })
+    }
+
+    async fn list_messages_matching(&self, query: Option<&str>, page_token: Option<&str>, page_size: u32) -> ProviderResult<m::Page<m::MessageRef>> {
+        let mut q = vec![("maxResults", page_size.clamp(1, LIST_PAGE_SIZE).to_string())];
+        if let Some(query) = query {
+            q.push(("q", query.to_string()));
+        }
+        if let Some(t) = page_token {
+            q.push(("pageToken", t.to_string()));
+        }
+        let r: ListMessagesResponse = self.get_json("messages", &q).await?;
+        Ok(m::Page {
+            items: r
+                .messages
+                .into_iter()
+                .map(|x| m::MessageRef { provider_message_id: x.id, provider_thread_id: x.thread_id })
+                .collect(),
+            next_page_token: r.next_page_token,
+        })
+    }
+
+    async fn message_total(&self) -> ProviderResult<Option<u64>> {
+        let p: Profile = self.get_json("profile", &[]).await?;
+        Ok(p.messages_total.and_then(|n| u64::try_from(n).ok()))
+    }
+
+    fn api_usage(&self) -> Option<m::ApiUsage> {
+        let u = self.pacer.usage();
+        Some(m::ApiUsage { calls: u.calls, units: u.units })
     }
 
     async fn get_messages(&self, ids: &[String]) -> ProviderResult<Vec<m::MessageMeta>> {
@@ -501,7 +626,15 @@ impl Provider for GmailProvider {
 
     async fn apply_label_ops(&self, ops: &[m::LabelOp]) -> ProviderResult<()> {
         for req in plan_batch_modify(ops) {
-            let _: serde_json::Value = self.send_json(Method::POST, "messages/batchModify", &req).await?;
+            let r: ProviderResult<serde_json::Value> = self.send_json(Method::POST, "messages/batchModify", &req).await;
+            if let Err(e) = r {
+                // A refused write may name a label deleted in Gmail: list again next time
+                // rather than keep handing out its old id (REQ-PRV-43).
+                if matches!(e, ProviderError::NotFound | ProviderError::Http { status: 400, .. }) {
+                    *self.labels_cache.lock().unwrap() = None;
+                }
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -509,16 +642,21 @@ impl Provider for GmailProvider {
     async fn ensure_label(&self, name: &str) -> ProviderResult<String> {
         let name = fini_core::label::canonical_name(name);
         let name = name.as_ref();
-        let labels = self.labels().await?;
         // Gmail names are case-insensitive, and a legacy label whose rename was refused
         // is still this label: reuse either rather than ask Gmail for a conflicting one.
-        let existing = |want: &str| {
+        let find = |labels: &[Label], want: &str| -> Option<Label> {
             labels.iter().find(|l| l.name == want).or_else(|| {
                 labels.iter().find(|l| fini_core::label::canonical_name(&l.name).eq_ignore_ascii_case(want))
-            })
+            }).cloned()
         };
+        // From the cache; on a miss, list once more before creating (REQ-PRV-43).
+        let mut labels = self.cached_labels().await?;
+        if find(&labels, name).is_none() {
+            labels = self.labels().await?;
+        }
+        let existing = |want: &str| find(&labels, want);
         if let Some(l) = existing(name) {
-            return Ok(l.id.clone());
+            return Ok(l.id);
         }
         // Fini's labels nest under `Fini` (REQ-TRI-14): Gmail draws `Fini/Important` as a
         // child only when the `Fini` label exists, so every missing ancestor comes first.
@@ -678,6 +816,7 @@ impl Provider for GmailProvider {
     ) -> Result<Vec<u8>, m::AttachmentFetchError> {
         use m::AttachmentFetchError as E;
         use std::sync::atomic::Ordering;
+        self.pacer.acquire(5).await;
         let token = self.token().await.map_err(|e| E::Failed(e.to_string()))?;
         let url = self.url(&format!("messages/{message_id}/attachments/{attachment_id}"));
         let mut resp = self.http.get(url).bearer_auth(token).send().await.map_err(|e| E::Interrupted(e.to_string()))?;

@@ -19,10 +19,10 @@ use fini_platform::badge::{BadgeController, MailClass as BadgeClass, UnreadCount
 use fini_provider::model::LabelOp;
 use fini_provider::Provider;
 use fini_sync::auth::{AccountAuth, Clock};
-use fini_sync::{AccountStatus, AccountSync, ReauthOutcome, RejectedOp, SharedTxtSource, SyncState, SyncStore};
+use fini_sync::{AccountStatus, AccountSync, MemoryRawCache, RawCache, ReauthOutcome, RejectedOp, SharedTxtSource, SyncState, SyncStore};
 use fini_triage::queue::{LabelSink, ProviderError as QueueError, Rejection};
 use fini_triage::{AccountFilter, AccountHealth, AccountInfo, BadgeSource, NotificationRequest, ThreadKey, Triage, View};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -99,6 +99,40 @@ pub enum Cmd {
     FullResync(AccountId),
     /// Settings › Accounts › Send-as › Refresh: read `users.settings.sendAs` now.
     RefreshSendAs(AccountId),
+    /// The reader opened messages whose source is not stored: fetch each once, at
+    /// interactive priority, into the raw cache (REQ-PRV-40).
+    FetchBodies(Vec<(AccountId, MessageId)>),
+}
+
+/// The raw-source cache sync and the reader share (REQ-PRV-40). In memory until the
+/// app opens the store and installs the encrypted cache (`Storage::install`).
+pub struct SharedRaw(Mutex<Arc<dyn RawCache>>);
+
+impl Default for SharedRaw {
+    fn default() -> Self {
+        SharedRaw(Mutex::new(Arc::new(MemoryRawCache::new())))
+    }
+}
+
+impl SharedRaw {
+    pub fn install(&self, cache: Arc<dyn RawCache>) {
+        *self.0.lock().unwrap() = cache;
+    }
+    fn current(&self) -> Arc<dyn RawCache> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl RawCache for SharedRaw {
+    fn get(&self, account: &fini_provider::AccountId, id: &str) -> Option<Vec<u8>> {
+        self.current().get(account, id)
+    }
+    fn put(&self, account: &fini_provider::AccountId, id: &str, raw: &[u8]) {
+        self.current().put(account, id, raw)
+    }
+    fn contains(&self, account: &fini_provider::AccountId, id: &str) -> bool {
+        self.current().contains(account, id)
+    }
 }
 
 /// An account the UI connected, waiting for the sync side to take it
@@ -141,6 +175,10 @@ pub struct Hub {
     pub providers: Mutex<BTreeMap<AccountId, Arc<dyn Provider>>>,
     /// Each account's send-as aliases, primary excluded, once fetched (REQ-SRC-22).
     pub aliases: Mutex<BTreeMap<AccountId, Vec<String>>>,
+    /// Every fetched message source, fetched once (REQ-PRV-40).
+    pub raw: Arc<SharedRaw>,
+    /// Sources `Cmd::FetchBodies` brought in, for the UI to reload readers showing them.
+    pub bodies_arrived: Mutex<Vec<(AccountId, MessageId)>>,
 }
 
 impl Hub {
@@ -161,6 +199,8 @@ impl Hub {
             generation: AtomicU64::new(1),
             providers: Mutex::default(),
             aliases: Mutex::default(),
+            raw: Arc::new(SharedRaw::default()),
+            bodies_arrived: Mutex::default(),
         })
     }
 
@@ -359,7 +399,9 @@ impl Integration {
     pub fn add_account(&mut self, info: AccountInfo, provider: Arc<dyn Provider>, store: Arc<dyn SyncStore>, auth: Arc<dyn AccountAuth>, clock: Arc<dyn Clock>) {
         let id = info.account.id.clone();
         let own = vec![info.account.email.clone()];
-        let mut sync = AccountSync::new(id.clone(), info.account.display_name.clone(), provider.clone(), store.clone(), auth, clock).with_local_auth(self.dns.clone());
+        let mut sync = AccountSync::new(id.clone(), info.account.display_name.clone(), provider.clone(), store.clone(), auth, clock)
+            .with_local_auth(self.dns.clone())
+            .with_raw_cache(self.hub.raw.clone());
         if let Some(ms) = self.poll_ms {
             sync.set_poll_interval_ms(ms);
         }
@@ -422,6 +464,7 @@ impl Integration {
                         let _ = l.sync.refresh_send_as().await;
                     }
                 }
+                Cmd::FetchBodies(list) => self.fetch_bodies(list).await,
             }
         }
         self.flush(now_ms);
@@ -433,6 +476,35 @@ impl Integration {
         }
         self.hub.update_badge();
         self.hub.bump();
+    }
+
+    /// Fetch the sources the reader asked for, each once, ahead of any sync work
+    /// (REQ-PRV-40): a message opened from the list shows its body without waiting for
+    /// a backfill.
+    pub async fn fetch_bodies(&mut self, list: Vec<(AccountId, MessageId)>) {
+        let mut seen = HashSet::new();
+        let mut arrived = vec![];
+        for (account, id) in list {
+            if !seen.insert((account.clone(), id.clone())) {
+                continue;
+            }
+            let Some(l) = self.accounts.get(&account) else { continue };
+            let pid = fini_provider::AccountId::new(account.as_str());
+            if !self.hub.raw.contains(&pid, id.as_str()) {
+                match l.provider.get_raw(id.as_str()).await {
+                    Ok(raw) => self.hub.raw.put(&pid, id.as_str(), &raw),
+                    Err(e) => {
+                        tracing::warn!(account = %account.as_str(), error = ?e, "reader: source fetch failed");
+                        continue;
+                    }
+                }
+            }
+            arrived.push((account, id));
+        }
+        if !arrived.is_empty() {
+            self.hub.bodies_arrived.lock().unwrap().extend(arrived);
+            self.hub.bump();
+        }
     }
 
     /// Drain triage's provider queue into sync's outboxes.
@@ -500,6 +572,11 @@ impl Integration {
         // the source of every cached message one at a time at each launch, and showed an
         // empty inbox until the last one came back.
         fresh.sort_by(|a, b| b.internal_date_ms.cmp(&a.internal_date_ms).then_with(|| a.provider_message_id.cmp(&b.provider_message_id)));
+        // Only mail history.list delivered is new: it is screened and may notify. Mail a
+        // first sync or a backfill loaded, and mail already held at launch, is not.
+        let new_mail: HashSet<String> = l.sync.take_new_mail().into_iter().collect();
+        // What sync fetched this session; mail already held at launch is not in it.
+        let arrived: HashSet<String> = l.sync.take_arrivals().into_iter().collect();
         let hook = self.hub.sync_hook.lock().unwrap().clone();
         let mut synced = vec![];
         let mut posted: Vec<NotificationRequest> = vec![];
@@ -507,7 +584,7 @@ impl Integration {
         let total = fresh.len();
         let started = std::time::Instant::now();
         if total > 0 {
-            tracing::info!(account = %id.as_str(), messages = total, first_load, "inbox: loading");
+            tracing::info!(account = %id.as_str(), messages = total, first_load, new = new_mail.len(), "inbox: loading");
         }
         {
             let mut t = self.hub.triage.lock().unwrap();
@@ -515,51 +592,93 @@ impl Integration {
                 t.inbox.apply_delta(id, &LabelDelta { message, add, remove });
             }
         }
+        let pid = fini_provider::AccountId::new(id.as_str());
+        let raw_cache = self.hub.raw.clone();
         let mut loaded = 0usize;
         for chunk in fresh.chunks(LOAD_CHUNK) {
+            // Sources come from the raw cache sync filled (REQ-PRV-40). Only new mail whose
+            // source is missing (sync's fetch failed) is fetched here; mail already held is
+            // never fetched again, at launch or later (REQ-PRV-41).
             let provider = l.provider.clone();
             let fetches: Vec<_> = chunk
                 .iter()
                 .map(|m| {
                     let p = provider.clone();
                     let mid = m.provider_message_id.clone();
-                    async move { p.get_raw(&mid).await.ok() }
+                    let cached = raw_cache.get(&pid, &mid);
+                    // Inbox mail, new or just loaded and not yet classified, whose source
+                    // sync failed to fetch: fetch it now, so nothing in the inbox is
+                    // classified (for good) without its headers and body.
+                    // Inbox mail only (REQ-PRV-40): mail elsewhere is fetched when opened.
+                    let inbox = m.mailboxes.contains("INBOX");
+                    let unclassified = arrived.contains(&mid) && fini_core::class::class_of(&labels_of(m, &names)).is_none();
+                    let fetch = cached.is_none() && inbox && (new_mail.contains(&mid) || unclassified);
+                    async move {
+                        match (cached, fetch) {
+                            (Some(r), _) => (Some(r), false),
+                            (None, true) => (p.get_raw(&mid).await.ok(), true),
+                            (None, false) => (None, false),
+                        }
+                    }
                 })
                 .collect();
-            let raws: Vec<Option<Vec<u8>>> = futures::stream::iter(fetches).buffered(RAW_FETCH_CONCURRENCY).collect().await;
+            let raws: Vec<(Option<Vec<u8>>, bool)> = futures::stream::iter(fetches).buffered(RAW_FETCH_CONCURRENCY).collect().await;
             let mut items = Vec::with_capacity(chunk.len());
-            for (m, raw) in chunk.iter().zip(raws) {
-                if hook.is_some() {
-                    synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: raw.clone(), now_ms });
+            for (m, (raw, fetched)) in chunk.iter().zip(raws) {
+                if let (Some(r), true) = (&raw, fetched) {
+                    raw_cache.put(&pid, &m.provider_message_id, r);
+                }
+                let labels = labels_of(m, &names);
+                let is_new = new_mail.contains(&m.provider_message_id);
+                // The class stored with the message is the record (REQ-PRV-41): it is
+                // hydrated, never classified again as a side effect of loading.
+                let stored = !is_new && fini_core::class::class_of(&labels).is_some();
+                // Attachment records (one `format=full` call) for inbox mail sync fetched
+                // this session: new mail and a first sync's inbox, never mail already
+                // held at launch.
+                if hook.is_some() && (is_new || (arrived.contains(&m.provider_message_id) && m.mailboxes.contains("INBOX"))) {
+                    synced.push(SyncedMessage { account: id.clone(), provider: l.provider.clone(), message: m.provider_message_id.clone(), raw: None, now_ms });
                 }
                 // Sync verified DKIM/DMARC when it fetched the message and
                 // stored the verdict; ingest reads it rather than looking up again.
                 let local = l.store.local_auth(id, &m.provider_message_id);
-                items.push(mail_item_verified(id, m, &names, raw.as_deref(), local));
-                l.seen.insert(m.provider_message_id.clone(), labels_of(m, &names));
+                items.push((is_new, stored, mail_item_verified(id, m, &names, raw.as_deref(), local)));
+                l.seen.insert(m.provider_message_id.clone(), labels);
             }
             {
                 let mut t = self.hub.triage.lock().unwrap();
                 let mut auth = self.hub.local_auth.lock().unwrap();
-                for it in &items {
+                for (_, _, it) in &items {
                     if let Some(a) = &it.local_auth {
                         auth.insert(it.item.message.id.clone(), a.clone());
                     }
                 }
                 drop(auth);
-                if first_load {
-                    // First connection: seed the Screener from history, classify
-                    // what is already in the inbox without screening it (REQ-TRI-17).
-                    // Every chunk of the first load goes this way, so old mail never
-                    // reaches the Screener just because it loaded in a later chunk.
-                    let history: Vec<_> = items.iter().map(|i| i.item.message.clone()).collect();
-                    let all: Vec<_> = items.into_iter().map(|i| i.item).collect();
-                    t.connect_account(id, &history, all, &l.own, now_ms);
-                } else {
-                    for it in items {
-                        let out = t.ingest(it.item, now_ms);
-                        posted.extend(out.notification);
+                // First connection in this process: seed the Screener from history
+                // (REQ-TRI-17). Every chunk of the first load does, so old mail never
+                // reaches the Screener just because it loaded in a later chunk.
+                let history: Vec<_> = if first_load { items.iter().map(|(_, _, i)| i.item.message.clone()).collect() } else { vec![] };
+                let mut existing = vec![];
+                let mut hydrate = vec![];
+                let mut new = vec![];
+                for (is_new, stored, it) in items {
+                    match (is_new, stored) {
+                        (true, _) => new.push(it.item),
+                        (false, true) => hydrate.push(it.item),
+                        (false, false) => existing.push(it.item),
                     }
+                }
+                // Mail already held, or loaded by a first sync or backfill: classified
+                // once without screening or notifying, and the class persists.
+                if first_load || !existing.is_empty() {
+                    t.connect_account(id, &history, existing, &l.own, now_ms);
+                }
+                for it in hydrate {
+                    t.hydrate(it);
+                }
+                for it in new {
+                    let out = t.ingest(it, now_ms);
+                    posted.extend(out.notification);
                 }
             }
             loaded += chunk.len();

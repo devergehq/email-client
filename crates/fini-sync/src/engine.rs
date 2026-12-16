@@ -9,11 +9,14 @@
 use crate::auth::{AccountAuth, Clock, ReauthError};
 use crate::backoff::Backoff;
 use crate::status::{banner_for, likely_testing_expiry, state_for_auth_failure, AccountStatus, Banner, SyncState};
-use crate::store::{FullSyncProgress, FullSyncReason, SyncStore};
+use crate::raw::RawCache;
+use crate::store::{FullSyncPhase, FullSyncProgress, FullSyncReason, SyncStore};
+use fini_gmail::pace::{with_priority, Priority};
 use fini_provider::model::{Change, LabelOp, MailboxShape, Memberships, MessageMeta, SendAsAlias};
 use fini_provider::{AccountId, Provider, ProviderError};
 use fini_mime::localauth::TxtSource;
 use std::collections::{HashMap, HashSet};
+use futures::StreamExt as _;
 use std::sync::Arc;
 
 /// A `TxtSource` the engine can hand to a blocking thread.
@@ -44,6 +47,18 @@ pub const FOCUSED_POLL_MS: u64 = 30_000;
 pub const UNFOCUSED_POLL_MS: u64 = 60_000;
 /// Send-as refresh interval (REQ-PRV-23).
 pub const SEND_AS_REFRESH_MS: u64 = 24 * 3600 * 1000;
+/// `messages.list` page size while a first sync lists the inbox and recent mail: small,
+/// so the first rows show after one page (REQ-PRV-42).
+pub const PRIORITY_PAGE: u32 = 50;
+/// Page size while a first sync backfills older mail.
+pub const BACKFILL_PAGE: u32 = 100;
+/// Page size of a resync after an expired cursor.
+pub const RESYNC_PAGE: u32 = 500;
+/// Messages a full sync fetches per cycle before it lets the app show them (it carries
+/// on at the next tick).
+pub const FETCH_PER_CYCLE: u32 = 50;
+/// Source fetches in flight at once (the pacer keeps the rate inside the budget).
+pub const SOURCE_CONCURRENCY: usize = 8;
 
 /// Gmail system label ids (they are also their names).
 const SYSTEM_LABELS: &[&str] =
@@ -71,6 +86,17 @@ pub struct AccountSync {
     backoff: Backoff,
     /// Pages a full sync processes per cycle (resumability is per page either way).
     pub pages_per_cycle: u32,
+    /// Messages a full sync fetches per cycle before it ends the cycle (it continues at
+    /// the next tick), so the app shows mail as it arrives.
+    pub fetch_per_cycle: u32,
+    /// Where fetched sources are kept, so each is fetched at most once (REQ-PRV-40).
+    raw: Option<Arc<dyn RawCache>>,
+    /// Messages that arrived through `history.list` since the last `take_new_mail`.
+    new_mail: Vec<String>,
+    /// Messages whose metadata this engine fetched since the last `take_arrivals`.
+    arrived: Vec<String>,
+    /// When `history.list` is next due while a first sync backfills.
+    next_poll_ms: u64,
     /// Local DKIM/DMARC re-verification at sync (REQ-SEC-14); `None` turns it off.
     local_auth: Option<SharedTxtSource>,
     rejected: Vec<RejectedOp>,
@@ -101,6 +127,11 @@ impl AccountSync {
             next_due_ms: 0,
             backoff: Backoff::new(1_000, 5 * 60_000, seed),
             pages_per_cycle: u32::MAX,
+            fetch_per_cycle: FETCH_PER_CYCLE,
+            raw: None,
+            new_mail: Vec::new(),
+            arrived: Vec::new(),
+            next_poll_ms: 0,
             local_auth: None,
             rejected: Vec::new(),
             poll_ms: UNFOCUSED_POLL_MS,
@@ -108,8 +139,28 @@ impl AccountSync {
         s.refresh_pending();
         if let Some(p) = s.store.full_sync(&s.account) {
             s.status.state = full_sync_state(&p);
+            s.status.first_sync = first_sync_progress(&p);
         }
         s
+    }
+
+    /// Keep every fetched source in `raw`, and read it from there before fetching
+    /// (REQ-PRV-40): the DKIM check, classification and the reader share one copy.
+    pub fn with_raw_cache(mut self, raw: Arc<dyn RawCache>) -> Self {
+        self.raw = Some(raw);
+        self
+    }
+
+    /// Messages that arrived as new mail (`history.list`) since the last call, oldest
+    /// first. Mail a full sync or a backfill loaded is never in it: it notifies no one.
+    pub fn take_new_mail(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.new_mail)
+    }
+
+    /// Messages this engine fetched from the provider since the last call (a first sync,
+    /// a backfill, a resync or new mail), as opposed to mail already held at launch.
+    pub fn take_arrivals(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.arrived)
     }
 
     /// Re-verify DKIM signatures and DMARC alignment of every newly synced message with
@@ -179,6 +230,7 @@ impl AccountSync {
     /// Makes the next `tick` run a cycle at once (Refresh, reconnect notification).
     pub fn poll_now(&mut self) {
         self.next_due_ms = 0;
+        self.next_poll_ms = 0;
     }
 
     fn refresh_pending(&mut self) {
@@ -254,7 +306,8 @@ impl AccountSync {
             Ok(()) => {
                 self.backoff.reset();
                 self.status.catching_up = false;
-                self.next_due_ms = now + self.poll_interval_ms();
+                // A full sync still going carries on at the next tick.
+                self.next_due_ms = if self.store.full_sync(&self.account).is_some() { now } else { now + self.poll_interval_ms() };
                 self.status.last_ok_ms = Some(now);
             }
             Err(e) => self.on_error(e, now),
@@ -264,6 +317,9 @@ impl AccountSync {
         // One line per cycle, so the log and the Sync Activity window show sync working,
         // not only failing (0.1.5 logged nothing while it worked).
         let full = self.store.full_sync(&self.account).map(|p| p.messages_fetched);
+        // Gmail calls and quota units in the last minute (REQ-PRV-39), for the log and
+        // the Sync Activity window.
+        let usage = self.provider.api_usage();
         tracing::info!(
             account = %self.account.as_str(),
             state = ?self.status.state,
@@ -271,6 +327,9 @@ impl AccountSync {
             pending = self.status.pending,
             set_aside = self.status.set_aside,
             full_sync_fetched = ?full,
+            first_sync = ?self.status.first_sync,
+            api_calls_min = usage.map(|u| u.calls),
+            api_units_min = usage.map(|u| u.units),
             next_in_s = self.next_due_ms.saturating_sub(now) / 1000,
             "sync: cycle"
         );
@@ -282,19 +341,47 @@ impl AccountSync {
             self.status.state = SyncState::Syncing;
         }
         self.flush_outbox().await?;
-        let in_full_sync = self.store.full_sync(&self.account).is_some();
-        if in_full_sync || self.store.cursor(&self.account).is_none() {
-            self.full_sync_step().await?;
-        } else {
-            self.incremental().await?;
+        let budget = self.fetch_per_cycle;
+        let backfilling = |p: &Option<FullSyncProgress>| p.as_ref().is_some_and(|p| p.reason == FullSyncReason::Initial && p.phase == FullSyncPhase::Backfill);
+        let mut fetched = 0;
+        let progress = self.store.full_sync(&self.account);
+        if !backfilling(&progress) {
+            match progress {
+                Some(_) => fetched = self.full_sync_step(budget).await?,
+                None if self.store.cursor(&self.account).is_none() => fetched = self.full_sync_step(budget).await?,
+                None => self.incremental().await?,
+            }
         }
+        // A first sync's backfill: new mail first (history.list, interactive), then one
+        // slice of old mail at backfill priority (REQ-PRV-42).
+        if backfilling(&self.store.full_sync(&self.account)) && fetched < budget {
+            // A first sync saved before phases existed resumes here with no cursor: take
+            // the one it started from, so new mail polls while it backfills.
+            if self.store.cursor(&self.account).is_none() {
+                if let Some(p) = self.store.full_sync(&self.account) {
+                    self.store.set_cursor(&self.account, Some(p.cursor_at_start));
+                }
+            }
+            let now = self.clock.now_ms();
+            if now >= self.next_poll_ms && self.store.cursor(&self.account).is_some() {
+                self.incremental().await?;
+                self.next_poll_ms = now + self.poll_interval_ms();
+            }
+            if backfilling(&self.store.full_sync(&self.account)) {
+                with_priority(Priority::Backfill, self.full_sync_step(budget - fetched)).await?;
+            }
+        }
+        self.status.first_sync = self.store.full_sync(&self.account).as_ref().and_then(first_sync_progress);
         let now = self.clock.now_ms();
         let (_, at) = self.store.send_as(&self.account);
         if at.is_none_or(|t| now.saturating_sub(t) >= SEND_AS_REFRESH_MS) {
             self.refresh_send_as().await?;
         }
-        if self.store.full_sync(&self.account).is_none() {
-            self.status.state = SyncState::Ok;
+        match self.store.full_sync(&self.account) {
+            None => self.status.state = SyncState::Ok,
+            // Backfilling: new mail is current; the progress line says the rest.
+            Some(p) if p.reason == FullSyncReason::Initial && p.phase == FullSyncPhase::Backfill => self.status.state = SyncState::Ok,
+            Some(_) => {}
         }
         Ok(())
     }
@@ -411,21 +498,59 @@ impl AccountSync {
         Ok(())
     }
 
-    /// REQ-SEC-14: verify the messages just synced (those with no stored result yet).
-    /// The raw source is fetched for verification only and not kept here (the raw-source
-    /// cache is the reader's). A fetch failure leaves the message unverified; the next sync
-    /// that touches it tries again.
-    async fn verify_new(&mut self, ids: &[String]) {
-        let Some(dns) = self.local_auth.clone() else { return };
-        for id in ids {
-            if self.store.local_auth(&self.account, id).is_some() {
-                continue;
+    /// REQ-SEC-14 and REQ-PRV-40: fetch the source of each inbox message just synced,
+    /// once, keep it in the raw cache, and verify DKIM/DMARC from it. Mail outside the
+    /// inbox is not fetched here (its list row needs metadata only); its source comes when
+    /// it is opened. A source already cached is read, not fetched; a message already
+    /// verified is not verified again. A failed fetch leaves the message unverified;
+    /// classification and the reader fetch it when they need it.
+    async fn fetch_sources(&mut self, metas: &[MessageMeta]) {
+        if self.local_auth.is_none() && self.raw.is_none() {
+            return;
+        }
+        let dns = self.local_auth.clone();
+        let mut work: Vec<(String, bool, Option<Vec<u8>>)> = vec![];
+        for m in metas.iter().filter(|m| m.mailboxes.contains("INBOX")) {
+            let id = &m.provider_message_id;
+            let verify = dns.is_some() && self.store.local_auth(&self.account, id).is_none();
+            let cached = self.raw.as_ref().and_then(|c| c.get(&self.account, id));
+            let want_cache = self.raw.is_some() && cached.is_none();
+            if verify || want_cache {
+                work.push((id.clone(), verify, cached));
             }
-            let Ok(raw) = self.provider.get_raw(id).await else { continue };
-            let dns = dns.clone();
-            let verified = tokio::task::spawn_blocking(move || fini_mime::localauth::verify_at_sync(&raw, &*dns)).await;
-            if let Ok(result) = verified {
-                self.store.set_local_auth(&self.account, id, &result);
+        }
+        if work.is_empty() {
+            return;
+        }
+        let provider = self.provider.clone();
+        let fetched: Vec<(String, bool, Option<Vec<u8>>)> = futures::stream::iter(work)
+            .map(|(id, verify, cached)| {
+                let p = provider.clone();
+                async move {
+                    match cached {
+                        Some(r) => (id, verify, Some(r)),
+                        None => {
+                            let r = p.get_raw(&id).await.ok();
+                            (id, verify, r)
+                        }
+                    }
+                }
+            })
+            .buffered(SOURCE_CONCURRENCY)
+            .collect()
+            .await;
+        for (id, verify, raw) in fetched {
+            let Some(raw) = raw else { continue };
+            if let Some(c) = &self.raw {
+                if !c.contains(&self.account, &id) {
+                    c.put(&self.account, &id, &raw);
+                }
+            }
+            if let (true, Some(dns)) = (verify, dns.clone()) {
+                let verified = tokio::task::spawn_blocking(move || fini_mime::localauth::verify_at_sync(&raw, &*dns)).await;
+                if let Ok(result) = verified {
+                    self.store.set_local_auth(&self.account, &id, &result);
+                }
             }
         }
     }
@@ -464,9 +589,10 @@ impl AccountSync {
         Ok(())
     }
 
-    /// One step of a full sync: up to `pages_per_cycle` pages, saving progress after each.
-    /// Messages already cached are not downloaded again.
-    async fn full_sync_step(&mut self) -> Result<(), ProviderError> {
+    /// One step of a full sync: up to `pages_per_cycle` pages, and no more pages once
+    /// `fetch_per_cycle` messages were fetched, saving progress after each. Messages
+    /// already cached are not downloaded again (REQ-PRV-42).
+    async fn full_sync_step(&mut self, budget: u32) -> Result<u32, ProviderError> {
         let mut progress = match self.store.full_sync(&self.account) {
             Some(p) => p,
             None => {
@@ -480,36 +606,95 @@ impl AccountSync {
         };
         self.status.state = full_sync_state(&progress);
         let mut pages = 0;
+        let mut fetched = 0u32;
         loop {
-            let page = self.provider.list_messages(progress.next_page_token.as_deref()).await?;
+            let initial = progress.reason == FullSyncReason::Initial;
+            let size = match (initial, progress.phase) {
+                (false, _) => RESYNC_PAGE,
+                (true, FullSyncPhase::Backfill) => BACKFILL_PAGE,
+                (true, _) => PRIORITY_PAGE,
+            };
+            let query = if initial { progress.phase.query() } else { None };
+            let page = self.provider.list_messages_matching(query, progress.next_page_token.as_deref(), size).await?;
             // After an expired cursor, cached messages may have changed labels in the gap:
             // refetch their metadata (never bodies). An initial sync fetches only new ones.
-            let refetch_cached = progress.reason == FullSyncReason::CursorExpired;
+            let refetch_cached = !initial;
+            let mut uncached: HashSet<String> = HashSet::new();
             let missing: Vec<String> = page
                 .items
                 .iter()
                 .map(|r| r.provider_message_id.clone())
-                .filter(|id| refetch_cached || self.store.message(&self.account, id).is_none())
+                .filter(|id| {
+                    let held = self.store.message(&self.account, id).is_some();
+                    if !held {
+                        uncached.insert(id.clone());
+                    }
+                    refetch_cached || !held
+                })
                 .collect();
             if !missing.is_empty() {
-                for meta in self.provider.get_messages(&missing).await? {
-                    self.store.put_message(&self.account, meta);
+                let metas = self.provider.get_messages(&missing).await?;
+                // New mail found by a full sync rather than history.list: mail a resync
+                // finds for the first time arrived in the gap, and mail dated after a first
+                // sync began arrived during it. Either is screened and may notify.
+                for m in &metas {
+                    let id = &m.provider_message_id;
+                    let gap = !initial && uncached.contains(id);
+                    let during = initial && progress.started_ms.is_some_and(|t| m.internal_date_ms >= 0 && m.internal_date_ms as u64 >= t);
+                    if gap || during {
+                        self.new_mail.push(id.clone());
+                    }
                 }
-                self.verify_new(&missing).await;
+                for meta in &metas {
+                    self.store.put_message(&self.account, meta.clone());
+                }
+                self.arrived.extend(metas.iter().map(|m| m.provider_message_id.clone()));
+                // A backfill loads metadata only: no source, no verification.
+                if !(initial && progress.phase == FullSyncPhase::Backfill) {
+                    self.fetch_sources(&metas).await;
+                }
             }
             progress.pages_done += 1;
             progress.messages_fetched += missing.len() as u32;
             progress.next_page_token = page.next_page_token.clone();
             pages += 1;
+            fetched += missing.len() as u32;
             if page.next_page_token.is_none() {
-                self.store.set_cursor(&self.account, Some(progress.cursor_at_start.clone()));
-                self.store.set_full_sync(&self.account, None);
-                return Ok(());
+                match (initial, progress.phase) {
+                    (true, FullSyncPhase::Inbox) => progress.phase = FullSyncPhase::Recent,
+                    (true, FullSyncPhase::Recent) => {
+                        // The inbox and recent mail are in: from here new mail arrives
+                        // through history.list while older mail backfills.
+                        progress.phase = FullSyncPhase::Backfill;
+                        self.store.set_cursor(&self.account, Some(progress.cursor_at_start.clone()));
+                        self.store.set_full_sync(&self.account, Some(progress.clone()));
+                        self.status.state = SyncState::Ok;
+                        self.status.first_sync = first_sync_progress(&progress);
+                        tracing::info!(account = %self.account.as_str(), fetched = progress.messages_fetched, "sync: inbox and recent mail loaded; backfilling");
+                        return Ok(fetched);
+                    }
+                    (true, FullSyncPhase::Backfill) => {
+                        // The cursor already moves with history.list; a first sync saved
+                        // before phases existed has none yet.
+                        if self.store.cursor(&self.account).is_none() {
+                            self.store.set_cursor(&self.account, Some(progress.cursor_at_start.clone()));
+                        }
+                        self.store.set_full_sync(&self.account, None);
+                        tracing::info!(account = %self.account.as_str(), fetched = progress.messages_fetched, "sync: backfill complete");
+                        return Ok(fetched);
+                    }
+                    (false, _) => {
+                        self.store.set_cursor(&self.account, Some(progress.cursor_at_start.clone()));
+                        self.store.set_full_sync(&self.account, None);
+                        return Ok(fetched);
+                    }
+                }
             }
             self.store.set_full_sync(&self.account, Some(progress.clone()));
             self.status.state = full_sync_state(&progress);
-            if pages >= self.pages_per_cycle {
-                return Ok(());
+            self.status.first_sync = first_sync_progress(&progress);
+            if pages >= self.pages_per_cycle || fetched >= budget {
+                return Ok(fetched);
             }
         }
     }
@@ -517,7 +702,10 @@ impl AccountSync {
     async fn begin_full_sync(&mut self, reason: FullSyncReason) -> Result<FullSyncProgress, ProviderError> {
         self.refresh_labels().await?;
         let cursor_at_start = self.provider.current_cursor().await?;
-        let p = FullSyncProgress { reason, cursor_at_start, next_page_token: None, pages_done: 0, messages_fetched: 0 };
+        let total = self.provider.message_total().await.unwrap_or(None);
+        let phase = if reason == FullSyncReason::Initial { FullSyncPhase::Inbox } else { FullSyncPhase::Backfill };
+        let started_ms = Some(self.clock.now_ms());
+        let p = FullSyncProgress { reason, cursor_at_start, next_page_token: None, pages_done: 0, messages_fetched: 0, phase, total, started_ms };
         self.store.set_full_sync(&self.account, Some(p.clone()));
         Ok(p)
     }
@@ -527,7 +715,7 @@ impl AccountSync {
         let cs = match self.provider.changes_since(&cursor).await {
             Err(ProviderError::CursorExpired) => {
                 self.begin_full_sync(FullSyncReason::CursorExpired).await?;
-                return self.full_sync_step().await;
+                return self.full_sync_step(self.fetch_per_cycle).await.map(|_| ());
             }
             other => other?,
         };
@@ -566,10 +754,13 @@ impl AccountSync {
             }
         }
         if !to_fetch.is_empty() {
-            for meta in self.provider.get_messages(&to_fetch).await? {
-                self.store.put_message(&self.account, meta);
+            let metas = self.provider.get_messages(&to_fetch).await?;
+            for meta in &metas {
+                self.store.put_message(&self.account, meta.clone());
             }
-            self.verify_new(&to_fetch).await;
+            self.fetch_sources(&metas).await;
+            self.arrived.extend(metas.iter().map(|m| m.provider_message_id.clone()));
+            self.new_mail.extend(metas.into_iter().map(|m| m.provider_message_id));
         }
         let known = self.store.label_names(&self.account);
         if label_ids.iter().any(|l| !known.contains_key(l) && !SYSTEM_LABELS.contains(&l.as_str())) {
@@ -607,6 +798,14 @@ impl AccountSync {
             Err(ReauthError::NotCompleted(_)) => ReauthOutcome::Failed(self.status.state.clone()),
         }
     }
+}
+
+/// A first sync's progress: messages loaded of the mailbox's total (10 "First sync").
+fn first_sync_progress(p: &FullSyncProgress) -> Option<(u32, u32)> {
+    (p.reason == FullSyncReason::Initial).then(|| {
+        let total = p.total.map(|t| t.min(u32::MAX as u64) as u32).unwrap_or(p.messages_fetched);
+        (p.messages_fetched, total.max(p.messages_fetched))
+    })
 }
 
 fn full_sync_state(p: &FullSyncProgress) -> SyncState {

@@ -52,7 +52,7 @@ async fn harness_with(mock: Arc<MockGmail>, id: &str, clock: Arc<ManualClock>) -
     secrets.put(&fini_gmail::onboarding::refresh_token_key(&account), &SecretValue::from(rt.as_str())).unwrap();
     let store = Arc::new(MemorySyncStore::new());
     let browser = Arc::new(Browser::default());
-    let (sync, creds) = gmail_account(GmailAccountConfig {
+    let (mut sync, creds) = gmail_account(GmailAccountConfig {
         account,
         display_name: format!("{id}@example.com"),
         address: format!("{id}@example.com"),
@@ -65,6 +65,9 @@ async fn harness_with(mock: Arc<MockGmail>, id: &str, clock: Arc<ManualClock>) -
     });
     // The refresh token was issued 30 days ago unless a test says otherwise.
     creds.set_grant_info(fini_gmail::GrantInfo { refresh_issued_at: (T0 - 30 * DAY) / 1000, refresh_token_expires_in: None });
+    // These tests sync a whole (small) mailbox per tick; the per-cycle limit that lets
+    // the app show rows as they load has tests of its own (gmail_efficiency.rs).
+    sync.fetch_per_cycle = u32::MAX;
     H { mock, clock, store, browser, creds, sync }
 }
 
@@ -190,6 +193,7 @@ async fn prv_13_history_404_runs_resumable_full_resync_with_triage_working() {
     assert!(!sync.inbox().iter().any(|m| m.provider_message_id == "18c1a0000000a001"));
     mock.clear_requests();
     sync.pages_per_cycle = u32::MAX;
+    sync.fetch_per_cycle = u32::MAX;
     sync.tick().await;
     let lists: Vec<_> = mock.requests().into_iter().filter(|r| r.method == "GET" && r.path.ends_with("/messages")).collect();
     assert!(lists[0].query.contains("pageToken=1000"), "resumed at page 3: {}", lists[0].query);
@@ -414,8 +418,8 @@ async fn prv_11_each_state_has_distinct_icon_tooltip_and_named_accessibility_lab
     h.mock.expire_history();
     h.sync.pages_per_cycle = 0; // stop after the first page
     h.mock.add_synthetic(600, "example.org");
-    h.run(31).await;
-    assert_eq!(h.sync.status().state.id(), "full_resync");
+    // The resync carries on at every tick (REQ-PRV-42), so catch it mid-way.
+    h.until(31, |h| h.sync.status().state.id() == "full_resync").await;
 }
 
 // ---------------- REQ-PRV-22 ----------------

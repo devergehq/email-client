@@ -22,16 +22,50 @@ pub enum FullSyncReason {
     CursorExpired,
 }
 
+/// Which part of the mailbox a full sync is listing (REQ-PRV-42). A first sync lists the
+/// inbox, then the last 90 days, at interactive priority and fetching sources for inbox
+/// mail; then everything else at backfill priority, metadata only, while new mail keeps
+/// arriving through `history.list`. A resync after an expired cursor lists everything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FullSyncPhase {
+    Inbox,
+    Recent,
+    /// All mail. Progress saved before phases existed resumes here.
+    #[default]
+    Backfill,
+}
+
+impl FullSyncPhase {
+    /// The provider search the phase lists by (`None`: all mail).
+    pub fn query(self) -> Option<&'static str> {
+        match self {
+            FullSyncPhase::Inbox => Some("in:inbox"),
+            FullSyncPhase::Recent => Some("newer_than:90d"),
+            FullSyncPhase::Backfill => None,
+        }
+    }
+}
+
 /// Resumable full-sync progress, saved after every completed page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FullSyncProgress {
     pub reason: FullSyncReason,
-    /// The cursor taken before the first page; it becomes the stored cursor at the end.
+    /// The cursor taken before the first page; it becomes the stored cursor once the
+    /// priority phases are done (or at the end of a resync).
     pub cursor_at_start: SyncCursor,
-    /// `None` before the first page.
+    /// `None` before the first page of the current phase.
     pub next_page_token: Option<String>,
     pub pages_done: u32,
     pub messages_fetched: u32,
+    #[serde(default)]
+    pub phase: FullSyncPhase,
+    /// Messages in the mailbox when the sync began, if the provider said.
+    #[serde(default)]
+    pub total: Option<u64>,
+    /// When the sync began (ms since the epoch): mail dated later arrived during it and
+    /// is new mail, not history.
+    #[serde(default)]
+    pub started_ms: Option<u64>,
 }
 
 /// One queued label operation (REQ-PLT-16). Label operations are idempotent, so a replay

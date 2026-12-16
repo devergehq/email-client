@@ -61,6 +61,7 @@ fn win_24_account_block_rows() {
         last_ok_ms: Some((T - 95_000) as u64),
         next_due_ms: Some((T + 25_000) as u64),
         set_aside: 40,
+        first_sync: None,
     };
     let b = account_block(&AccountId::new("google-1"), "Deverge", &s, T, TZ);
     assert_eq!(b.state, "Catching up");
@@ -79,6 +80,16 @@ fn win_24_account_block_rows() {
     assert_eq!(fresh.rows.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(), ["not yet", "—", "empty", "none"]);
     let reauth = account_block(&AccountId::new("g"), "G", &st(SyncState::NeedsReauth { testing_hint: false }), T, TZ);
     assert_eq!(reauth.rows[1].1, "waits for you");
+}
+
+/// A first sync in progress shows how far it has got, of the mailbox's total (REQ-PRV-42).
+#[test]
+fn win_24_prv_42_first_sync_row() {
+    let s = AccountStatus { first_sync: Some((1_240, 8_000)), ..Default::default() };
+    let b = account_block(&AccountId::new("google-1"), "Deverge", &s, T, TZ);
+    assert!(b.rows.iter().any(|(k, v)| *k == "First sync" && v == "1,240 of 8,000"), "{:?}", b.rows);
+    let done = account_block(&AccountId::new("google-1"), "Deverge", &AccountStatus::default(), T, TZ);
+    assert!(!done.rows.iter().any(|(k, _)| *k == "First sync"));
 }
 
 #[test]

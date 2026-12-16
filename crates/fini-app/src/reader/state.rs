@@ -397,6 +397,7 @@ impl ReaderState {
         let messages = if messages.is_empty() { sh.borrow().remote.threads.get(&thread).cloned().unwrap_or_default() } else { messages };
         let unread: Vec<bool> = messages.iter().map(|m| m.is_unread()).collect();
         let plan = layout(&unread);
+        let mut missing = vec![];
         {
             let s = sh.borrow();
             for (m, st) in messages.iter().zip(&plan.cards) {
@@ -404,7 +405,12 @@ impl ReaderState {
                     .source
                     .raw_for(&m.account_id, &m.id)
                     .or_else(|| s.remote.raw.get(&(m.account_id.clone(), m.id.clone())).cloned())
-                    .unwrap_or_else(|| synthesise(m));
+                    .unwrap_or_else(|| {
+                        // Not stored yet (backfilled mail keeps metadata only): show the
+                        // snippet and ask for the source (REQ-PRV-40).
+                        missing.push((m.account_id.clone(), m.id.clone()));
+                        synthesise(m)
+                    });
                 let parsed = ParsedMessage::parse(&raw);
                 let mismatch = fini_mime::metadata::reply_to_mismatch(&parsed.headers);
                 self.cards.push(Card {
@@ -422,6 +428,14 @@ impl ReaderState {
                     bitmap: None,
                     text: None,
                 });
+            }
+        }
+        {
+            let mut s = sh.borrow_mut();
+            for k in missing {
+                if s.remote.asked.insert(k.clone()) {
+                    s.remote.wanted.push(k);
+                }
             }
         }
         self.focus = plan.focus;

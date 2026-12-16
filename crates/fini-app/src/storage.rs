@@ -53,9 +53,13 @@ impl Storage {
         Arc::new(move |m: SyncedMessage| {
             let (raw, cache) = (raw.clone(), cache.clone());
             Box::pin(async move {
+                // Sync already sealed the source into the raw cache when it fetched it
+                // (REQ-PRV-40); this writes only what a caller hands over.
                 if let Some(bytes) = &m.raw {
-                    if let Err(e) = raw.put(&m.message, bytes) {
-                        eprintln!("fini: raw cache: {e}");
+                    if !matches!(raw.get(&m.message), Ok(Some(_))) {
+                        if let Err(e) = raw.put(&m.message, bytes) {
+                            eprintln!("fini: raw cache: {e}");
+                        }
                     }
                 }
                 let src = ProviderSource::new(m.account.clone(), m.provider.clone());
@@ -79,6 +83,8 @@ impl Storage {
     pub fn install(&self, hub: Option<&Arc<Hub>>) {
         if let Some(h) = hub {
             *h.sync_hook.lock().unwrap() = Some(self.sync_hook());
+            // Sync, classification and the reader share the sealed cache (REQ-PRV-40).
+            h.raw.install(Arc::new(SealedRaw(self.raw.clone())));
         }
         let src = StoreBodySource { raw: self.raw.clone(), store: self.store.clone(), hub: hub.cloned() };
         crate::reader::configure(|r| r.source = Box::new(src));
@@ -103,6 +109,22 @@ pub fn uninstall() {
 /// `~/Downloads`.
 pub fn downloads_dir() -> PathBuf {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_else(std::env::temp_dir)
+}
+
+/// The encrypted raw-source cache as sync's [`fini_sync::RawCache`]. Sealed per message
+/// id (provider ids do not repeat within the store's accounts in practice; the reader
+/// reads it the same way).
+struct SealedRaw(Arc<RawSourceCache>);
+
+impl fini_sync::RawCache for SealedRaw {
+    fn get(&self, _account: &fini_provider::AccountId, id: &str) -> Option<Vec<u8>> {
+        self.0.get(id).ok().flatten()
+    }
+    fn put(&self, _account: &fini_provider::AccountId, id: &str, raw: &[u8]) {
+        if let Err(e) = self.0.put(id, raw) {
+            tracing::warn!(error = %e, "raw cache: write failed");
+        }
+    }
 }
 
 struct SharedDesktop(Arc<dyn crate::attachments::desktop::Desktop>);

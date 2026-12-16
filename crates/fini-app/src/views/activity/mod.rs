@@ -200,6 +200,10 @@ pub fn account_block(id: &AccountId, name: &str, s: &AccountStatus, now_ms: i64,
             (_, None) => "—".into(),
         }),
     ];
+    // The bounded first sync's progress, of the mailbox's total (10 "First sync", REQ-PRV-42).
+    if let Some((done, total)) = s.first_sync {
+        rows.push(("First sync", format!("{} of {}", thousands(done as u64), thousands(total as u64))));
+    }
     if let SyncState::FullResync { pages_done, messages_fetched } = s.state {
         rows.push(("Full sync", format!("{} messages fetched, {} pages", thousands(messages_fetched as u64), pages_done)));
     }

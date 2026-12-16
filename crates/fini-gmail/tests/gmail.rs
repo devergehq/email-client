@@ -552,6 +552,29 @@ async fn tri_14_legacy_flat_labels_are_renamed_in_place_on_first_sync() {
     assert_eq!(mock.requests().iter().filter(|r| r.method == "POST").count(), 0);
 }
 
+/// The labels cache fills only once the legacy labels are renamed (REQ-PRV-43,
+/// REQ-TRI-14): the first call after launch is `ensure_label` itself, and every later
+/// lookup comes from the cache, by the new names and the old ids, with no listing.
+#[tokio::test]
+async fn prv_43_tri_14_label_cache_holds_the_renamed_labels() {
+    let mock = MockGmail::start().await;
+    let msg = mock.with(|s| s.messages.keys().next().cloned()).unwrap();
+    let important = seed_label(&mock, "fini/class/important", &msg);
+    let done = seed_label(&mock, "fini/done", &msg);
+    let (p, _) = provider(&mock).await;
+    // No list_mailboxes first: ensure_label's own lookup runs the migration.
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    assert!(mock.with(|s| s.labels.iter().all(|l| !l.name.starts_with("fini/"))), "migrated");
+    mock.clear_requests();
+    assert_eq!(p.ensure_label("Fini/Done").await.unwrap(), done);
+    assert_eq!(p.ensure_label("Fini/Important").await.unwrap(), important);
+    // The old name is canonicalised to the new one and found in the cache.
+    assert_eq!(p.ensure_label("fini/class/important").await.unwrap(), important);
+    let reqs = mock.requests();
+    assert_eq!(reqs.iter().filter(|r| r.path.ends_with("/labels") && r.method == "GET").count(), 0, "served from the cache: {reqs:?}");
+    assert_eq!(reqs.iter().filter(|r| r.method == "POST" || r.method == "PATCH").count(), 0, "nothing created or renamed again");
+}
+
 /// Gmail names are case-insensitive: while an old `fini/done` is still there (its rename
 /// refused), asking for `Fini/Done` reuses it instead of creating a conflicting label.
 #[tokio::test]
