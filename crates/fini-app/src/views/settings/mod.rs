@@ -1412,7 +1412,7 @@ impl SettingsView {
                 .child(ctl)
         };
         let mut col = div().flex().flex_col();
-        col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.name, "Description", cx)));
+        col = col.child(line("Description", self.text_field(t, EditTarget::AccountName(id.clone()), &a.shown_name(), "Description", cx)));
         col = col.child(line("Short label", self.text_field(t, EditTarget::AccountLabel(id.clone()), &a.label, "Short label", cx)));
         let mut sw = div().id("swatches").role(Role::RadioGroup).aria_label("Colour").flex().flex_row().gap(px(SPACING[1]));
         for (n, ac) in ACCOUNT_COLORS.iter().enumerate() {

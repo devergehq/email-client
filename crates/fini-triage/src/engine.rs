@@ -393,6 +393,24 @@ impl Triage {
         self.inbox.meta(&MessageKey { account: k.account.clone(), message: latest.id.clone() }).map(|m| m.sender_key.clone())
     }
 
+    /// The reader opened these threads (REQ-RDR-29, D127): remove `UNREAD`
+    /// locally and queue it for the provider like any triage change, but
+    /// push no undo entry and show no toast, so `Cmd-Z` after Done still
+    /// undoes the Done. Returns whether anything changed; a thread already
+    /// read queues nothing.
+    pub fn mark_read_quietly(&mut self, keys: &[ThreadKey]) -> bool {
+        let (deltas, thread_of) = self.plan_threads(&TriageAction::MarkRead, keys);
+        if deltas.is_empty() {
+            return false;
+        }
+        for (a, d) in &deltas {
+            self.inbox.apply_delta(a, d);
+        }
+        let provider: Vec<(AccountId, LabelDelta)> = deltas.iter().map(|(a, d)| (a.clone(), provider_delta(d, self.local_only(a)))).collect();
+        self.queue.enqueue(&TriageAction::MarkRead.toast_name(), deltas, provider, thread_of);
+        true
+    }
+
     /// Mark read / unread (REQ-TRI-46): an unread thread becomes read on
     /// every message; a read thread gets `UNREAD` on its latest message.
     pub fn toggle_read(&mut self, k: &ThreadKey, now_ms: i64) -> Toast {

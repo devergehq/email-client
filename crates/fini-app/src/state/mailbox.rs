@@ -47,6 +47,11 @@ impl AccountEntry {
     pub fn id(&self) -> &AccountId {
         &self.account.id
     }
+    /// The account's full label, as the sidebar and the reader's account chip
+    /// show it ("Deverge", "Personal"); the short label is for tight places (D158).
+    pub fn name(&self) -> String {
+        crate::settings::accounts::account_name(&self.account.display_name, &self.account.email)
+    }
     pub fn needs_reauth(&self) -> bool {
         self.health == Health::AuthExpired
     }
@@ -238,6 +243,14 @@ impl Provider for RecordingProvider {
     }
 }
 
+/// A chip over the reader's subject ([`Mailbox::reader_chips`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReaderChip {
+    Account { name: String, email: String, color: usize },
+    Important,
+    Starred { by: Option<String> },
+}
+
 /// One agent as the sidebar's Agents card shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentPresence {
@@ -286,6 +299,10 @@ pub struct Mailbox {
     /// Possibly-critical items in Screener and Other (REQ-TRI-39).
     pub possibly_critical: BTreeSet<ThreadId>,
     pub provider: RecordingProvider,
+    /// Changes the provider refused and Fini reverted ("Couldn't apply Mark
+    /// as Read to 1 thread: the server refused it (403)"), newest last,
+    /// mirrored from triage and shown as a banner until clicked (REQ-TRI-24).
+    pub notices: Vec<String>,
     /// Account order and colours (REQ-PRV-26/27); `accounts` follows its order.
     pub registry: AccountRegistry,
     index: HashMap<ThreadId, usize>,
@@ -390,6 +407,25 @@ impl Mailbox {
     /// Gmail's own Important label (the reader's "Important" chip, D134).
     pub fn is_important(&self, id: &ThreadId) -> bool {
         self.has(id, &Label::Important)
+    }
+    /// The chips over the reader's subject, in order (the "Message Header"
+    /// frame, D134): the account by name with its address as the tooltip
+    /// (D158); Important when Fini classes the thread Important, the class
+    /// that splits Important from Other, never Gmail's IMPORTANT marker, which
+    /// Gmail sets on most mail; Starred, or "Starred by Bob".
+    pub fn reader_chips(&self, id: &ThreadId) -> Vec<ReaderChip> {
+        let Some(t) = self.thread(id) else { return vec![] };
+        let mut out = vec![];
+        if let Some(a) = self.account(&t.account_id) {
+            out.push(ReaderChip::Account { name: a.name(), email: a.account.email.clone(), color: a.color });
+        }
+        if self.display_class(id) == MailClass::Important {
+            out.push(ReaderChip::Important);
+        }
+        if self.is_starred(id) {
+            out.push(ReaderChip::Starred { by: self.starred_by.get(id).cloned() });
+        }
+        out
     }
     pub fn is_starred(&self, id: &ThreadId) -> bool {
         self.has(id, &Label::Starred)

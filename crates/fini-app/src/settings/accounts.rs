@@ -40,6 +40,34 @@ pub fn default_label(address: &str) -> String {
     domain.chars().filter(|c| c.is_ascii_alphanumeric()).take(3).collect::<String>().to_ascii_uppercase()
 }
 
+/// The default account name, the full label the sidebar and the reader's
+/// account chip show (D158): `Personal` for consumer webmail, otherwise the
+/// domain's first part with a capital (`deverge.com.au` → `Deverge`).
+pub fn default_name(address: &str) -> String {
+    let domain = fini_core::account::domain_of(address).to_ascii_lowercase();
+    if fini_core::account::CONSUMER_WEBMAIL_DOMAINS.contains(&domain.as_str()) {
+        return "Personal".into();
+    }
+    let stem = domain.split('.').next().unwrap_or("");
+    let mut c = stem.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => address.to_string(),
+    }
+}
+
+/// The name an account is shown by (D158): its Description, unless that is
+/// empty or an address (what onboarding stored before D158), then
+/// [`default_name`].
+pub fn account_name(name: &str, address: &str) -> String {
+    let n = name.trim();
+    if n.is_empty() || n.contains('@') {
+        default_name(address)
+    } else {
+        n.to_string()
+    }
+}
+
 /// The 2–4 character rule for the short label.
 pub fn valid_label(l: &str) -> bool {
     (2..=4).contains(&l.chars().count())
@@ -52,6 +80,15 @@ impl AccountSettings {
 
     pub fn kind(&self) -> ProviderKind {
         kind_parse(&self.kind)
+    }
+
+    /// The name the account is shown by (D158). A Description that is only
+    /// the sender's own display name ("Patrick D'Orival"), as onboarding filled
+    /// it in before D158, is not an account name: the default stands in.
+    pub fn shown_name(&self) -> String {
+        let n = self.name.trim();
+        let sender = !n.is_empty() && self.send_as.iter().chain(&self.aliases).any(|a| a.name.trim() == n);
+        account_name(if sender { "" } else { n }, &self.address)
     }
 
     pub fn account_id(&self) -> AccountId {
@@ -256,7 +293,7 @@ impl Settings {
     pub fn core_account(&self, id: &str) -> Option<fini_core::Account> {
         let a = self.account(id)?;
         let mut acc = fini_core::Account::new(a.account_id(), a.address.clone(), a.kind(), a.ownership());
-        acc.display_name = a.name.clone();
+        acc.display_name = a.shown_name();
         acc.screener_on = self.screener_on(id);
         Some(acc)
     }
