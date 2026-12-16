@@ -862,7 +862,18 @@ impl ComposeArea {
                     return false;
                 }
                 // Tab order: From, To, Cc, Bcc, Subject, the body (and round).
+                // A hidden, empty Cc or Bcc is skipped, as it is drawn (D163).
                 const ORDER: [&str; 6] = ["from", "to", "cc", "bcc", "subject", "body"];
+                let shown = |f: &str| {
+                    let Some(id) = self.active.get() else { return true };
+                    let e = eng.borrow();
+                    let Some(c) = e.get(id) else { return true };
+                    match f {
+                        "cc" => c.show_cc || !c.cc.trim().is_empty(),
+                        "bcc" => c.show_bcc || !c.bcc.trim().is_empty(),
+                        _ => true,
+                    }
+                };
                 let target = match arg {
                     Some("commit") => {
                         self.commit_pending(w, &eng);
@@ -877,9 +888,14 @@ impl ComposeArea {
                             Some("quote") | None => "body",
                             Some(f) => f,
                         };
-                        let i = ORDER.iter().position(|f| *f == cur).unwrap_or(5);
+                        let mut i = ORDER.iter().position(|f| *f == cur).unwrap_or(5);
                         let n = ORDER.len();
-                        ORDER[if d == "next" { (i + 1) % n } else { (i + n - 1) % n }]
+                        loop {
+                            i = if d == "next" { (i + 1) % n } else { (i + n - 1) % n };
+                            if shown(ORDER[i]) {
+                                break ORDER[i];
+                            }
+                        }
                     }
                     Some(f) if ORDER.contains(&f) => f,
                     _ => "to",

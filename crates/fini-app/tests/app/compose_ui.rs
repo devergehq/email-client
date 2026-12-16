@@ -177,8 +177,22 @@ fn ui_tab_and_shift_tab_cycle_every_field() {
         assert_eq!(focused(&v, &mut c), Some("to"), "a new message starts in To");
         keys(&mut c, "shift-tab");
         assert_eq!(focused(&v, &mut c), Some("from"));
-        let order = ["to", "cc", "bcc", "subject", "body"];
-        for want in order {
+        // Hidden, empty Cc and Bcc are skipped (D163); shown ones join the order.
+        for want in ["to", "subject", "body", "from"] {
+            keys(&mut c, "tab");
+            assert_eq!(focused(&v, &mut c), Some(want), "Tab with Cc and Bcc hidden should reach {want}");
+        }
+        assert!(!drawn(&mut c, "compose-cc") && !drawn(&mut c, "compose-bcc"), "Tab past hidden fields leaves them hidden");
+        keys(&mut c, "cmd-shift-c");
+        type_text(&mut c, "cc@example.com");
+        keys(&mut c, "cmd-shift-b");
+        type_text(&mut c, "bcc@example.com");
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("cc"));
+        keys(&mut c, "shift-tab");
+        keys(&mut c, "shift-tab");
+        assert_eq!(focused(&v, &mut c), Some("from"));
+        for want in ["to", "cc", "bcc", "subject", "body"] {
             keys(&mut c, "tab");
             assert_eq!(focused(&v, &mut c), Some(want), "Tab should reach {want}");
         }
@@ -186,6 +200,22 @@ fn ui_tab_and_shift_tab_cycle_every_field() {
             keys(&mut c, "shift-tab");
             assert_eq!(focused(&v, &mut c), Some(want), "Shift-Tab should reach {want}");
         }
+    });
+}
+
+/// Found by the real-app run (PR #51): a click on the Cc row showed Cc, and
+/// Tab then stopped in Bcc, still drawn as an "add Bcc" hint.
+#[test]
+fn ui_cc_row_click_then_tab_skips_hidden_bcc() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        click(&mut c, "compose-cc-hint");
+        assert_eq!(focused(&v, &mut c), Some("cc"));
+        type_text(&mut c, "cc@example.com");
+        keys(&mut c, "tab");
+        assert_eq!(focused(&v, &mut c), Some("subject"), "Tab from Cc skips the hidden Bcc");
+        assert!(!drawn(&mut c, "compose-bcc"), "Bcc stays hidden");
     });
 }
 
@@ -244,7 +274,7 @@ fn ui_recipients_become_tokens_only_on_commit() {
         type_text(&mut c, "sam@deverge.example");
         keys(&mut c, "tab");
         assert!(drawn(&mut c, "compose-to-token-1"), "Tab commits");
-        assert_eq!(focused(&v, &mut c), Some("cc"));
+        assert_eq!(focused(&v, &mut c), Some("subject"), "Tab skips the hidden Cc and Bcc");
         // Blur (a click elsewhere) commits.
         keys(&mut c, "shift-tab");
         type_text(&mut c, "lee@example.com");
