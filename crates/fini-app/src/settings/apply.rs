@@ -151,9 +151,14 @@ impl Settings {
             RemoteChoice::AlwaysFromSender => ("sender", sender),
             RemoteChoice::AlwaysFromDomain => ("domain", sender.rsplit('@').next().unwrap_or("").to_string()),
         };
+        self.add_remote_exception_row(RemoteException { kind: kind.into(), value, account: account.into(), added: date.into() });
+    }
+
+    /// Add one exception row unless the same kind, value and account is there.
+    pub fn add_remote_exception_row(&mut self, row: RemoteException) {
         let rows = &mut self.privacy.remote_content_exceptions;
-        if !rows.iter().any(|r| r.kind == kind && r.value == value && r.account == account) {
-            rows.push(RemoteException { kind: kind.into(), value, account: account.into(), added: date.into() });
+        if !rows.iter().any(|r| r.kind == row.kind && r.value == row.value && r.account == row.account) {
+            rows.push(row);
         }
     }
 

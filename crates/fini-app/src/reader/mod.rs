@@ -233,6 +233,47 @@ pub fn set_remote_mode(mode: fini_render::remote::RemoteMode) -> bool {
     true
 }
 
+/// Settings changed: the remote-content mode and exception rows
+/// (REQ-SET-26, REQ-SET-22). Open threads are shown afresh if either changed.
+pub fn apply_remote_settings(s: &crate::settings::Settings) -> bool {
+    let rows = {
+        let sh = shared();
+        let mut r = shared_rows(&sh.borrow(), s);
+        let same = r == sh.borrow().exceptions;
+        if same {
+            None
+        } else {
+            sh.borrow_mut().exceptions = std::mem::take(&mut r);
+            Some(())
+        }
+    };
+    let mode = set_remote_mode(s.remote_mode());
+    if rows.is_some() && !mode {
+        for st in states() {
+            st.borrow_mut().thread = None;
+        }
+    }
+    rows.is_some() || mode
+}
+
+/// The settings' exception rows, plus any the banner added that settings
+/// has not taken yet (so a re-apply in between does not drop them).
+fn shared_rows(r: &ReaderShared, s: &crate::settings::Settings) -> Vec<crate::settings::model::RemoteException> {
+    let mut rows = s.privacy.remote_content_exceptions.clone();
+    for n in &r.new_exceptions {
+        if !rows.iter().any(|e| e.kind == n.kind && e.value == n.value && e.account == n.account) {
+            rows.push(n.clone());
+        }
+    }
+    rows
+}
+
+/// Rows the reader's banner added since the last call, for settings to
+/// keep (REQ-SET-22). The settings store writes them to disk.
+pub fn take_new_exceptions() -> Vec<crate::settings::model::RemoteException> {
+    std::mem::take(&mut shared().borrow_mut().new_exceptions)
+}
+
 /// The theme's reader colours changed (REQ-RDR-34): bodies opened from now
 /// on use them. True if they changed.
 pub fn set_ink(ink: fini_render::render::ReaderInk) -> bool {

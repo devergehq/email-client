@@ -532,3 +532,47 @@ fn ui_set_26_changing_remote_mode_rerenders_the_open_thread() {
         fini_app::reader::set_remote_mode(RemoteMode::Ask);
     });
 }
+
+// ------------------------------------------------------------- "Always from this sender" is saved (REQ-SET-22, D167)
+
+#[test]
+fn ui_set_22_always_from_sender_is_saved_and_survives_a_restart() {
+    real_text(|cx| {
+        let (v, h) = main_window(cx, "dogfood-reader");
+        let mut c = vcx(cx, h);
+        // Walk the list to the bakery newsletter and open it, by keys.
+        let rows = model(&v, &mut c, |w| w.rows().iter().map(|r| r.thread.as_str().to_string()).collect::<Vec<_>>());
+        let at = rows.iter().position(|t| t == "t-bakery").expect("the bakery newsletter is listed");
+        let from = model(&v, &mut c, |w| w.cursor);
+        for _ in from..at {
+            keys(&mut c, "j");
+        }
+        keys(&mut c, "enter");
+        assert_eq!(model(&v, &mut c, |w| w.focused_thread().map(|t| t.as_str().to_string())), Some("t-bakery".into()));
+        // The banner's second choice is "Always from this sender".
+        let i = fini_app::reader::states().iter().find_map(|s| s.borrow().cards.iter().position(|c| c.body.as_ref().is_some_and(|b| b.banner.is_some()))).expect("a card with a banner");
+        click(&mut c, Box::leak(format!("remote-choice-{i}-1").into_boxed_str()));
+        c.update(|w, _| w.refresh());
+        c.run_until_parked();
+        let rows = model(&v, &mut c, |w| w.shared.borrow().settings.privacy.remote_content_exceptions.clone());
+        assert_eq!(rows.len(), 1, "one exception row is saved: {rows:?}");
+        assert_eq!((rows[0].kind.as_str(), rows[0].value.as_str(), rows[0].account.as_str()), ("sender", "news@bakery.example", "personal"));
+        assert_eq!(rows[0].added.len(), 10, "dated YYYY-MM-DD: {}", rows[0].added);
+
+        // Restart: the settings as written, read back, applied to a fresh reader.
+        let json = model(&v, &mut c, |w| w.shared.borrow().settings.to_json());
+        let restarted = fini_app::settings::Settings::parse(&json).unwrap().normalised();
+        fini_app::reader::configure(|s| s.exceptions.clear());
+        assert!(!fini_app::reader::shared().borrow().policy_for("personal").allows("news@bakery.example"), "a fresh reader knows nothing");
+        fini_app::reader::apply_remote_settings(&restarted);
+        let p = fini_app::reader::shared().borrow().policy_for("personal");
+        assert!(p.allows("news@bakery.example"), "after the restart the sender still loads");
+        assert!(!fini_app::reader::shared().borrow().policy_for("deverge").allows("news@bakery.example"), "only in the account the row names");
+
+        // Removing the row in Settings (the table's −) blocks the sender again.
+        let mut removed = restarted.clone();
+        removed.remove_remote_exception(0);
+        fini_app::reader::apply_remote_settings(&removed);
+        assert!(!fini_app::reader::shared().borrow().policy_for("personal").allows("news@bakery.example"), "a removed row no longer allows");
+    });
+}
