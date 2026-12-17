@@ -173,6 +173,27 @@ fn scene_mail(scene: &str, v: &mut Vec<Letter>, m: &mut OfflineMail) {
             l.raw = Some(html_newsletter_raw());
             v.push(l);
         }
+        "dogfood-reader" => {
+            // The real-app run for D166 and D167: unstyled GitHub mail as in
+            // Patrick's 26.png, and a newsletter whose images come from a
+            // loopback server (`FINI_FIXTURE_IMAGES`, default
+            // http://127.0.0.1:8765), never the internet.
+            let gh = include_str!("../../fini-render/tests/fixtures/github-notification.html");
+            m.memory.push(("client".into(), "notifications@github.example".into(), Important));
+            for (n, mins) in [(1, 30), (2, 20), (3, 10)] {
+                let mut l = Letter::new("client", "t-gh-notif", &format!("t-gh-notif-{n}"), ("Vishal Pal", "notifications@github.example"), "Re: [example/portal] TMC-180 new (PR #9586)", t(mins));
+                l.raw = Some(html_raw(("Vishal Pal", "notifications@github.example"), "Re: [example/portal] TMC-180 new (PR #9586)", gh, &format!("gh-{n}")));
+                l.unread = n == 3;
+                v.push(l);
+            }
+            let base = std::env::var("FINI_FIXTURE_IMAGES").unwrap_or_else(|_| "http://127.0.0.1:8765".into());
+            let html = format!(
+                "<p>Fresh out of the oven this morning:</p><img src=\"{base}/photo.png\" width=\"320\" height=\"160\" alt=\"Loaves\"><p>See you Saturday.</p><img src=\"{base}/open.gif\" width=\"1\" height=\"1\" alt=\"\">"
+            );
+            let mut l = letter("personal", "t-bakery", ("Corner Bakery", "news@bakery.example"), "This week's bread", 5, Important, m);
+            l.raw = Some(html_raw(("Corner Bakery", "news@bakery.example"), "This week's bread", &html, "bakery-1"));
+            v.push(l);
+        }
         "reading" | "reply" => {
             let earlier: &[(u8, &str, &str, &str, i64)] = &[
                 (1, "Jordan — Harbour Legal", "jordan@harbourlegal.example", "Attaching v2 with the liability changes you asked for...", 5491),
@@ -305,6 +326,15 @@ pub fn harbour_raw() -> Vec<u8> {
 /// 600 px table on a tinted page, taller than the window, with buttons and a
 /// remote logo), delivered as Harbour Legal's message through the offline
 /// provider, for capturing how the reader draws HTML mail.
+/// A single-part HTML message's raw source (the dogfood-reader scene).
+fn html_raw(from: (&str, &str), subject: &str, html: &str, id: &str) -> Vec<u8> {
+    format!(
+        "From: {} <{}>\r\nTo: patrick@client.example\r\nSubject: {subject}\r\nDate: Fri, 11 Dec 2026 09:00:00 +1100\r\nMessage-ID: <{id}@fixture.example>\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}\r\n",
+        from.0, from.1
+    )
+    .into_bytes()
+}
+
 pub fn html_newsletter_raw() -> Vec<u8> {
     include_bytes!("../fixtures/html-newsletter.eml").to_vec()
 }

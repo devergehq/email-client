@@ -38,6 +38,8 @@ pub struct ReaderShared {
     pub mark_read: MarkRead,
     /// Default of the Original/Adapted toggle (REQ-RDR-14).
     pub dark_default: DarkToggle,
+    /// The theme's text and link colours for the reader stylesheet (REQ-RDR-34).
+    pub ink: fini_render::render::ReaderInk,
     /// Bitmap scale (2.0 on Retina).
     pub scale: f32,
     /// Body layout width in logical px.
@@ -85,6 +87,7 @@ impl ReaderShared {
             export_dir,
             mark_read: MarkRead::default(),
             dark_default: DarkToggle::default(),
+            ink: Default::default(),
             remote: Default::default(),
             metadata_on_open: false,
             raw_on_open: false,
@@ -245,7 +248,7 @@ pub struct ReaderState {
 pub const MIN_BODY_WIDTH: f32 = 280.0;
 
 fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
-    ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline }
+    ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline, ink: s.ink.clone() }
 }
 
 /// The gate between the renderer and the network (REQ-SEC-12): a URL is

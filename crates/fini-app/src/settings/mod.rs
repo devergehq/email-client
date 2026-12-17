@@ -183,10 +183,8 @@ impl Settings {
         if !self.general.keep_running {
             self.general.menu_bar_extra = false;
         }
-        // Tracking pixels stay blocked while remote content is blocked.
-        if self.privacy.remote_content == "block" {
-            self.privacy.block_trackers = true;
-        }
+        // Tracking pixels are blocked in every remote-content mode (D167).
+        self.privacy.block_trackers = true;
         // 08's hard ceiling for a tool call.
         self.mcp.max_batch = self.mcp.max_batch.clamp(1, 100);
         self.keyboard.chord_timeout_ms = self.keyboard.chord_timeout_ms.clamp(CHORD_TIMEOUT_RANGE.0 as u32, CHORD_TIMEOUT_RANGE.1 as u32);

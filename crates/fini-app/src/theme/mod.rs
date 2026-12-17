@@ -264,6 +264,22 @@ impl Theme {
         }
     }
 
+    /// The reader stylesheet's colours (REQ-RDR-34, D166): `text.primary`
+    /// and the link accent, for the light and the dark scheme alike, because
+    /// a message renders in the scheme its dark-mode case picks, not always
+    /// the app's (designed mail sits on a light card in dark mode).
+    pub fn reader_ink(&self) -> fini_render::render::ReaderInk {
+        let light = Theme { appearance: Appearance::Light, ..self.clone() };
+        let dark = Theme { appearance: Appearance::Dark, ..self.clone() };
+        let hex = |c: Rgba| c.to_hex().to_lowercase();
+        fini_render::render::ReaderInk {
+            text_light: hex(light.c("text.primary")),
+            text_dark: hex(dark.c("text.primary")),
+            link_light: hex(light.accent(AccentRole::Link)),
+            link_dark: hex(dark.accent(AccentRole::Link)),
+        }
+    }
+
     pub fn accent_hsla(&self, role: AccentRole) -> gpui::Hsla {
         to_hsla(self.accent(role))
     }

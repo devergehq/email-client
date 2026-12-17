@@ -502,10 +502,23 @@ pub struct RemoteException {
     pub added: String,
 }
 
+/// `privacy.remote_content` as stored, with 0.1.14's values renamed (D167).
+/// Any other string is kept as it is.
+fn remote_content_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(match s.as_str() {
+        "block" => "ask".into(),
+        "load" => "always".into(),
+        _ => s,
+    })
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Privacy {
-    /// `block` | `load`
+    /// `ask` | `always` | `never` (D167). 0.1.14's `block` and `load` read as
+    /// `ask` and `always`.
+    #[serde(deserialize_with = "remote_content_value")]
     pub remote_content: String,
     pub remote_content_exceptions: Vec<RemoteException>,
     pub block_trackers: bool,
@@ -525,7 +538,7 @@ pub struct Privacy {
 impl Default for Privacy {
     fn default() -> Self {
         Privacy {
-            remote_content: "block".into(),
+            remote_content: "ask".into(),
             remote_content_exceptions: vec![],
             block_trackers: true,
             auth_warnings: true,

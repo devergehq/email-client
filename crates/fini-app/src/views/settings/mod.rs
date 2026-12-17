@@ -422,7 +422,7 @@ fn kb_editable(c: &Control) -> bool {
 
 /// Controls drawn but not settable now (their dependency is off).
 fn control_disabled(key: &str, s: &Settings) -> bool {
-    key == "general.menu_bar_extra" && !s.general.menu_bar_extra_enabled() || key == "privacy.block_trackers" && s.privacy.remote_content == "block"
+    key == "general.menu_bar_extra" && !s.general.menu_bar_extra_enabled() || key == "privacy.block_trackers"
 }
 
 impl SettingsView {

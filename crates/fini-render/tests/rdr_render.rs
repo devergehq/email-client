@@ -428,7 +428,8 @@ fn check_quote_style(html: &str, quoted: &str) {
     let mut y = 0.0;
     let mut action = None;
     while y < h {
-        if let Some(hit) = r.link_at(12.0, y) {
+        // Inside the reader stylesheet's 16 px padding (REQ-RDR-34).
+        if let Some(hit) = r.link_at(24.0, y) {
             action = Some(classify(&hit.href, &hit.text));
             break;
         }
@@ -499,8 +500,8 @@ fn retina_scale_height_is_the_full_content_height() {
     let mut one = open_at(TALL_WITH_LINK, 400, 1.0, &f);
     let mut two = open_at(TALL_WITH_LINK, 400, 2.0, &f);
     let (Body::Html(a), Body::Html(b)) = (&mut one.body, &mut two.body) else { panic!("html") };
-    // 8 px margins, 1500 px block, 40 px link.
-    assert!((a.height() - 1556.0).abs() < 1.0, "scale 1: {}", a.height());
+    // 16 px padding (the reader stylesheet, REQ-RDR-34), 1500 px block, 40 px link.
+    assert!((a.height() - 1572.0).abs() < 1.0, "scale 1: {}", a.height());
     assert!((b.height() - a.height()).abs() < 1.0, "scale 2 must measure the same logical height, got {} vs {}", b.height(), a.height());
     // The painted bitmap covers all of it, in device pixels.
     let h = b.height();

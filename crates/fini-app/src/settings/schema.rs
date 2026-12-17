@@ -328,7 +328,7 @@ pub const CONTROLS: &[Control] = &[
     x(Notifications, "Per-account", Table),
     h(Notifications, "Quiet hours", "notify.quiet_hours.enabled", Toggle, "22:00–07:00. Critical still notifies."),
     // 9. Privacy & Security
-    c(PrivacySecurity, "Remote content in messages", "privacy.remote_content", Radio(&[("\"block\"", "Block"), ("\"load\"", "Always load")])),
+    c(PrivacySecurity, "Remote content in messages", "privacy.remote_content", Radio(&[("\"ask\"", "Ask"), ("\"always\"", "Always"), ("\"never\"", "Never")])),
     x(PrivacySecurity, "Also load for people I have written to", Table),
     x(PrivacySecurity, "Remote content exceptions", Table),
     c(PrivacySecurity, "Block tracking pixels", "privacy.block_trackers", Toggle),

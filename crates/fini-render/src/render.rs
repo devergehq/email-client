@@ -37,7 +37,46 @@ pub struct RenderRequest {
     pub scheme: Scheme,
     /// Fini's own CSS placed before the message's (theme colours for dark mode).
     pub theme_css: Option<String>,
+    /// The reader stylesheet (REQ-RDR-34, D166): only for mail that ships no
+    /// styles of its own, placed after Fini's base rules and before the
+    /// message, so the message's inline styles still win.
+    pub reader_css: Option<String>,
     pub net: Arc<LocalNet>,
+}
+
+/// The theme colours the reader stylesheet draws with (REQ-RDR-34): CSS
+/// colours for the light and the dark scheme. The app passes its own theme's
+/// `text.primary` and link accent; the defaults are Fini Blue's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReaderInk {
+    pub text_light: String,
+    pub text_dark: String,
+    pub link_light: String,
+    pub link_dark: String,
+}
+
+impl Default for ReaderInk {
+    fn default() -> Self {
+        Self { text_light: "#1d1d1f".into(), text_dark: "#f2f2f4".into(), link_light: "#1f5fd6".into(), link_dark: "#7ea6f8".into() }
+    }
+}
+
+/// The reader stylesheet laid under mail that ships no styles (REQ-RDR-34,
+/// D166), as Apple Mail does: the system font at 14 px with a 1.5 line
+/// height, 16 px of body padding, theme text and link colours for `scheme`,
+/// and images no wider than the column.
+pub fn reader_css(ink: &ReaderInk, scheme: Scheme) -> String {
+    let (text, link) = match scheme {
+        Scheme::Light => (&ink.text_light, &ink.link_light),
+        Scheme::Dark => (&ink.text_dark, &ink.link_dark),
+    };
+    format!(
+        "html{{font-family:-apple-system,system-ui,\"Helvetica Neue\",Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:{text}}}\
+body{{margin:0;padding:16px}}\
+a{{color:{link}}}\
+img{{max-width:100%;height:auto}}\
+pre,code,kbd,samp,tt{{font-family:ui-monospace,\"SF Mono\",Menlo,monospace;font-size:13px}}"
+    )
 }
 
 /// Premultiplied RGBA8 pixels.
@@ -141,7 +180,13 @@ fn document_html(req: &RenderRequest) -> String {
         s.push_str(css);
         s.push_str("</style>");
     }
-    s.push_str("<style>body{margin:8px;overflow-wrap:anywhere}</style></head><body>");
+    s.push_str("<style>body{margin:8px;overflow-wrap:anywhere}</style>");
+    if let Some(css) = &req.reader_css {
+        s.push_str("<style>");
+        s.push_str(css);
+        s.push_str("</style>");
+    }
+    s.push_str("</head><body>");
     s.push_str(&req.html);
     s.push_str("</body></html>");
     s

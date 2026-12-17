@@ -129,6 +129,7 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     let messages = thread.as_ref().map(|id| w.shared.borrow().mailbox.thread_messages(id).into_iter().cloned().collect()).unwrap_or_default();
     let now = Instant::now();
     ensure_quit_hook(cx);
+    crate::reader::set_ink(t.reader_ink());
     {
         let mut s = area.state.borrow_mut();
         let opened = s.thread != thread;

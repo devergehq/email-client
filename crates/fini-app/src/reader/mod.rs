@@ -215,6 +215,36 @@ pub fn bodies_arrived(ids: &[(fini_core::ids::AccountId, fini_core::ids::Message
     }
 }
 
+/// The remote-content setting changed (REQ-SET-26, D167): hold the new
+/// mode and show every open thread afresh under it. False if it was already
+/// in force.
+pub fn set_remote_mode(mode: fini_render::remote::RemoteMode) -> bool {
+    {
+        let sh = shared();
+        let mut s = sh.borrow_mut();
+        if s.policy.mode == mode {
+            return false;
+        }
+        s.policy.mode = mode;
+    }
+    for st in states() {
+        st.borrow_mut().thread = None;
+    }
+    true
+}
+
+/// The theme's reader colours changed (REQ-RDR-34): bodies opened from now
+/// on use them. True if they changed.
+pub fn set_ink(ink: fini_render::render::ReaderInk) -> bool {
+    let sh = shared();
+    let mut s = sh.borrow_mut();
+    if s.ink == ink {
+        return false;
+    }
+    s.ink = ink;
+    true
+}
+
 /// A provider fetch failed: a later open may try again.
 pub fn remote_failed(thread: &fini_core::ids::ThreadId) {
     shared().borrow_mut().remote.fetching.remove(thread);
