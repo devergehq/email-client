@@ -681,6 +681,8 @@ fn ui_preview_renders_read_only_and_never_rewrites_the_body() {
         assert!(html.contains("<p") && html.contains("Hi there buddy!"), "text/html is made from the plain body: {html:?}");
         assert_eq!(html.matches("Hi there buddy").count(), 1, "the body appears once in text/html: {html:?}");
         assert!(!html.contains("&lt;div"), "no escaped HTML source in text/html: {html:?}");
+    });
+}
 
 // ------------------------------------------------------------- Enter replies (REQ-KEY-34, D166)
 

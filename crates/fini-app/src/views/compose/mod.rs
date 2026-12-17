@@ -168,6 +168,8 @@ fn preview(t: &Theme, c: &Composer, tight: bool, cx: &mut Context<MainView>) -> 
             scale: 2.0,
             scheme: fini_render::render::Scheme::Light,
             theme_css: None,
+            // The mail as it will be sent: the reader's own stylesheet (D166) is not part of it.
+            reader_css: None,
             net: std::sync::Arc::new(fini_render::net::LocalNet::new(cids)),
         };
         use fini_render::render::HtmlEngine;
