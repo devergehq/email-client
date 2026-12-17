@@ -40,6 +40,189 @@ pub fn spelling_underlines() -> Vec<(String, Bounds<gpui::Pixels>)> {
     UNDERLINES.with(|u| u.borrow().clone())
 }
 
+/// The open spelling menu (a right-click on a misspelt word).
+#[derive(Clone)]
+struct SpellMenu {
+    composer: crate::compose::composer::ComposerId,
+    range: std::ops::Range<usize>,
+    suggestions: Vec<String>,
+    at: gpui::Point<gpui::Pixels>,
+}
+
+thread_local! {
+    static SPELL_MENU: RefCell<Option<SpellMenu>> = const { RefCell::new(None) };
+}
+
+/// The laid-out boxes of a byte range, one per visual line: x from the
+/// range's first char on that line to the end of its last.
+fn segments(layout: &gpui::TextLayout, text: &str, r: std::ops::Range<usize>) -> Vec<Bounds<gpui::Pixels>> {
+    let mut out: Vec<Bounds<gpui::Pixels>> = vec![];
+    let mut idx: Vec<usize> = text[r.clone()].char_indices().map(|(b, _)| r.start + b).collect();
+    idx.push(r.end);
+    for w in idx.windows(2) {
+        let (Some(p), q) = (layout.position_for_index(w[0]), layout.position_for_index(w[1])) else { continue };
+        if text[w[0]..w[1]].starts_with('\n') {
+            continue;
+        }
+        // The char's right edge: the next char's left on the same line,
+        // else (it ends a line) an average width.
+        let right = match q {
+            Some(q) if q.y == p.y && q.x > p.x => q.x,
+            _ => p.x + px(7.5),
+        };
+        match out.last_mut() {
+            Some(b) if b.origin.y == p.y => b.size.width = right - b.origin.x,
+            _ => out.push(Bounds::new(p, size(right - p.x, px(22.)))),
+        }
+    }
+    out
+}
+
+/// The spelling menu at the right-click: each correction, or "No Guesses
+/// Found" (REQ-CMP-51).
+fn spelling_menu(t: &Theme, body: &str, m: SpellMenu, cx: &mut Context<MainView>) -> AnyElement {
+    let word = body.get(m.range.clone()).unwrap_or("").to_string();
+    let mut list = div()
+        .id("spelling-menu")
+        .debug_selector(|| "spelling-menu".into())
+        .role(Role::Menu)
+        .aria_label(SharedString::from(format!("Spelling: {word}")))
+        .flex()
+        .flex_col()
+        .min_w(px(160.))
+        .py(px(4.))
+        .rounded(px(RADIUS_POPOVER))
+        .bg(h(t, "bg.raised"))
+        .border_1()
+        .border_color(h(t, "border.subtle"))
+        .shadow_md()
+        .on_mouse_down_out(cx.listener(|_, _, _, cx| {
+            SPELL_MENU.with(|m| *m.borrow_mut() = None);
+            cx.notify();
+        }));
+    if m.suggestions.is_empty() {
+        list = list.child(div().px(px(10.)).py(px(3.)).child(label(t, "No Guesses Found", "text.tertiary", "font.ui")));
+    }
+    for (i, s) in m.suggestions.iter().take(5).enumerate() {
+        let arg = format!("{}:{}:{s}", m.range.start, m.range.end);
+        let sel = format!("spelling-menu-{i}");
+        list = list.child(
+            div()
+                .id(SharedString::from(format!("spelling-menu-{i}")))
+                .debug_selector(move || sel.clone())
+                .role(Role::MenuItem)
+                .aria_label(SharedString::from(format!("Replace with {s}")))
+                .px(px(10.))
+                .py(px(3.))
+                .hover(|d| d.bg(h(t, "bg.row.hover")))
+                .child(label(t, s.clone(), "text.primary", "font.ui"))
+                .on_click(cx.listener(move |v, _, window, cx| {
+                    SPELL_MENU.with(|m| *m.borrow_mut() = None);
+                    v.run("fini.compose.spelling", Some(&arg), window, cx);
+                })),
+        );
+    }
+    deferred(gpui::anchored().position(m.at).snap_to_window().child(list)).with_priority(2).into_any_element()
+}
+
+thread_local! {
+    static PREVIEW: RefCell<Option<PreviewCache>> = const { RefCell::new(None) };
+    static PREVIEW_WIDTH: Cell<f32> = const { Cell::new(0.0) };
+}
+
+struct PreviewCache {
+    html: String,
+    width: u32,
+    image: std::sync::Arc<gpui::RenderImage>,
+    height: f32,
+}
+
+/// The message as it will be sent, rendered by the reader's engine (Blitz)
+/// at the body's width, light, with nothing fetched: a picture of the
+/// `text/html` part, or the `text/plain` part when sending plain text only.
+fn preview(t: &Theme, c: &Composer, tight: bool, cx: &mut Context<MainView>) -> AnyElement {
+    let _ = cx;
+    let html = if c.plain_only {
+        format!("<pre style=\"white-space:pre-wrap;font:14px -apple-system,sans-serif;margin:0\">{}</pre>", html_escape(&mime::plain_part(c)))
+    } else {
+        mime::html_part(c)
+    };
+    let measured = PREVIEW_WIDTH.with(|w| w.get());
+    let width = if measured > 0.0 { measured.floor() as u32 } else { 600 };
+    let cached = PREVIEW.with(|p| p.borrow().as_ref().filter(|p| p.html == html && p.width == width).map(|p| (p.image.clone(), p.height)));
+    let rendered = cached.or_else(|| {
+        let mut cids = std::collections::HashMap::new();
+        if let Some(q) = c.live_quote() {
+            for p in &q.cids {
+                cids.insert(p.content_id.clone(), p.bytes.clone());
+            }
+        }
+        for a in c.attachments.iter() {
+            if let Some(cid) = &a.inline_cid {
+                cids.insert(cid.clone(), a.bytes.clone());
+            }
+        }
+        let req = fini_render::render::RenderRequest {
+            html: html.clone(),
+            width: width.max(200),
+            scale: 2.0,
+            scheme: fini_render::render::Scheme::Light,
+            theme_css: None,
+            net: std::sync::Arc::new(fini_render::net::LocalNet::new(cids)),
+        };
+        use fini_render::render::HtmlEngine;
+        let mut body = fini_render::render::BlitzEngine.render(req, fini_render::render::RENDER_DEADLINE).ok()?;
+        let height = body.height();
+        let bitmap = body.paint(0.0, height).ok()?;
+        let image = crate::views::reader::to_render_image(&bitmap);
+        PREVIEW.with(|p| *p.borrow_mut() = Some(PreviewCache { html: html.clone(), width, image: image.clone(), height }));
+        Some((image, height))
+    });
+    let plain = mime::plain_part(c);
+    let mut d = div()
+        .id("compose-preview")
+        .debug_selector(|| "compose-preview".into())
+        .role(Role::Document)
+        .aria_label(SharedString::from(format!("Preview of the message as sent: {}", plain.trim())))
+        .relative()
+        .w_full()
+        .pt(px(if tight { 10. } else { 20. }))
+        .pb(px(14.))
+        // The body's width, measured where it is drawn; a change renders again.
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let w = f32::from(bounds.size.width);
+                    if w > 0.0 && (PREVIEW_WIDTH.with(|p| p.get()) - w).abs() >= 1.0 {
+                        PREVIEW_WIDTH.with(|p| p.set(w));
+                        window.refresh();
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h(px(1.)),
+        );
+    d = match rendered {
+        Some((image, height)) => d.child(
+            gpui::img(gpui::ImageSource::Render(image))
+                .debug_selector(|| "compose-preview-render".into())
+                .w(px(width as f32))
+                .h(px(height)),
+        ),
+        // No engine (it timed out): the text as sent, never the HTML source.
+        None => d.child(div().debug_selector(|| "compose-preview-render".into()).child(label(t, plain, "text.primary", "font.reader.body"))),
+    };
+    d.into_any_element()
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
     let f = t.font(size);
     div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())
@@ -197,36 +380,20 @@ fn chip_text(tok: &addr::Token) -> String {
     }
 }
 
-/// The text caret: drawn in the visible half of its blink, else a spacer
-/// of the same width so the text never shifts.
-fn caret(t: &Theme, on: bool, height: f32) -> AnyElement {
-    if on {
-        div().debug_selector(|| "compose-caret".into()).flex_none().w(px(1.)).h(px(height)).bg(h(t, "text.primary")).into_any_element()
-    } else {
-        div().flex_none().w(px(1.)).h(px(height)).into_any_element()
-    }
-}
-
-/// One line of field text with the caret at `cursor` (chars), when focused.
-fn caret_line(t: &Theme, text: &str, cursor: Option<usize>, caret_on: bool, size: f32, weight: f32) -> gpui::Div {
+/// One line of field text with the caret at `cursor` (chars) and the
+/// selection back to `anchor`, when focused (D164).
+fn caret_line(t: &Theme, text: &str, cursor: Option<usize>, anchor: Option<usize>, caret_on: bool, size: f32, weight: f32) -> gpui::Div {
     let f = t.font("font.ui");
-    let mut row = div().flex().items_center().min_w_0().font_family(f.family).text_size(px(size)).font_weight(gpui::FontWeight(weight)).text_color(h(t, "text.primary"));
+    let row = div().flex().items_center().min_w_0().font_family(f.family).text_size(px(size)).font_weight(gpui::FontWeight(weight)).text_color(h(t, "text.primary"));
     match cursor {
         Some(c) => {
-            let b = text.char_indices().nth(c).map(|(b, _)| b).unwrap_or(text.len());
-            let (l, r) = text.split_at(b);
-            if !l.is_empty() {
-                row = row.child(txt(t, l.to_string(), size, weight, h(t, "text.primary")));
-            }
-            row = row.child(caret(t, caret_on, 17.));
-            if !r.is_empty() {
-                row = row.child(txt(t, r.to_string(), size, weight, h(t, "text.primary")));
-            }
+            let sel = t.accent_hsla(crate::theme::AccentRole::Selection).opacity(0.35);
+            let colour = h(t, "text.primary");
+            row.child(crate::views::textline::line(text, c, anchor, caret_on.then_some(colour), 17., "compose-caret", sel, |s| txt(t, s, size, weight, colour)))
         }
-        None if !text.is_empty() => row = row.child(txt(t, text.to_string(), size, weight, h(t, "text.primary")).probe("compose-field-text")),
-        None => {}
+        None if !text.is_empty() => row.child(txt(t, text.to_string(), size, weight, h(t, "text.primary")).probe("compose-field-text")),
+        None => row,
     }
-    row
 }
 
 fn field_name(f: Field) -> &'static str {
@@ -261,7 +428,7 @@ fn field_row(t: &Theme, c: &Composer, f: Field, buf: Option<&TextBuffer>, caret_
         .on_click(cx.listener(move |v, _, window, cx| v.run("fini.compose.field", Some(which), window, cx)));
     if f == Field::Subject {
         let cursor = buf.map(|b| b.cursor);
-        let line = caret_line(t, &text, cursor, caret_on, 13.0, 500.0).flex_1().probe("compose-subject-value");
+        let line = caret_line(t, &text, cursor, buf.and_then(|b| b.anchor), caret_on, 13.0, 500.0).flex_1().probe("compose-subject-value");
         return row.child(line).into_any_element();
     }
     let (committed, pending) = if focused { addr::split_pending(&text) } else { (text.as_str(), "") };
@@ -288,9 +455,12 @@ fn field_row(t: &Theme, c: &Composer, f: Field, buf: Option<&TextBuffer>, caret_
         let skip = committed.chars().count();
         let lead = pending.len() - pending.trim_start().len();
         let typed = pending.trim_start();
-        let cursor = buf.map(|b| b.cursor.saturating_sub(skip + pending[..lead].chars().count()).min(typed.chars().count()));
+        let off = skip + pending[..lead].chars().count();
+        let n = typed.chars().count();
+        let cursor = buf.map(|b| b.cursor.saturating_sub(off).min(n));
+        let anchor = buf.and_then(|b| b.anchor).map(|a| a.saturating_sub(off).min(n));
         let input = format!("{id}-input");
-        chips = chips.child(caret_line(t, typed, cursor, caret_on, 13.0, 400.0).debug_selector(move || input.clone()));
+        chips = chips.child(caret_line(t, typed, cursor, anchor, caret_on, 13.0, 400.0).debug_selector(move || input.clone()));
     }
     let mut row = row.child(chips);
     if let Some(p) = picker {
@@ -592,19 +762,26 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                 .child(button(t, "conflict-other", "Use other", "fini.compose.use_other", None, cx)),
         );
     }
-    // Body, or the preview of the exact HTML that will be sent (REQ-CMP-18).
+    // Body, or the preview of the message as it will be sent (REQ-CMP-18):
+    // rendered, read-only, drawn in place of the body and never written
+    // back into it (D165).
     if c.preview {
-        let html = if c.plain_only { mime::plain_part(c) } else { mime::html_part(c) };
-        col = col.child(div().id("compose-preview").debug_selector(|| "compose-preview".into()).role(Role::Document).aria_label("Preview of the message as sent").pt(px(20.)).child(label(t, html, "text.primary", "font.reader.body")));
+        col = col.child(preview(t, c, inline && !rows, cx));
     } else {
         let body = host.map(|h| h.draft.body.text.clone()).unwrap_or_else(|| c.body.clone());
         let misspelt = spell::check(crate::platform::spelling::current().as_ref(), &body, e.settings.spellcheck && w.spellcheck);
-        // The body text, laid out once; the caret is painted at its cursor
-        // from that layout, and a click places the cursor where it lands.
+        // The body text, laid out once; the caret, the selection and the
+        // spelling dots are painted from that layout, and a click places
+        // the cursor where it lands.
         let styled = StyledText::new(body.clone());
         let layout = styled.layout().clone();
-        let cursor_byte = host.map(|h| h.draft.body.cursor).map(|ch| body.char_indices().nth(ch).map(|(b, _)| b).unwrap_or(body.len())).unwrap_or(body.len());
+        let byte_of = |ch: usize| body.char_indices().nth(ch).map(|(b, _)| b).unwrap_or(body.len());
+        let cursor_byte = host.map(|h| byte_of(h.draft.body.cursor)).unwrap_or(body.len());
+        let selection = host.filter(|_| focus == Some(ComposeFocus::Body)).and_then(|h| h.draft.body.selection()).map(|r| byte_of(r.start)..byte_of(r.end));
         let click_layout = layout.clone();
+        let menu_layout = layout.clone();
+        let menu_marks: Vec<(std::ops::Range<usize>, Vec<String>)> = misspelt.iter().map(|m| (m.range.clone(), m.suggestions.clone())).collect();
+        let composer_id = c.id;
         let mut b = div()
             .id("compose-body")
             .debug_selector(|| "compose-body".into())
@@ -631,48 +808,66 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
                     }
                 }
                 cx.notify();
-            }));
-        if focus == Some(ComposeFocus::Body) && caret_on {
-            let colour = h(t, "text.primary");
-            let top = px(if inline && !rows { 10. } else { 20. });
-            b = b.child(
-                div().debug_selector(|| "compose-caret".into()).absolute().top_0().left_0().size_full().child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
+            }))
+            // A right-click on a misspelt word offers its corrections (REQ-CMP-51).
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |_, ev: &gpui::MouseDownEvent, _, cx| {
+                    let at = menu_layout.index_for_position(ev.position).unwrap_or_else(|i| i);
+                    let hit = menu_marks.iter().find(|(r, _)| r.start <= at && at <= r.end).cloned();
+                    SPELL_MENU.with(|m| *m.borrow_mut() = hit.map(|(range, suggestions)| SpellMenu { composer: composer_id, range, suggestions, at: ev.position }));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        let colour = h(t, "text.primary");
+        let red = h(t, "critical.text");
+        let sel_colour = t.accent_hsla(crate::theme::AccentRole::Selection).opacity(0.35);
+        let show_caret = focus == Some(ComposeFocus::Body) && caret_on;
+        let top = px(if inline && !rows { 10. } else { 20. });
+        let marks: Vec<(String, std::ops::Range<usize>)> = misspelt.iter().map(|m| (body[m.range.clone()].to_string(), m.range.clone())).collect();
+        let text_for_paint = body.clone();
+        b = b.child(
+            div().debug_selector(|| "compose-body-paint".into()).absolute().top_0().left_0().size_full().child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let line_h = px(22.);
+                        if let Some(r) = &selection {
+                            for seg in segments(&layout, &text_for_paint, r.clone()) {
+                                window.paint_quad(fill(Bounds::new(seg.origin, size(seg.size.width, line_h)), sel_colour));
+                            }
+                        }
+                        // macOS's spelling mark: a row of round red dots
+                        // under the word's own glyphs, below the baseline.
+                        let mut painted = vec![];
+                        for (word, r) in &marks {
+                            for seg in segments(&layout, &text_for_paint, r.clone()) {
+                                let y = seg.origin.y + px(18.);
+                                let mut x = seg.origin.x;
+                                while x + px(2.) <= seg.origin.x + seg.size.width + px(0.5) {
+                                    window.paint_quad(fill(Bounds::new(point(x, y), size(px(2.), px(2.))), red).corner_radii(px(1.)));
+                                    x += px(3.);
+                                }
+                                painted.push((word.clone(), Bounds::new(point(seg.origin.x, y), size(seg.size.width, px(2.)))));
+                            }
+                        }
+                        UNDERLINES.with(|u| *u.borrow_mut() = painted);
+                        if show_caret {
                             let at = layout.position_for_index(cursor_byte).unwrap_or(point(bounds.origin.x, bounds.origin.y + top));
                             window.paint_quad(fill(Bounds::new(point(at.x, at.y + px(2.5)), size(px(1.), px(17.))), colour));
-                        },
-                    )
-                    .size_full(),
-                ),
-            );
+                        }
+                    },
+                )
+                .size_full(),
+            ),
+        );
+        if show_caret {
+            // The caret's selector, for the tests and the blink.
+            b = b.child(div().debug_selector(|| "compose-caret".into()).absolute().top_0().left_0().size(px(1.)));
         }
-        for (i, m) in misspelt.into_iter().enumerate() {
-            let word = body[m.range.clone()].to_string();
-            let sel = format!("spelling-{word}");
-            let mut u = div()
-                .id(SharedString::from(format!("spelling-{i}")))
-                .debug_selector(move || sel.clone())
-                .role(Role::Mark)
-                .aria_label(SharedString::from(format!("Misspelt: {word}")))
-                .flex()
-                .gap(px(SPACING[1]))
-                .border_b_1()
-                .border_color(h(t, "critical.text"))
-                .child(label(t, word.clone(), "critical.text", "font.ui"));
-            for s in m.suggestions.iter().take(5) {
-                let arg = format!("{}:{}:{s}", m.range.start, m.range.end);
-                u = u.child(
-                    div()
-                        .id(SharedString::from(format!("spelling-{i}-{s}")))
-                        .role(Role::MenuItem)
-                        .aria_label(SharedString::from(format!("Replace with {s}")))
-                        .child(label(t, s.clone(), "text.secondary", "font.footer"))
-                        .on_click(cx.listener(move |v, _, window, cx| v.run("fini.compose.spelling", Some(&arg), window, cx))),
-                );
-            }
-            b = b.child(u);
+        if let Some(menu) = SPELL_MENU.with(|m| m.borrow().clone()).filter(|m| m.composer == c.id) {
+            b = b.child(spelling_menu(t, &body, menu, cx));
         }
         col = col.child(b);
     }

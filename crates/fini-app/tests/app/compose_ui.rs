@@ -572,6 +572,36 @@ fn ui_misspelt_word_is_underlined_in_place_not_drawn_twice() {
     });
 }
 
+/// A right-click on a misspelt word lists its corrections; one replaces it.
+/// With none, the menu says so (REQ-CMP-51).
+#[test]
+fn ui_right_click_on_a_misspelt_word_offers_corrections() {
+    real_text(|cx| {
+        fini_app::platform::spelling::install(std::sync::Arc::new(fini_app::platform::spelling::WordList::default()));
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        type_text(&mut c, "I recieve it");
+        let lines = fini_app::views::compose::spelling_underlines();
+        let (word, u) = lines.first().cloned().expect("recieve is underlined");
+        assert_eq!(word, "recieve");
+        let on_word = point(u.center().x, u.top() - px(6.));
+        c.simulate_mouse_down(on_word, gpui::MouseButton::Right, Modifiers::none());
+        c.simulate_mouse_up(on_word, gpui::MouseButton::Right, Modifiers::none());
+        c.run_until_parked();
+        assert!(drawn(&mut c, "spelling-menu"), "a right-click on the word opens its menu");
+        click(&mut c, "spelling-menu-0");
+        assert_eq!(body_text(&v, &mut c), "I receive it", "the correction replaces the word");
+        assert!(!drawn(&mut c, "spelling-menu"), "and the menu closes");
+        assert!(fini_app::views::compose::spelling_underlines().is_empty(), "nothing is misspelt now");
+        // A right-click elsewhere opens nothing.
+        let text = bounds(&mut c, "compose-body-text");
+        let off = point(text.left() + px(2.), text.center().y);
+        c.simulate_mouse_down(off, gpui::MouseButton::Right, Modifiers::none());
+        c.run_until_parked();
+        assert!(!drawn(&mut c, "spelling-menu"), "a right-click on a correct word opens no menu");
+    });
+}
+
 // ------------------------------------------------------------- compose placement
 
 /// The compose window opens over the main window where it is now: on the
@@ -633,7 +663,10 @@ fn ui_preview_renders_read_only_and_never_rewrites_the_body() {
         assert_eq!(body_text(&v, &mut c), "Hi there buddy", "the plain body is untouched");
         type_text(&mut c, "!");
         assert_eq!(body_text(&v, &mut c), "Hi there buddy!", "and editable again");
-        // The draft and the message as sent.
+        // The draft and the message as sent, once the composer's tick has
+        // taken the field's text (as Send does first).
+        c.dispatch_action(fini_app::app::RunCommand { id: "fini.compose.tick".into(), arg: None });
+        c.run_until_parked();
         let shared = v.read_with(&c, |v, _| v.model.shared.clone());
         let eng = fini_app::compose::engine(&shared);
         let e = eng.borrow();

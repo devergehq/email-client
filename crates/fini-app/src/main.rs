@@ -21,6 +21,11 @@ fn main() {
             let letters = mail.letters.len();
             let launch = Launch { dir, mail: MailSource::Offline(mail), clock: Some(fini_app::design_capture::CLOCK) };
             let started = launch::start(cx, launch);
+            // An interactive copy (FINI_STAY=1) spells as the app does;
+            // a capture keeps the fixed word list, so frames are stable.
+            if req.stay {
+                fini_app::platform::spelling::install(std::sync::Arc::new(fini_platform::spelling::PlatformSpellCheck(fini_platform::host())));
+            }
             fini_app::design_capture::run(cx, started.shared, req, letters);
             return;
         }

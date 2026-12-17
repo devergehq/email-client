@@ -142,6 +142,14 @@ pub fn focused_field(w: &WindowModel) -> Option<&'static str> {
     })
 }
 
+/// The window's composer is showing its preview (REQ-CMP-18, D165).
+pub fn previewing(w: &WindowModel) -> bool {
+    let Some(host) = w.compose.as_ref() else { return false };
+    let eng = engine(&w.shared);
+    let e = eng.borrow();
+    e.hosts.get(&host.draft.id).and_then(|id| e.get(*id)).is_some_and(|c| c.preview)
+}
+
 /// The Subject of the window's composer.
 pub fn subject(w: &WindowModel) -> Option<String> {
     let host = w.compose.as_ref()?;

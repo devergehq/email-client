@@ -965,6 +965,19 @@ impl WindowModel {
             self.run_arg("fini.compose.field", Some(if stroke.shift { "previous" } else { "next" }));
             return true;
         }
+        // The macOS text-editing keys belong to the focused field, before
+        // any binding (09's Cocoa text keys, D164).
+        if let Some(op) = crate::state::text::TextOp::from_stroke(&stroke) {
+            if (Contexts::get().in_text(&ctx) || ctx == "Overlay") && !self.chord.is_pending() {
+                if self.editing_locked() {
+                    return true;
+                }
+                if let Some(b) = self.text_buffer_mut() {
+                    b.apply(op);
+                    return true;
+                }
+            }
+        }
         let outcome = {
             let s = self.shared.borrow();
             self.chord.press(&s.keymap, &ctx, stroke.clone(), now)
@@ -1020,7 +1033,7 @@ impl WindowModel {
             }
             return false;
         }
-        if matches!(s.key.as_str(), "left" | "right") {
+        if matches!(s.key.as_str(), "left" | "right") && !s.alt {
             let d = if s.key == "left" { -1 } else { 1 };
             return match self.text_buffer_mut() {
                 Some(b) => {
@@ -1040,8 +1053,19 @@ impl WindowModel {
         true
     }
 
+    /// The composer's body is showing its preview (REQ-CMP-18): it is
+    /// read-only until the preview is closed (D165).
+    fn editing_locked(&self) -> bool {
+        self.focus == Pane::Compose
+            && self.compose.as_ref().is_some_and(|c| matches!(c.draft.focus, ComposeFocus::Body | ComposeFocus::Quote))
+            && crate::compose::previewing(self)
+    }
+
     /// Insert text (or backspace with `None`) into the focused field.
     pub fn edit(&mut self, text: Option<&str>) {
+        if self.overlay.is_none() && self.dialog.is_none() && self.editing_locked() {
+            return;
+        }
         let apply = |b: &mut TextBuffer| match text {
             Some(t) => b.insert(t),
             None => b.backspace(),
