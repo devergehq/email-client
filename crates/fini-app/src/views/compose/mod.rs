@@ -29,6 +29,17 @@ fn h(t: &Theme, name: &str) -> Hsla {
     t.hsla(name)
 }
 
+thread_local! {
+    static UNDERLINES: RefCell<Vec<(String, Bounds<gpui::Pixels>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The spelling underlines the last paint of a compose body drew: each
+/// misspelt word and the bounds of its row of dots, in window coordinates
+/// (the tests read them; the dots are painted, not elements).
+pub fn spelling_underlines() -> Vec<(String, Bounds<gpui::Pixels>)> {
+    UNDERLINES.with(|u| u.borrow().clone())
+}
+
 fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> gpui::Div {
     let f = t.font(size);
     div().font_family(f.family).font_weight(gpui::FontWeight(f.weight as f32)).text_size(px(f.size)).line_height(px(f.line)).text_color(h(t, token)).child(text.into())

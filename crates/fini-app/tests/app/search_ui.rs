@@ -242,3 +242,12 @@ fn palette_and_shortcut_overlay_follow_the_frames(cx: &mut TestAppContext) {
         assert_eq!(w[0].origin.y, w[1].origin.y, "columns share a top edge");
     }
 }
+
+/// The macOS text-editing keys in the search box (D164).
+#[gpui::test]
+fn search_box_takes_the_macos_text_keys(cx: &mut TestAppContext) {
+    let (view, vcx) = open(cx, inbox(2));
+    vcx.simulate_keystrokes("/");
+    view.read_with(vcx, |v, _| assert_eq!(v.model.focus, Pane::Search));
+    crate::text_keys::single_line(vcx, "search box", &mut |c| view.read_with(c, |v, _| v.model.search.text.clone()));
+}

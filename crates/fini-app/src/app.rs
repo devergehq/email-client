@@ -162,6 +162,18 @@ fn compose_windows(cx: &mut App) -> usize {
         .count()
 }
 
+thread_local! {
+    static PLACED: std::cell::RefCell<Vec<(WindowKind, Bounds<gpui::Pixels>, Option<gpui::DisplayId>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Where each window `open` placed went, oldest first: its kind, bounds and
+/// the display they are on (None: the primary display). GPUI's test
+/// platform puts every window on its first display, so the tests read the
+/// placement Fini asked for here.
+pub fn placements() -> Vec<(WindowKind, Bounds<gpui::Pixels>, Option<gpui::DisplayId>)> {
+    PLACED.with(|p| p.borrow().clone())
+}
+
 pub fn open(cx: &mut App, model: impl FnOnce(SharedRef) -> WindowModel + 'static, origin: Option<gpui::AnyWindowHandle>) {
     let shared = shared(cx);
     let m = model(shared);
@@ -175,6 +187,7 @@ pub fn open(cx: &mut App, model: impl FnOnce(SharedRef) -> WindowModel + 'static
         _ => Bounds::centered(None, size(px(w), px(h)), cx),
     };
     let opts = window_options(m.kind, bounds);
+    PLACED.with(|p| p.borrow_mut().push((m.kind, bounds, opts.display_id)));
     cx.open_window(opts, move |window, cx| cx.new(|cx| MainView::new(m, origin, window, cx))).detach_and_log_err(cx);
 }
 

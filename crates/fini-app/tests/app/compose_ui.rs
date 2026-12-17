@@ -476,3 +476,177 @@ fn ui_cmd_w_closes_the_compose_window_keeping_the_draft() {
 fn ui_close_button_closes_the_compose_window_keeping_the_draft() {
     real_text(|cx| close_compose_window(cx, "close button"));
 }
+
+// ------------------------------------------------------------- macOS text keys (D164)
+
+fn header_text(v: &Entity<MainView>, c: &mut VisualTestContext) -> String {
+    model(v, c, |w| w.compose.as_ref().map(|h| h.draft.recipients.text.clone()).unwrap_or_default())
+}
+
+fn body_text(v: &Entity<MainView>, c: &mut VisualTestContext) -> String {
+    model(v, c, |w| w.compose.as_ref().map(|h| h.draft.body.text.clone()).unwrap_or_default())
+}
+
+#[test]
+fn ui_text_keys_in_the_compose_subject_and_to() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        click_at(&mut c, "compose-subject", 140.);
+        assert_eq!(focused(&v, &mut c), Some("subject"));
+        crate::text_keys::single_line(&mut c, "compose subject", &mut |c| header_text(&v, c));
+        assert_eq!(model(&v, &mut c, |w| fini_app::compose::subject(w)), Some(String::new()), "the composer's subject follows the field");
+        click_at(&mut c, "compose-to", 60.);
+        assert_eq!(focused(&v, &mut c), Some("to"));
+        crate::text_keys::single_line(&mut c, "compose To", &mut |c| header_text(&v, c));
+    });
+}
+
+#[test]
+fn ui_text_keys_in_the_compose_body() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        click(&mut c, "compose-body");
+        assert_eq!(focused(&v, &mut c), Some("body"));
+        crate::text_keys::single_line(&mut c, "compose body", &mut |c| body_text(&v, c));
+        crate::text_keys::multi_line(&mut c, "compose body", &mut |c| body_text(&v, c));
+    });
+}
+
+#[test]
+fn ui_text_keys_in_the_inline_reply() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        assert_eq!(focused(&v, &mut c), Some("body"));
+        crate::text_keys::single_line(&mut c, "inline reply", &mut |c| body_text(&v, c));
+        crate::text_keys::multi_line(&mut c, "inline reply", &mut |c| body_text(&v, c));
+    });
+}
+
+// ------------------------------------------------------------- spelling (REQ-CMP-51)
+
+/// Flags every word not in a short dictionary, with no suggestions: what
+/// NSSpellChecker does with "ljkhkdjsahf" (28.png).
+struct Dictionary;
+
+impl fini_app::platform::spelling::SpellCheck for Dictionary {
+    fn check(&self, text: &str) -> Vec<fini_app::platform::spelling::Misspelling> {
+        fini_app::platform::spelling::words(text)
+            .filter(|r| !["thanks", "hi", "there"].contains(&text[r.clone()].to_lowercase().as_str()))
+            .map(|range| fini_app::platform::spelling::Misspelling { range, suggestions: vec![] })
+            .collect()
+    }
+}
+
+/// A misspelt word is drawn once, with a row of dots under its own glyphs;
+/// it never adds a second, red copy of the word under the text (28.png).
+#[test]
+fn ui_misspelt_word_is_underlined_in_place_not_drawn_twice() {
+    real_text(|cx| {
+        fini_app::platform::spelling::install(std::sync::Arc::new(Dictionary));
+        let (v, mut c) = reader(cx);
+        keys(&mut c, "r");
+        type_text(&mut c, "Thanks");
+        let text = bounds(&mut c, "compose-body-text");
+        let body = bounds(&mut c, "compose-body");
+        let pad = f32::from(body.bottom() - text.bottom());
+        assert!(fini_app::views::compose::spelling_underlines().is_empty(), "a correct word has no underline");
+        keys(&mut c, "backspace backspace backspace backspace backspace backspace");
+        type_text(&mut c, "ljkhkdjsahf");
+        assert_eq!(body_text(&v, &mut c), "ljkhkdjsahf");
+        let text2 = bounds(&mut c, "compose-body-text");
+        let body2 = bounds(&mut c, "compose-body");
+        assert_eq!(text2.size.height, text.size.height, "the misspelt word is one line of text, as a correct one is");
+        let pad2 = f32::from(body2.bottom() - text2.bottom());
+        assert!((pad2 - pad).abs() < 0.5, "nothing is drawn under the text: {pad2} pt below it with a misspelling, {pad} pt without");
+        assert!(!drawn(&mut c, "spelling-ljkhkdjsahf"), "no second copy of the word is drawn");
+        let lines = fini_app::views::compose::spelling_underlines();
+        assert_eq!(lines.len(), 1, "one underline for one misspelt word: {lines:?}");
+        let (word, u) = &lines[0];
+        assert_eq!(word, "ljkhkdjsahf");
+        assert!(u.size.height <= px(3.), "the underline is a row of dots, not text: {u:?}");
+        assert!(u.top() >= text2.top() + px(12.) && u.bottom() <= text2.bottom() + px(2.), "the dots sit under the word's own line {text2:?}: {u:?}");
+        assert!(u.left() >= text2.left() - px(1.) && u.size.width >= px(40.), "the dots run under the word: {u:?}");
+    });
+}
+
+// ------------------------------------------------------------- compose placement
+
+/// The compose window opens over the main window where it is now: on the
+/// display it is on now, at its bounds now (resized after launch). Without
+/// a display, macOS put it on the primary display at the main window's
+/// display-relative position: over where the window was on a two-display
+/// Mac, not where it is. GPUI's test platform keeps every window on its
+/// first display, so this reads the placement Fini asked for.
+#[test]
+fn ui_compose_opens_over_the_main_window_where_it_is_now() {
+    real_text(|cx| {
+        let (_, main) = main_window(cx, "inbox");
+        let mut m = vcx(cx, main);
+        m.simulate_resize(size(px(1100.), px(800.)));
+        m.run_until_parked();
+        let now = window_bounds(cx, main);
+        assert_eq!(now.size.width, px(1100.), "the main window was resized after launch");
+        let on = vcx(cx, main).update(|w, cx| w.display(cx).map(|d| d.id()));
+        assert!(on.is_some(), "the main window is on a display");
+        let before = fini_app::app::placements().len();
+        keys(&mut m, "c");
+        cx.run_until_parked();
+        let placed = fini_app::app::placements();
+        assert_eq!(placed.len(), before + 1, "C opens one window");
+        let (kind, b, display) = placed.last().cloned().unwrap();
+        assert_eq!(kind, fini_app::state::layout::WindowKind::Compose);
+        assert_eq!(display, on, "the compose window opens on the display the main window is on now");
+        assert!(now.contains(&b.origin), "compose origin {:?} is over the main window as it is now {:?}", b.origin, now);
+        let off = f32::from(b.center().x - now.center().x).abs();
+        assert!(off <= 2.0, "centred across the main window's current width ({off} pt off)");
+    });
+}
+
+// ------------------------------------------------------------- preview (REQ-CMP-18)
+
+/// ⌥⌘P shows the message rendered, read-only; ⌥⌘P again gives back the
+/// untouched plain body. The draft and the sent MIME never see the HTML.
+#[test]
+fn ui_preview_renders_read_only_and_never_rewrites_the_body() {
+    real_text(|cx| {
+        let (_, v, h) = open_compose(cx);
+        let mut c = vcx(cx, h);
+        type_text(&mut c, "pat@example.com");
+        keys(&mut c, "enter");
+        click_at(&mut c, "compose-subject", 140.);
+        type_text(&mut c, "hi there mate");
+        click(&mut c, "compose-body");
+        type_text(&mut c, "Hi there buddy");
+        keys(&mut c, "alt-cmd-p");
+        assert!(drawn(&mut c, "compose-preview"), "⌥⌘P shows the preview");
+        assert!(drawn(&mut c, "compose-preview-render"), "the preview is the rendered message");
+        assert!(!drawn(&mut c, "compose-body"), "the editable body is hidden while previewing");
+        // Typing and deleting while previewing change nothing.
+        type_text(&mut c, "zzz");
+        keys(&mut c, "backspace alt-backspace cmd-backspace ctrl-k");
+        assert_eq!(body_text(&v, &mut c), "Hi there buddy", "the preview is read-only");
+        keys(&mut c, "alt-cmd-p");
+        assert!(drawn(&mut c, "compose-body") && !drawn(&mut c, "compose-preview"), "⌥⌘P again goes back to the body");
+        assert_eq!(body_text(&v, &mut c), "Hi there buddy", "the plain body is untouched");
+        type_text(&mut c, "!");
+        assert_eq!(body_text(&v, &mut c), "Hi there buddy!", "and editable again");
+        // The draft and the message as sent.
+        let shared = v.read_with(&c, |v, _| v.model.shared.clone());
+        let eng = fini_app::compose::engine(&shared);
+        let e = eng.borrow();
+        let comp = e.composers.values().find(|x| x.subject == "hi there mate").expect("the composer");
+        assert_eq!(comp.body, "Hi there buddy!", "the draft's body is the plain text");
+        let raw = String::from_utf8(fini_app::compose::mime::build(comp, 0)).unwrap();
+        let parsed = mail_parser::MessageParser::default().parse(raw.as_bytes()).expect("the MIME parses");
+        let plain = parsed.body_text(0).expect("a text/plain part").to_string();
+        let html = parsed.body_html(0).expect("a text/html part").to_string();
+        assert!(plain.starts_with("Hi there buddy!"), "text/plain is the plain body: {plain:?}");
+        assert!(!plain.contains('<'), "no HTML source in text/plain: {plain:?}");
+        assert!(html.contains("<p") && html.contains("Hi there buddy!"), "text/html is made from the plain body: {html:?}");
+        assert_eq!(html.matches("Hi there buddy").count(), 1, "the body appears once in text/html: {html:?}");
+        assert!(!html.contains("&lt;div"), "no escaped HTML source in text/html: {html:?}");
+    });
+}

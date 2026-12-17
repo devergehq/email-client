@@ -129,6 +129,165 @@ impl TextBuffer {
     pub fn is_empty(&self) -> bool {
         self.text.trim().is_empty()
     }
+
+    /// Where `unit` lands from the cursor, as a char offset.
+    fn target(&self, unit: Unit) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let n = chars.len();
+        let c = self.cursor.min(n);
+        let word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '\'';
+        match unit {
+            Unit::Char(d) => (c as isize + d).clamp(0, n as isize) as usize,
+            Unit::WordLeft => {
+                let mut i = c;
+                while i > 0 && !word(chars[i - 1]) {
+                    i -= 1;
+                }
+                while i > 0 && word(chars[i - 1]) {
+                    i -= 1;
+                }
+                i
+            }
+            Unit::WordRight => {
+                let mut i = c;
+                while i < n && !word(chars[i]) {
+                    i += 1;
+                }
+                while i < n && word(chars[i]) {
+                    i += 1;
+                }
+                i
+            }
+            Unit::LineStart => chars[..c].iter().rposition(|&ch| ch == '\n').map(|p| p + 1).unwrap_or(0),
+            Unit::LineEnd => chars[c..].iter().position(|&ch| ch == '\n').map(|p| c + p).unwrap_or(n),
+            Unit::DocStart => 0,
+            Unit::DocEnd => n,
+        }
+    }
+
+    /// Remove the chars between the cursor and `to` (either side), with undo.
+    fn delete_to(&mut self, to: usize) {
+        let (a, b) = (to.min(self.cursor), to.max(self.cursor));
+        self.anchor = None;
+        if a == b {
+            return;
+        }
+        self.snapshot();
+        let (ba, bb) = (self.byte(a), self.byte(b));
+        self.text.replace_range(ba..bb, "");
+        self.cursor = a;
+    }
+
+    /// Apply one macOS text-editing operation (D164).
+    pub fn apply(&mut self, op: TextOp) {
+        match op {
+            TextOp::Move(unit, extend) => {
+                if extend {
+                    self.anchor.get_or_insert(self.cursor);
+                } else if let Some(r) = self.selection() {
+                    // A move without Shift starts from the selection's
+                    // edge on its side; a char move stops there.
+                    self.anchor = None;
+                    let backward = matches!(unit, Unit::Char(-1) | Unit::WordLeft | Unit::LineStart | Unit::DocStart);
+                    self.cursor = if backward { r.start } else { r.end };
+                    if matches!(unit, Unit::Char(_)) {
+                        return;
+                    }
+                } else {
+                    self.anchor = None;
+                }
+                self.cursor = self.target(unit);
+                if self.anchor == Some(self.cursor) {
+                    self.anchor = None;
+                }
+            }
+            TextOp::Delete(unit) => {
+                if self.selection().is_some() {
+                    self.snapshot();
+                    self.cut_selection();
+                    return;
+                }
+                let to = self.target(unit);
+                self.delete_to(to);
+            }
+            TextOp::Kill => {
+                if self.selection().is_some() {
+                    self.snapshot();
+                    self.cut_selection();
+                    return;
+                }
+                // At a line's end ⌃K joins the next line, as in Cocoa.
+                let end = self.target(Unit::LineEnd);
+                let to = if end == self.cursor { self.target(Unit::Char(1)) } else { end };
+                self.delete_to(to);
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for TextBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// How far a text move or delete reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Char(isize),
+    WordLeft,
+    WordRight,
+    LineStart,
+    LineEnd,
+    DocStart,
+    DocEnd,
+}
+
+/// A macOS text-editing key, the same in every Fini text field (D164).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOp {
+    /// Move the cursor; `true` extends the selection (Shift).
+    Move(Unit, bool),
+    /// Delete from the cursor to the unit (or the selection).
+    Delete(Unit),
+    /// ⌃K: delete to the line's end, or join the next line at its end.
+    Kill,
+}
+
+impl TextOp {
+    /// The editing operation a keystroke means in a text field (Cocoa's
+    /// standard key bindings), or None. Plain ⌫ is left to the field, which
+    /// may give it a meaning of its own (a recipient token comes off).
+    pub fn from_stroke(s: &crate::keymap::Stroke) -> Option<TextOp> {
+        let (cmd, ctrl, alt, shift) = (s.cmd, s.ctrl, s.alt, s.shift);
+        let plain = !cmd && !ctrl && !alt;
+        let mv = |u: Unit| Some(TextOp::Move(u, shift));
+        match s.key.as_str() {
+            "left" if plain => mv(Unit::Char(-1)),
+            "right" if plain => mv(Unit::Char(1)),
+            "left" if alt && !cmd && !ctrl => mv(Unit::WordLeft),
+            "right" if alt && !cmd && !ctrl => mv(Unit::WordRight),
+            "left" if (cmd || ctrl) && !alt => mv(Unit::LineStart),
+            "right" if (cmd || ctrl) && !alt => mv(Unit::LineEnd),
+            "up" if cmd && !ctrl && !alt => mv(Unit::DocStart),
+            "down" if cmd && !ctrl && !alt => mv(Unit::DocEnd),
+            "home" if plain => mv(Unit::DocStart),
+            "end" if plain => mv(Unit::DocEnd),
+            "a" if ctrl && !cmd && !alt => mv(Unit::LineStart),
+            "e" if ctrl && !cmd && !alt => mv(Unit::LineEnd),
+            "b" if ctrl && !cmd && !alt => mv(Unit::Char(-1)),
+            "f" if ctrl && !cmd && !alt => mv(Unit::Char(1)),
+            "backspace" if alt && !cmd && !ctrl => Some(TextOp::Delete(Unit::WordLeft)),
+            "backspace" if cmd && !alt && !ctrl => Some(TextOp::Delete(Unit::LineStart)),
+            "h" if ctrl && !cmd && !alt && !shift => Some(TextOp::Delete(Unit::Char(-1))),
+            "delete" if plain => Some(TextOp::Delete(Unit::Char(1))),
+            "delete" if alt && !cmd && !ctrl => Some(TextOp::Delete(Unit::WordRight)),
+            "delete" if cmd && !alt && !ctrl => Some(TextOp::Delete(Unit::LineEnd)),
+            "d" if ctrl && !cmd && !alt && !shift => Some(TextOp::Delete(Unit::Char(1))),
+            "k" if ctrl && !cmd && !alt && !shift => Some(TextOp::Kill),
+            _ => None,
+        }
+    }
 }
 
 /// The entity at the start of `s` (which starts with `&`): its character and length.
