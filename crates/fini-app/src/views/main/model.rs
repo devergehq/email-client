@@ -734,6 +734,11 @@ impl WindowModel {
             };
             out.push((label, Some(v)));
         }
+        // The Outbox, while anything waits to send: compose's holds, sends on
+        // their way, queued and overdue (REQ-CMP-31, D168).
+        if self.outbox_len() > 0 {
+            out.push((View::Outbox.title(), Some(View::Outbox)));
+        }
         // Agent drafts is a tab over the list, not a sidebar row; Searches
         // appears only once a search is saved (D136).
         if !s.mailbox.saved_searches.is_empty() {
@@ -1877,6 +1882,11 @@ impl WindowModel {
         }
     }
 
+    /// Mail not yet sent: every send compose holds (D168).
+    pub fn outbox_len(&self) -> usize {
+        crate::compose::engine(&self.shared).borrow().sends.len()
+    }
+
     /// The unread-thread count shown against each [`Self::sidebar`] row
     /// (REQ-TRI-28), aligned with it; `None` where no count is drawn. The
     /// counts come from `Triage::inbox.sidebar_counts`.
@@ -1899,6 +1909,7 @@ impl WindowModel {
                     Some(View::Starred) => Some(c.view(&TView::Starred)),
                     Some(View::Snoozed) => Some(c.view(&TView::Snoozed)),
                     Some(View::Muted) => Some(c.view(&TView::Muted)),
+                    Some(View::Outbox) => Some(self.outbox_len()),
                     Some(_) => None,
                     None => self.sidebar_account(i).map(|a| c.accounts.get(&a).copied().unwrap_or(0)),
                 })
@@ -1906,7 +1917,8 @@ impl WindowModel {
         }
         // No hub, no counts: the shell's mailbox is a mirror of the hub and
         // never a second source (docs/design/PARITY.md: one data path).
-        rows.iter().map(|_| None).collect()
+        // The Outbox counts compose's sends, which the hub does not hold.
+        rows.iter().map(|(_, v)| (v == &Some(View::Outbox)).then(|| self.outbox_len())).collect()
     }
 
     /// The Critical row of the sidebar: unread critical threads in the filter,

@@ -285,20 +285,38 @@ pub fn offer_install(cx: &mut App, window: gpui::WindowHandle<MainView>) {
                     cx.quit();
                 }
                 InstallDecision::Defer(why) => {
-                    let _ = window.update(cx, |_, w, cx| {
-                        let _ = w.prompt(
-                            gpui::PromptLevel::Warning,
-                            &format!("Fini {version} can't install yet"),
-                            Some(&format!("{}. It installs when you quit with nothing left unsent.", deferred_reason(why))),
-                            &["OK"],
-                            cx,
-                        );
-                    });
+                    let (detail, show_outbox) = refusal(&shared, why);
+                    tracing::info!(%version, %why, "update: install refused");
+                    let buttons: &[&str] = if show_outbox { &REFUSAL_BUTTONS } else { &["OK"] };
+                    let answer = window.update(cx, |_, w, cx| w.prompt(gpui::PromptLevel::Warning, &format!("Fini {version} can't install yet"), Some(&detail), buttons, cx));
+                    if let (true, Ok(answer)) = (show_outbox, answer) {
+                        cx.spawn(async move |cx| {
+                            if answer.await == Ok(0) {
+                                let _ = window.update(cx, |v, w, cx| v.run("fini.go_to.outbox", None, w, cx));
+                            }
+                        })
+                        .detach();
+                    }
                 }
             }
         });
     })
     .detach();
+}
+
+/// The buttons of the alert when unsent mail keeps an update from installing.
+pub const REFUSAL_BUTTONS: [&str; 2] = ["Show Outbox", "OK"];
+
+/// What the "can't install yet" alert says, and whether it offers Show
+/// Outbox (D168). Unsent mail is named (“Subject” is waiting to send)
+/// rather than "the outbox is not empty", which named nothing the person
+/// could find.
+pub fn refusal(shared: &SharedRef, why: &str) -> (String, bool) {
+    let named = if why.contains("outbox") { crate::compose::engine(shared).borrow().blocking_send() } else { None };
+    match named {
+        Some(item) => (format!("{item}. Send it, edit it or discard it in the Outbox, then Fini installs the update when you quit."), true),
+        None => (format!("{}. It installs when you quit with nothing left unsent.", deferred_reason(why)), false),
+    }
 }
 
 /// The reason `may_install` gave, as the start of a sentence.
@@ -360,7 +378,10 @@ fn install_at_quit(cx: &mut App, shared: SharedRef) {
             let decision = update::may_install(blockers(cx, &shared));
             match decision {
                 InstallDecision::Install => install(&app, &version, shared.borrow().update.relaunch),
-                InstallDecision::Defer(why) => eprintln!("update: Fini {version} not installed at quit: {why}"),
+                InstallDecision::Defer(why) => {
+                    tracing::info!(%version, %why, "update: not installed at quit");
+                    eprintln!("update: Fini {version} not installed at quit: {why}");
+                }
             }
         }
         async {}

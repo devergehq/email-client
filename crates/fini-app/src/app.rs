@@ -61,6 +61,8 @@ pub fn shared(cx: &App) -> SharedRef {
 /// Install the global, the keystroke interceptor and the menus.
 pub fn init(cx: &mut App, shared: SharedRef) {
     crate::icons::register_fonts(cx);
+    // Held, queued and overdue sends are ticked by the app, not by drawing (D168).
+    crate::views::compose::start_ticker(cx, &shared);
     cx.set_global(FiniGlobal { shared, last_menus: None, menu_keys: vec![] });
     cx.intercept_keystrokes(|ev, window, cx| {
         let Some(Some(view)) = window.root::<MainView>() else { return };

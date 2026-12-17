@@ -663,6 +663,7 @@ impl MainView {
             let count = counts.get(i).cloned().flatten();
             let crit = (view == Some(View::Inbox) && critical > 0).then_some(critical);
             let aria = match (count.clone(), crit) {
+                (Some(n), _) if view == Some(View::Outbox) => format!("{label_text}, {n} waiting to send"),
                 (Some(n), Some(c)) => format!("{label_text}, {n} unread, {c} critical"),
                 (Some(n), None) => format!("{label_text}, {n} unread"),
                 _ => label_text.clone(),
@@ -712,6 +713,7 @@ impl MainView {
                 Some(View::Starred) => (Some("star"), 8.0, "Starred".into()),
                 Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into()),
                 Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into()),
+                Some(View::Outbox) => (Some("clock-4"), 8.0, "Outbox".into()),
                 Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone()),
                 Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone()),
                 _ => (None, 8.0, label_text.clone()),

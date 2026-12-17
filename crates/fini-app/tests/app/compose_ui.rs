@@ -783,3 +783,65 @@ fn ui_set_22_always_from_sender_is_saved_and_survives_a_restart() {
         assert!(!fini_app::reader::shared().borrow().policy_for("personal").allows("news@bakery.example"), "a removed row no longer allows");
     });
 }
+
+// ------------------------------------------------------------- send hold (D168)
+
+/// Write to Kate with this subject in a compose window and press ⌘↩. The
+/// engine's clock is fixed, so the test moves it with the app's.
+fn send_from_compose_window(cx: &mut TestAppContext, subject: &str) -> (AnyWindowHandle, fini_app::compose::EngineRef) {
+    let (main, v, h) = open_compose(cx);
+    let mut c = vcx(cx, h);
+    let eng = model(&v, &mut c, |m| fini_app::compose::engine(&m.shared));
+    eng.borrow_mut().set_clock(1_765_700_000_000);
+    type_text(&mut c, "kate@client.example");
+    keys(&mut c, "tab");
+    type_text(&mut c, subject);
+    keys(&mut c, "tab");
+    type_text(&mut c, "See you then.");
+    keys(&mut c, "cmd-enter");
+    cx.run_until_parked();
+    assert!(compose_windows(cx).is_empty(), "Send closes the compose window");
+    let e = eng.borrow();
+    assert_eq!(e.sends.len(), 1, "the send is held");
+    assert_eq!(e.sends[0].state, fini_app::compose::store::SendState::Held);
+    assert_eq!(e.sends[0].snapshot.subject, subject);
+    drop(e);
+    (main, eng)
+}
+
+#[test]
+fn cmp_28_a_held_send_is_released_with_no_composer_drawn() {
+    // Patrick's 0.1.14 send (D168): the hold was released only by a tick that
+    // drawing a composer scheduled, so once Send closed the composer the
+    // message stayed held for good.
+    real_text(|cx| {
+        let (main, eng) = send_from_compose_window(cx, "hi there mate");
+        let mut m = vcx(cx, main);
+        assert!(!drawn(&mut m, "compose-send"), "no composer is drawn anywhere");
+        let undo = eng.borrow().settings.undo_secs as i64 * 1000;
+        eng.borrow_mut().advance(undo + 1);
+        cx.executor().advance_clock(fini_app::views::compose::TICK * 2);
+        cx.run_until_parked();
+        let e = eng.borrow();
+        assert!(compose_windows(cx).is_empty());
+        assert!(e.sends.iter().all(|s| s.state != fini_app::compose::store::SendState::Held), "released after the hold, with no composer drawn: {:?}", e.sends.iter().map(|s| &s.state).collect::<Vec<_>>());
+        drop(e);
+        assert!(!drawn(&mut m, "compose-send"));
+    });
+}
+
+#[test]
+fn cmp_31_the_outbox_row_shows_a_held_send_and_its_actions_work() {
+    real_text(|cx| {
+        let (main, eng) = send_from_compose_window(cx, "hi there mate");
+        let mut m = vcx(cx, main);
+        assert!(drawn(&mut m, "sidebar-item-outbox"), "the Outbox row appears while a send waits");
+        click(&mut m, "sidebar-item-outbox");
+        assert!(drawn(&mut m, "outbox-row-0"), "the held send is listed");
+        assert!(drawn(&mut m, "outbox-send-0") && drawn(&mut m, "outbox-edit-0") && drawn(&mut m, "outbox-discard-0"));
+        click(&mut m, "outbox-discard-0");
+        assert!(eng.borrow().sends.is_empty(), "Discard drops it");
+        assert!(drawn(&mut m, "outbox-empty"));
+        assert!(!drawn(&mut m, "sidebar-item-outbox"), "the row goes once nothing waits");
+    });
+}

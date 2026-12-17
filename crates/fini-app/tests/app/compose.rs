@@ -1256,6 +1256,120 @@ fn cmp_40_overdue_rule_after_crash_or_sleep() {
     assert_eq!(env.sent(&env.me).len(), 2);
 }
 
+/// Compose a message to Kate in a compose window with this subject, and press Send.
+fn send_titled(env: &Env, w: &mut WindowModel, subject: &str, body: &str) {
+    w.run("fini.compose");
+    let mut cw = env.compose_window(w);
+    env.type_field(&mut cw, "kate@client.example");
+    env.type_body(&mut cw, body);
+    let id = *env.eng.borrow().composers.keys().last().unwrap();
+    env.eng.borrow_mut().get_mut(id).unwrap().subject = subject.into();
+    cw.run("fini.send");
+}
+
+#[test]
+fn cmp_40_hold_found_overdue_in_a_running_process_asks_instead_of_sending() {
+    // D168: the process kept running (the Mac slept, or nothing ticked) and
+    // the hold is found 16 minutes past its release. It is not sent.
+    let env = env();
+    let mut w = env.window();
+    send_titled(&env, &mut w, "hi there mate", "Late");
+    assert_eq!(env.eng.borrow().sends[0].state, SendState::Held);
+    env.advance(10_000 + 16 * 60_000);
+    w.run("fini.compose.tick");
+    env.pump();
+    assert!(env.sent(&env.me).is_empty(), "an overdue hold is never sent unasked");
+    assert_eq!(env.eng.borrow().sends[0].state, SendState::Overdue);
+    assert_eq!(env.store.load_all()[0].state, SendState::Overdue, "persisted");
+    assert!(!matches!(env.shared.borrow().mailbox.undo.peek(), Some(fini_core::undo::UndoEntry::SendHold { .. })), "its undo entry is gone");
+    // Asked: Send now sends it.
+    let key = env.eng.borrow().sends[0].key.clone();
+    w.run_arg("fini.outbox.send_now", Some(&key));
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 1);
+    assert!(env.eng.borrow().sends.is_empty());
+
+    // At most 15 minutes late in a running process: sent at once.
+    send_titled(&env, &mut w, "a bit late", "Fine");
+    env.advance(10_000 + 14 * 60_000);
+    w.run("fini.compose.tick");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 2, "14 minutes late still sends");
+
+    // Send Now and Quit sends every hold, however late.
+    send_titled(&env, &mut w, "quit", "Now");
+    env.advance(10_000 + 30 * 60_000);
+    w.run("fini.quit.send_now");
+    env.pump();
+    assert_eq!(env.sent(&env.me).len(), 3);
+}
+
+#[test]
+fn cmp_31_outbox_row_lists_engine_sends_with_their_state() {
+    let env = env();
+    let mut w = env.window();
+    let row = |w: &WindowModel| w.sidebar().iter().position(|(_, v)| v == &Some(View::Outbox));
+    assert_eq!(row(&w), None, "no Outbox row while nothing waits");
+    send_titled(&env, &mut w, "hi there mate", "Held");
+    let i = row(&w).expect("Outbox row while a send is held");
+    assert_eq!(w.sidebar()[i].0, "Outbox");
+    assert_eq!(w.sidebar_count_labels()[i].as_deref(), Some("1"), "the row counts the sends");
+    {
+        let e = env.eng.borrow();
+        assert_eq!(e.outbox_status(&e.sends[0]), "Sending in 10 s");
+    }
+    // Edit from the Outbox: the composer comes back, the send and its undo entry go.
+    let key = env.eng.borrow().sends[0].key.clone();
+    w.run_arg("fini.outbox.edit", Some(&key));
+    assert!(env.eng.borrow().sends.is_empty());
+    assert!(env.eng.borrow().composers.values().any(|c| c.subject == "hi there mate"), "back in compose");
+    assert!(!matches!(env.shared.borrow().mailbox.undo.peek(), Some(fini_core::undo::UndoEntry::SendHold { .. })));
+    assert_eq!(row(&w), None);
+
+    // Queued after a refusal: "Not sent: reason", then Discard.
+    *env.me.send.fail_status.lock().unwrap() = Some(400);
+    let mut w2 = env.window();
+    send_titled(&env, &mut w2, "refused", "No");
+    env.advance(10_001);
+    w2.run("fini.compose.tick");
+    env.pump();
+    let (key, status) = {
+        let e = env.eng.borrow();
+        let s = e.sends.iter().find(|s| s.snapshot.subject == "refused").unwrap();
+        (s.key.clone(), e.outbox_status(s))
+    };
+    assert!(status.starts_with("Not sent: ") && status.contains("Gmail 400"), "{status}");
+    w2.run_arg("fini.outbox.discard", Some(&key));
+    assert!(env.eng.borrow().sends.iter().all(|s| s.key != key));
+    assert!(env.sent(&env.me).is_empty(), "discarded, never sent");
+    // Overdue reads as Overdue.
+    send_titled(&env, &mut w2, "slept", "Zz");
+    env.advance(10_000 + 20 * 60_000);
+    w2.run("fini.compose.tick");
+    let e = env.eng.borrow();
+    assert!(e.outbox_status(&e.sends[0]).starts_with("Overdue"));
+}
+
+#[test]
+fn plt_14_update_refusal_names_the_unsent_message_and_offers_the_outbox() {
+    use fini_platform::update::{may_install, InstallBlockers, InstallDecision};
+    let env = env();
+    let mut w = env.window();
+    send_titled(&env, &mut w, "hi there mate", "Waiting");
+    let blockers = InstallBlockers { compose_has_unsaved_changes: false, outbox_len: env.eng.borrow().sends.len() };
+    let InstallDecision::Defer(why) = may_install(blockers) else { panic!("a held send blocks the install") };
+    let (detail, show_outbox) = fini_app::update::refusal(&env.shared, why);
+    assert!(detail.starts_with("\u{201c}hi there mate\u{201d} is waiting to send."), "{detail}");
+    assert!(show_outbox);
+    assert_eq!(fini_app::update::REFUSAL_BUTTONS[0], "Show Outbox");
+    // Show Outbox opens the view that lists it.
+    w.run("fini.go_to.outbox");
+    assert_eq!(w.view, View::Outbox);
+    // Unsaved compose text is not named as mail.
+    let (detail, show_outbox) = fini_app::update::refusal(&env.shared, "compose has unsaved changes");
+    assert!(!show_outbox && detail.starts_with("Compose has unsaved changes"), "{detail}");
+}
+
 // ------------------------------------------------------------- signatures
 
 #[test]

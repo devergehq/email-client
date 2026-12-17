@@ -6,7 +6,6 @@
 //! only from `crate::theme` (REQ-APP-01); every control has a role and a
 //! label (REQ-PLT-05).
 
-use crate::app::RunCommand;
 use crate::areas::Slot;
 use crate::compose::composer::{Composer, Field, SigState};
 use crate::compose::engine::{PickerKind, QuitState};
@@ -232,7 +231,6 @@ fn label(t: &Theme, text: impl Into<SharedString>, token: &str, size: &str) -> g
 
 thread_local! {
     static DRIVER: RefCell<Option<Rc<dyn Fn(&EngineRef)>>> = const { RefCell::new(None) };
-    static TICKING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The app's async executor runs compose's provider calls: it is handed the
@@ -286,22 +284,81 @@ pub fn kick(eng: &EngineRef) {
     }
 }
 
-/// Keep `fini.compose.tick` running while anything waits on time: a hold
-/// counting down, an autosave due, a queued retry, a quit in progress.
-fn schedule_tick(eng: &EngineRef, cx: &mut Context<MainView>) {
-    let busy = {
-        let e = eng.borrow();
-        !e.sends.is_empty() || e.composers.values().any(|c| c.dirty()) || e.quit.is_some() || !e.recovered
-    };
-    if !busy || TICKING.with(|t| t.replace(true)) {
-        return;
+/// How often the engine ticks while it is busy.
+pub const TICK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Start the app's compose ticker (D168). The engine wakes it whenever
+/// something starts to wait on time (a send held or queued, an edit to
+/// autosave, a quit, holds loaded at launch); it then ticks every
+/// [`TICK`] until nothing waits, whether or not any composer is drawn.
+/// Until 0.1.15 the tick was scheduled only while a composer was drawn, so a
+/// send whose composer had closed stayed in its hold for good.
+pub fn start_ticker(cx: &mut gpui::App, shared: &crate::views::main::model::SharedRef) {
+    let eng = crate::compose::engine(shared);
+    let acx = cx.to_async();
+    let weak = Rc::downgrade(shared);
+    let ticking = Rc::new(Cell::new(false));
+    let wake: Rc<dyn Fn()> = Rc::new(move || {
+        // Never touches the engine or the app here: the engine may be
+        // borrowed by the caller. The loop runs on the next turn.
+        if ticking.replace(true) {
+            return;
+        }
+        let weak = weak.clone();
+        let ticking = ticking.clone();
+        acx.spawn(async move |cx| loop {
+            cx.background_executor().timer(TICK).await;
+            let busy = cx.update(|cx| match weak.upgrade() {
+                Some(shared) => tick_app(cx, &shared),
+                None => false,
+            });
+            if !busy {
+                ticking.set(false);
+                break;
+            }
+        })
+        .detach();
+    });
+    eng.borrow_mut().set_waker(wake);
+    // Holds left by the last run wait to be looked at (REQ-CMP-40).
+    eng.borrow().wake();
+}
+
+/// One tick of the app (D168): every main window runs `fini.compose.tick`
+/// (the first one does the engine's work, each keeps its own toast); with no
+/// window open the engine ticks alone. Returns whether the engine still waits.
+pub fn tick_app(cx: &mut gpui::App, shared: &crate::views::main::model::SharedRef) -> bool {
+    let eng = crate::compose::engine(shared);
+    let mut ran = false;
+    for h in cx.windows().into_iter().filter_map(|w| w.downcast::<MainView>()) {
+        let r = h.update(cx, |v, window, cx| {
+            if !Rc::ptr_eq(&v.model.shared, shared) {
+                return false;
+            }
+            v.run("fini.compose.tick", None, window, cx);
+            true
+        });
+        ran |= r.unwrap_or(false);
     }
-    cx.spawn(async move |_this, cx| {
-        cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-        TICKING.with(|t| t.set(false));
-        cx.update(|app| app.dispatch_action(&RunCommand { id: "fini.compose.tick".into(), arg: None }));
-    })
-    .detach();
+    if !ran {
+        crate::compose::tick_engine(shared, &eng);
+        let ready = {
+            let mut e = eng.borrow_mut();
+            let now = e.now();
+            if let Some(QuitState::Sending { until_ms }) = e.quit {
+                if !e.sends.iter().any(|s| s.state == SendState::Sending) || now >= until_ms {
+                    e.quit = Some(QuitState::Ready);
+                }
+            }
+            e.quit == Some(QuitState::Ready)
+        };
+        if ready {
+            eng.borrow_mut().quit = None;
+            cx.quit();
+        }
+    }
+    let busy = eng.borrow().busy();
+    busy
 }
 
 pub fn render(area: &ComposeArea, slot: Slot, w: &WindowModel, cx: &mut Context<MainView>) -> Option<AnyElement> {
@@ -309,8 +366,8 @@ pub fn render(area: &ComposeArea, slot: Slot, w: &WindowModel, cx: &mut Context<
     kick(&eng);
     let t = w.shared.borrow().theme();
     match slot {
+        Slot::List if w.view == crate::state::mailbox::View::Outbox => Some(outbox_list(&t, &eng, cx)),
         Slot::Compose => {
-            schedule_tick(&eng, cx);
             let host = w.compose.as_ref()?;
             // A compose window drawn before any command ran: its Draft.id names the composer.
             let id = area.active().or_else(|| eng.borrow().hosts.get(&host.draft.id).copied())?;
@@ -1057,6 +1114,85 @@ fn composer(t: &Theme, w: &WindowModel, e: &engine::ComposeEngine, c: &Composer,
         .child(div().flex_1())
         .child(txt(t, format!("Undo send: {} s", e.settings.undo_secs), 12.0, 400.0, h(t, "text.tertiary")).probe("compose-undo"));
     outer.child(col).child(bar).into_any_element()
+}
+
+/// The Outbox (REQ-CMP-31, D168): every send the engine holds, in its hold,
+/// on its way, queued after a failure or overdue, each with its state and
+/// *Send now*, *Edit* and *Discard* (none while it is on its way).
+fn outbox_list(t: &Theme, eng: &EngineRef, cx: &mut Context<MainView>) -> AnyElement {
+    let e = eng.borrow();
+    let n = e.sends.len();
+    let mut rows = div().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(6.));
+    if n == 0 {
+        rows = rows.child(div().px(px(12.)).py(px(10.)).child(txt(t, "Nothing is waiting to send.", 13.0, 400.0, h(t, "text.tertiary")).probe("outbox-empty")));
+    }
+    for (i, s) in e.sends.iter().enumerate() {
+        let subject = if s.snapshot.subject.trim().is_empty() { "(no subject)".to_string() } else { s.snapshot.subject.clone() };
+        let status = e.outbox_status(s);
+        let to = s.snapshot.to.trim().to_string();
+        // Offline is waiting, not failing: only a refusal or an overdue send is red.
+        let attention = match &s.state {
+            SendState::Overdue => true,
+            SendState::Queued { error } => !error.starts_with("Offline"),
+            _ => false,
+        };
+        let mut row = div()
+            .id(("outbox-row", i))
+            .debug_selector(move || format!("outbox-row-{i}"))
+            .role(Role::ListItem)
+            .aria_label(SharedString::from(format!("{subject}, {status}")))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(6.))
+            .hover(|d| d.bg(h(t, "bg.row.hover")))
+            .child(crate::icons::icon(if attention { "triangle-alert" } else { "clock-4" }, 14.0, h(t, if attention { "critical.text" } else { "text.secondary" })))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(txt(t, subject, 13.0, 600.0, h(t, "text.primary")).whitespace_nowrap().probe(format!("outbox-subject-{i}")))
+                    .when(!to.is_empty(), |d| d.child(txt(t, format!("To {to}"), 12.0, 400.0, h(t, "text.secondary")).whitespace_nowrap()))
+                    .child(txt(t, status, 12.0, 400.0, h(t, if attention { "critical.text" } else { "text.tertiary" })).probe(format!("outbox-status-{i}"))),
+            );
+        if s.state != SendState::Sending {
+            for (name, text, cmd) in [("discard", "Discard", "fini.outbox.discard"), ("edit", "Edit", "fini.outbox.edit"), ("send", "Send now", "fini.outbox.send_now")] {
+                let key = s.key.clone();
+                let sel = format!("outbox-{name}-{i}");
+                row = row.child(
+                    div()
+                        .id(SharedString::from(sel.clone()))
+                        .debug_selector(move || sel.clone())
+                        .role(Role::Button)
+                        .aria_label(SharedString::from(text))
+                        .px(px(SPACING[3]))
+                        .py(px(SPACING[1]))
+                        .rounded(px(RADIUS_CHIP))
+                        .bg(h(t, "bg.badge"))
+                        .child(label(t, text, "text.primary", "font.ui"))
+                        .on_click(cx.listener(move |v, _: &ClickEvent, window, cx| v.run(cmd, Some(&key), window, cx))),
+                );
+            }
+        }
+        rows = rows.child(row);
+    }
+    div()
+        .id("outbox")
+        .debug_selector(|| "outbox".into())
+        .role(Role::List)
+        .aria_label(SharedString::from(format!("Outbox, {n} message{}", if n == 1 { "" } else { "s" })))
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_y_scroll()
+        .child(div().px(px(20.)).pt(px(14.)).pb(px(6.)).child(txt(t, "Outbox", 15.0, 700.0, h(t, "text.primary"))))
+        .child(rows)
+        .into_any_element()
 }
 
 fn overlay(t: &Theme, eng: &EngineRef, cx: &mut Context<MainView>) -> Option<AnyElement> {

@@ -92,6 +92,31 @@ pub fn use_file_store(shared: &SharedRef, path: std::path::PathBuf) {
     engine(shared).borrow_mut().set_store(Box::new(store::JsonFileStore { path }));
 }
 
+/// The engine's side of the periodic tick, needing no window and no
+/// composer on screen (D168): holds left from the last run are looked at
+/// once (REQ-CMP-40), drafts autosave, expired holds are released (or found
+/// overdue), and the shared undo stack follows. Returns whether holds were
+/// resumed, so a window puts their countdown up.
+pub fn tick_engine(shared: &SharedRef, eng: &EngineRef) -> bool {
+    let (resume, released) = {
+        let mut e = eng.borrow_mut();
+        let resume = if e.recovered { vec![] } else { e.recover() };
+        e.autosave();
+        (resume, e.release_due(false))
+    };
+    {
+        let mut s = shared.borrow_mut();
+        for (key, account, at) in &resume {
+            s.mailbox.undo.push(UndoEntry::SendHold { account: account.clone(), draft: DraftId::new(key.clone()), release_at_ms: *at });
+        }
+        for k in &released {
+            s.mailbox.undo.remove_send_hold(&DraftId::new(k.clone()));
+        }
+    }
+    crate::views::compose::kick(eng);
+    !resume.is_empty()
+}
+
 /// Where a composer is shown in a window.
 #[derive(Default)]
 pub struct ComposeArea {
@@ -432,27 +457,11 @@ impl ComposeArea {
         }
     }
 
-    /// Release expired holds, autosave, toast countdown, quit (the periodic tick).
+    /// The periodic tick in a window: the engine's tick, then this window's
+    /// countdown toast and the quit in progress.
     fn tick(&self, w: &mut WindowModel, eng: &EngineRef) {
-        let released = {
-            let mut e = eng.borrow_mut();
-            if !e.recovered {
-                let resume = e.recover();
-                let mut s = w.shared.borrow_mut();
-                for (key, account, at) in resume {
-                    s.mailbox.undo.push(UndoEntry::SendHold { account, draft: DraftId::new(key), release_at_ms: at });
-                }
-            }
-            e.autosave();
-            e.release_due(false)
-        };
-        {
-            let mut s = w.shared.borrow_mut();
-            for k in &released {
-                s.mailbox.undo.remove_send_hold(&DraftId::new(k.clone()));
-            }
-        }
-        self.toast(w, eng);
+        let resumed = tick_engine(&w.shared, eng);
+        self.toast(w, eng, resumed);
         let mut e = eng.borrow_mut();
         let now = e.now();
         if let Some(QuitState::Sending { until_ms }) = e.quit {
@@ -467,17 +476,23 @@ impl ComposeArea {
         }
     }
 
-    fn toast(&self, w: &mut WindowModel, eng: &EngineRef) {
+    /// The undo-send countdown toast. `start` puts it up (a send, or holds
+    /// resumed at launch); main windows always carry it (a compose window
+    /// closes on Send), and other windows only count down one they show, so
+    /// a thread window does not grow one (D168).
+    fn toast(&self, w: &mut WindowModel, eng: &EngineRef, start: bool) {
         let e = eng.borrow();
         let now = e.now();
         let held = e.sends.iter().filter(|s| s.state == store::SendState::Held).max_by_key(|s| s.release_at_ms);
+        let showing = w.toast.as_deref().is_some_and(|t| t.starts_with("Sending in")) || w.kind == WindowKind::Viewer;
         match held {
+            Some(_) if !start && !showing => {}
             Some(s) => {
                 let secs = ((s.release_at_ms - now).max(0) + 999) / 1000;
                 w.toast = Some(format!("Sending in {secs} s · Undo"));
             }
             None if w.toast.as_deref().is_some_and(|t| t.starts_with("Sending in")) => {
-                w.toast = Some(if e.sends.iter().any(|s| matches!(s.state, store::SendState::Queued { .. })) { "Message in Outbox".into() } else { "Message sent".into() });
+                w.toast = Some(if e.sends.iter().any(|s| matches!(s.state, store::SendState::Queued { .. } | store::SendState::Overdue)) { "Message in Outbox".into() } else { "Message sent".into() });
             }
             None => {}
         }
@@ -518,7 +533,7 @@ impl ComposeArea {
         }
         Self::clear_marker(w, &thread);
         self.close_host(w);
-        self.toast(w, eng);
+        self.toast(w, eng, true);
         if done.is_some() {
             let n = w.rows().len();
             if w.cursor >= n {
@@ -721,6 +736,8 @@ impl Area for ComposeArea {
         let eng = engine(&w.shared);
         let handled = self.run_cmd(w, &eng, cmd, arg);
         crate::views::compose::kick(&eng);
+        // A hold, an edit, a quit: the app ticks while anything waits (D168).
+        eng.borrow().wake();
         handled
     }
 
@@ -1136,7 +1153,11 @@ impl ComposeArea {
             "fini.outbox.send_now" | "fini.outbox.edit" | "fini.outbox.discard" => {
                 let Some(key) = arg else { return false };
                 let choice = cmd.trim_start_matches("fini.outbox.");
-                let id = eng.borrow_mut().overdue(key, choice);
+                let id = eng.borrow_mut().outbox_action(key, choice);
+                // Whatever was chosen, the send's undo entry (if it was in its hold) goes.
+                if !eng.borrow().sends.iter().any(|s| s.key == key && s.state == store::SendState::Held) {
+                    w.shared.borrow_mut().mailbox.undo.remove_send_hold(&DraftId::new(key.to_string()));
+                }
                 if let Some(id) = id {
                     let thread = eng.borrow().get(id).and_then(|c| c.reply_thread.clone());
                     self.show(w, &eng, id, thread);
