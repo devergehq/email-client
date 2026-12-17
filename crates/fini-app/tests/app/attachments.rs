@@ -849,6 +849,7 @@ fn att_27_strip_focus_next_open_leave_by_key_and_palette() {
             [Call::Open(p)] => assert_eq!(std::fs::read(p).unwrap(), pdf("3"), "opens the third in its default app"),
             c => panic!("{c:?}"),
         }
+        assert!(r.w.compose.is_none(), "Enter on a chip opens the file, not a reply (REQ-KEY-34)");
         run(&mut r.w, "left", "fini.attachment.previous");
         assert_eq!(focused(&mut r.w), Some(1));
         run(&mut r.w, "escape", "fini.attachment.leave");

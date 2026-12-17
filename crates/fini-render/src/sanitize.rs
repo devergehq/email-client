@@ -39,6 +39,10 @@ pub struct Sanitized {
     pub resources: Vec<RemoteResource>,
     pub cids: Vec<String>,
     pub colours: ColourFacts,
+    /// The mail ships styles of its own: a `<style>` block, or a
+    /// `font-family` anywhere (inline `style` or `<font face>`). Such mail
+    /// gets no reader stylesheet (REQ-RDR-34, D166).
+    pub own_styles: bool,
 }
 
 /// The href of the quote expand control.
@@ -57,7 +61,8 @@ pub fn sanitize(html: &str) -> Sanitized {
     let mut quotes: Vec<Handle> = Vec::new();
     let mut head_styles: Vec<String> = Vec::new();
     let mut body: Option<Handle> = None;
-    walk(&dom.document, false, false, &mut c, &mut colours, &mut quotes, &mut head_styles, &mut body);
+    let mut own_styles = false;
+    walk(&dom.document, false, false, &mut c, &mut colours, &mut quotes, &mut head_styles, &mut body, &mut own_styles);
 
     let (body_open, body_node) = match &body {
         Some(b) => (body_wrapper(b), b.clone()),
@@ -80,6 +85,7 @@ pub fn sanitize(html: &str) -> Sanitized {
         resources: c.resources,
         cids: c.cids,
         colours,
+        own_styles,
     }
 }
 
@@ -157,6 +163,7 @@ fn walk(
     quotes: &mut Vec<Handle>,
     head_styles: &mut Vec<String>,
     body: &mut Option<Handle>,
+    own_styles: &mut bool,
 ) {
     let tag = local(h);
     let mut hidden = hidden;
@@ -183,7 +190,13 @@ fn walk(
         if style_facts.as_ref().is_some_and(|f| f.hidden) {
             hidden = true;
         }
+        if t == "style" || (t == "font" && attr(h, "face").is_some()) {
+            *own_styles = true;
+        }
         if let Some(s) = attr(h, "style") {
+            if s.to_ascii_lowercase().contains("font-family") {
+                *own_styles = true;
+            }
             if css_sets_colours(&s) {
                 colours.sets_colours = true;
             }
@@ -266,11 +279,11 @@ fn walk(
     }
     let kids: Vec<Handle> = h.children.borrow().clone();
     for k in kids {
-        walk(&k, hidden, in_quote, c, colours, quotes, head_styles, body);
+        walk(&k, hidden, in_quote, c, colours, quotes, head_styles, body, own_styles);
     }
     if let NodeData::Element { template_contents, .. } = &h.data {
         if let Some(t) = template_contents.borrow().as_ref() {
-            walk(t, hidden, in_quote, c, colours, quotes, head_styles, body);
+            walk(t, hidden, in_quote, c, colours, quotes, head_styles, body, own_styles);
         }
     }
 }

@@ -129,7 +129,9 @@ The result, the scores and the screenshots go in `docs/spikes/html-rendering.md`
 
 ## Remote content
 
-Every remote resource a message references is blocked by default: the full list in REQ-SEC-08 (`img`, CSS `url()`, `@import`, `@font-face`, `link rel=prefetch|preload|dns-prefetch`, `iframe`, `video`, `audio`, `object`), not only images and stylesheets. A banner above the body says how many remote resources were blocked and offers: load once, always load from this sender, always load from this domain. The banner also says, in one line, what loading costs (SEC D3): "Loading remote content tells the sender's servers your IP address and when you read this." A per-account setting can allow remote content from contacts Patrick has written to.
+Every remote resource a message references is blocked by default: the full list in REQ-SEC-08 (`img`, CSS `url()`, `@import`, `@font-face`, `link rel=prefetch|preload|dns-prefetch`, `iframe`, `video`, `audio`, `object`), not only images and stylesheets. A banner above the body says how many remote resources were blocked and offers: load once, always load from this sender, always load from this domain. The banner also says, in one line, what loading costs (SEC D3): "Loading remote content tells the sender's servers your IP address and when you read this." A per-account setting can allow remote content from contacts Patrick has written to. A global setting, Settings › Privacy & Security › *Remote content in messages*, chooses **Ask** (the default: block, and show the banner), **Always** (load every remote image from every sender, with no banner) or **Never** (block, and offer no way to load; allow-list entries and "load once" are ignored) (D167).
+
+**Trackers are blocked in every mode**, Always included: the tracker rule below runs before the setting is consulted. Under Always a message whose only blocked resources are trackers shows a quiet "N trackers blocked" line and no choices.
 
 When remote content is allowed, it is fetched by Fini's Rust HTTP client (not by the renderer), with no cookies, no `Referer`, and a generic user agent, then handed to the renderer as local bytes.
 
@@ -150,6 +152,19 @@ Most HTML mail is designed for a white background. Inverting it blindly breaks l
 3. **Everything else** (designed mail with explicit colours): render it unchanged on a light "paper" card with rounded corners, inset from the dark reader background, so it reads as a document placed on the dark surface.
 
 A per-message toggle (and a setting for the default) switches between "Original" and "Adapted". Fini does not ship an algorithmic colour inverter in v1.
+
+## Default reader stylesheet
+
+Much HTML mail ships no CSS of its own (GitHub and most other notification mail): an HTML renderer then falls back to the browser's user-agent defaults, which means Times at 16 px, flush against the card's edges. Apple Mail lays its own stylesheet underneath such mail, and so does Fini (D166).
+
+When a message ships **no styles of its own**, that is it has no `<style>` block and declares no `font-family` anywhere (inline `style` or `<font face>`), Fini places a reader stylesheet before the message's own inline styles:
+
+- the system font (`-apple-system`, SF) at 14 px with a 1.5 line height;
+- 16 px of padding round the body, in place of the user-agent's 8 px margin;
+- text in the theme's primary text colour and links in its link (accent) colour, each for the scheme the message is rendered in, so a message on the light paper card in dark mode keeps dark text;
+- images and tables no wider than the column.
+
+The message's inline styles come later in the cascade and still win. Mail that ships its own styles gets nothing from this stylesheet: it renders exactly as before.
 
 ## Plain text and the fallback renderer
 
@@ -331,3 +346,5 @@ This file depends on statements in files being revised elsewhere. They must say 
   Acceptance: Exporting a fixture with remote images shows the warning line, writes the file under the per-session directory with mode `0700` on the directory, makes zero remote requests in a network capture while the browser displays it, and the file is gone after quitting Fini.
 - **REQ-RDR-33** Fetched raw source is cached only encrypted under the SEC cache key, and "Save as .eml" writes a file carrying the quarantine attribute.
   Acceptance: After opening the raw source of a fixture with a unique subject, `strings -a` over Fini's whole cache directory does not find that subject, and `xattr -p com.apple.quarantine` on the saved `.eml` returns a value naming Fini.
+- **REQ-RDR-34** HTML mail that ships no styles of its own (no `<style>` block, no `font-family`) renders with Fini's reader stylesheet underneath its inline styles: the system font at 14 px with a 1.5 line height, 16 px of body padding, theme text and link colours for the render scheme, and images no wider than the column. Mail that ships its own styles renders exactly as it would without the stylesheet (D166).
+  Acceptance: A fixture GitHub notification (no CSS) renders in the system sans font, not Times: its glyph run matches `system-ui` at 14 px; its first ink is at least 16 px from the left edge; consecutive lines are 21 px ± 1 apart; its link pixels are the theme link colour; its text meets 4.5:1 contrast on the light and on the dark scheme; and a 1200 px image in it lays out no wider than the column. A fully styled fixture newsletter renders pixel-identical with and without the stylesheet.

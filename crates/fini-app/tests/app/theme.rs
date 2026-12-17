@@ -396,3 +396,22 @@ fn app_16_design_frame_export_matches_tokens() {
     }
     assert!(diffs.is_empty(), "{diffs:#?}");
 }
+
+// ───────────────────────── REQ-RDR-34 (D166) ─────────────────────────
+
+#[test]
+fn rdr_34_reader_ink_is_the_theme_text_and_link_colour() {
+    let t = Theme::default();
+    let ink = t.reader_ink();
+    // fini-render's defaults are Fini Blue's: the two must not drift apart.
+    assert_eq!(ink, fini_render::render::ReaderInk::default());
+    let dark = Theme { appearance: Appearance::Dark, ..t.clone() };
+    assert_eq!(ink.text_light, t.c("text.primary").to_hex().to_lowercase());
+    assert_eq!(ink.text_dark, dark.c("text.primary").to_hex().to_lowercase());
+    assert_eq!(ink.link_light, t.accent(AccentRole::Link).to_hex().to_lowercase());
+    assert_eq!(ink.link_dark, dark.accent(AccentRole::Link).to_hex().to_lowercase());
+    // Another accent gives another link colour, whatever the app's appearance.
+    let teal = Theme { accent: &ACCENT_SETS[4], appearance: Appearance::Dark, ..Theme::default() };
+    assert_eq!(teal.reader_ink().link_light, "#0b7471");
+    assert_eq!(teal.reader_ink().link_dark, "#4fc9c2");
+}

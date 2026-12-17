@@ -194,6 +194,8 @@ pub fn apply_settings(hub: &Hub, s: &crate::settings::Settings) {
         }
     }
     *hub.account_order.lock().unwrap() = s.accounts.iter().map(|a| (a.account_id(), a.color)).collect();
+    // The reader's remote-content mode (REQ-SET-26, D167).
+    crate::reader::apply_remote_settings(s);
     hub.request(super::engine::Cmd::PollInterval(s.general.poll_interval_ms()));
     hub.bump();
 }

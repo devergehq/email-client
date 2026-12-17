@@ -6,7 +6,7 @@
 use super::model::RemoteException;
 use super::Settings;
 use fini_core::{LabelDelta, MailClass, Message, TriageAction};
-use fini_render::remote::{RemoteChoice, RemotePolicy};
+use fini_render::remote::{RemoteChoice, RemoteMode, RemotePolicy};
 use fini_triage::notify::{Alert, NotifyPolicy};
 use fini_triage::TriageSettings;
 
@@ -108,7 +108,7 @@ impl Settings {
     /// The reader's allow list for an account (REQ-SET-22): the exception
     /// rows for that account (or for every account when the row has none).
     pub fn remote_policy(&self, account: &str) -> RemotePolicy {
-        let mut p = RemotePolicy::default();
+        let mut p = RemotePolicy { mode: self.remote_mode(), ..Default::default() };
         for e in self.privacy.remote_content_exceptions.iter().filter(|e| e.account.is_empty() || e.account == account) {
             match e.kind.as_str() {
                 "domain" => p.domains.insert(e.value.to_ascii_lowercase()),
@@ -118,11 +118,19 @@ impl Settings {
         p
     }
 
-    /// Whether remote content loads for a message (REQ-SET-16, REQ-SET-22).
-    /// `written_to` says whether the sender is in this account's Sent mail.
+    /// The global remote-content mode (REQ-SET-26, D167).
+    pub fn remote_mode(&self) -> RemoteMode {
+        RemoteMode::parse(&self.privacy.remote_content)
+    }
+
+    /// Whether remote content loads for a message (REQ-SET-16, REQ-SET-22,
+    /// REQ-SET-26). `written_to` says whether the sender is in this account's
+    /// Sent mail.
     pub fn remote_allowed(&self, account: &str, sender: &str, written_to: bool) -> bool {
-        if self.privacy.remote_content == "load" {
-            return true;
+        match self.remote_mode() {
+            RemoteMode::Always => return true,
+            RemoteMode::Never => return false,
+            RemoteMode::Ask => {}
         }
         if self.account(account).is_some_and(|a| a.remote_content_sent_to) && written_to {
             return true;
@@ -130,9 +138,9 @@ impl Settings {
         self.remote_policy(account).allows(sender)
     }
 
-    /// Whether tracking pixels are blocked: always while remote content is blocked.
+    /// Whether tracking pixels are blocked: in every mode (D167).
     pub fn blocks_trackers(&self) -> bool {
-        self.privacy.remote_content == "block" || self.privacy.block_trackers
+        true
     }
 
     /// The reader banner's "Always from this sender / domain" adds a row (REQ-RDR-11).
@@ -143,9 +151,14 @@ impl Settings {
             RemoteChoice::AlwaysFromSender => ("sender", sender),
             RemoteChoice::AlwaysFromDomain => ("domain", sender.rsplit('@').next().unwrap_or("").to_string()),
         };
+        self.add_remote_exception_row(RemoteException { kind: kind.into(), value, account: account.into(), added: date.into() });
+    }
+
+    /// Add one exception row unless the same kind, value and account is there.
+    pub fn add_remote_exception_row(&mut self, row: RemoteException) {
         let rows = &mut self.privacy.remote_content_exceptions;
-        if !rows.iter().any(|r| r.kind == kind && r.value == value && r.account == account) {
-            rows.push(RemoteException { kind: kind.into(), value, account: account.into(), added: date.into() });
+        if !rows.iter().any(|r| r.kind == row.kind && r.value == row.value && r.account == row.account) {
+            rows.push(row);
         }
     }
 

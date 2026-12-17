@@ -159,7 +159,7 @@ fn set_03_first_launch_shows_every_default() {
         ("notify.marketing", "None"),
         ("notify.screener", "Badge only"),
         ("notify.preview", "When unlocked"),
-        ("privacy.remote_content", "Block"),
+        ("privacy.remote_content", "Ask"),
         ("privacy.lock_after", "Never"),
         ("advanced.log_level", "Info"),
         ("advanced.sync_page_size", "500"),
@@ -623,4 +623,47 @@ fn set_07_account_name_defaults_and_shows_in_the_sidebar_short_label_stays_short
     // The short label keeps its 2–4 rule; the name has none.
     assert!(valid_label("DEV") && !valid_label("Deverge"));
     assert_eq!(s.account("g").unwrap().label, "ME");
+}
+
+// ───────────────────────── REQ-SET-26 (D167) ─────────────────────────
+
+#[test]
+fn set_26_remote_content_ask_always_never_persists() {
+    use fini_render::remote::RemoteMode;
+    let c = schema::control("privacy.remote_content").expect("the control exists");
+    assert_eq!(c.options(), vec![(json!("ask"), "Ask"), (json!("always"), "Always"), (json!("never"), "Never")], "three choices, in this order");
+    let s = Settings::default();
+    assert_eq!(s.get("privacy.remote_content"), Some(json!("ask")), "Ask is the default");
+    assert_eq!(s.remote_mode(), RemoteMode::Ask);
+
+    // Choosing Always writes it to settings.json, and a fresh load reads it back.
+    let dir = tmp("set26");
+    let mut s = Settings::default();
+    s.set("privacy.remote_content", json!("always")).unwrap();
+    s.save(&dir).unwrap();
+    let text = std::fs::read_to_string(Settings::path_in(&dir)).unwrap();
+    assert!(text.contains("\"remote_content\": \"always\""), "{text}");
+    let back = Settings::load(&dir);
+    assert_eq!(back.get("privacy.remote_content"), Some(json!("always")));
+    assert_eq!(back.remote_mode(), RemoteMode::Always);
+    let mut never = back.clone();
+    never.set("privacy.remote_content", json!("never")).unwrap();
+    assert_eq!(never.remote_mode(), RemoteMode::Never);
+
+    // Trackers stay blocked in every mode: the toggle cannot be turned off.
+    for mode in ["ask", "always", "never"] {
+        let mut t = Settings::default();
+        t.set("privacy.remote_content", json!(mode)).unwrap();
+        t.set("privacy.block_trackers", json!(false)).unwrap();
+        assert_eq!(t.get("privacy.block_trackers"), Some(json!(true)), "trackers stay blocked under {mode}");
+    }
+
+    // 0.1.14's stored values read as the new ones.
+    for (old, new) in [("block", "ask"), ("load", "always")] {
+        let mut tree = Settings::default().to_value();
+        tree["privacy"]["remote_content"] = json!(old);
+        let d = tmp(&format!("set26-{old}"));
+        std::fs::write(Settings::path_in(&d), serde_json::to_string(&tree).unwrap()).unwrap();
+        assert_eq!(Settings::load(&d).get("privacy.remote_content"), Some(json!(new)), "{old} reads as {new}");
+    }
 }

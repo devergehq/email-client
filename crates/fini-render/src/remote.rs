@@ -30,9 +30,44 @@ impl TrackerList {
     }
 }
 
-/// Persistent choices: senders and domains whose remote content loads (stored by fini-store).
+/// The global remote-content setting (REQ-SET-26, D167).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteMode {
+    /// Blocked, with the banner and its three choices (04).
+    #[default]
+    Ask,
+    /// Every remote image that is not a tracker loads, from every sender; no banner.
+    Always,
+    /// Blocked, with no Load choice; allow-list rows and "load once" are ignored.
+    Never,
+}
+
+impl RemoteMode {
+    /// A stored value, including 0.1.14's `block` (Ask) and `load` (Always).
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "always" | "load" => Self::Always,
+            "never" => Self::Never,
+            _ => Self::Ask,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Always => "always",
+            Self::Never => "never",
+        }
+    }
+}
+
+/// Persistent choices: the global mode, and senders and domains whose remote
+/// content loads under Ask (stored by fini-store).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemotePolicy {
+    #[serde(default)]
+    pub mode: RemoteMode,
     pub senders: BTreeSet<String>,
     pub domains: BTreeSet<String>,
 }
@@ -130,8 +165,15 @@ pub struct Banner {
     pub choices: Vec<RemoteChoice>,
 }
 
-/// Build the banner, or `None` when nothing was blocked.
+/// Build the banner under Ask, or `None` when nothing was blocked.
 pub fn banner(decisions: &[Decision]) -> Option<Banner> {
+    banner_in(decisions, RemoteMode::Ask)
+}
+
+/// Build the banner for `mode` (REQ-SET-26, D167), or `None` when nothing
+/// was blocked. Always: only a quiet tracker line, no choices. Never: what
+/// was blocked, with no choice and no IP line, since nothing can load.
+pub fn banner_in(decisions: &[Decision], mode: RemoteMode) -> Option<Banner> {
     let blocked = decisions.iter().filter(|d| **d == Decision::Blocked).count();
     let trackers = decisions.iter().filter(|d| matches!(d, Decision::Tracker(_))).count();
     if blocked == 0 && trackers == 0 {
@@ -142,6 +184,12 @@ pub fn banner(decisions: &[Decision]) -> Option<Banner> {
         1 => "1 tracker blocked".to_string(),
         n => format!("{n} trackers blocked"),
     };
+    // Under Always only kinds Fini never loads (fonts, frames, media) can be
+    // blocked; they are not remote content the setting can let in.
+    let blocked = if mode == RemoteMode::Always { 0 } else { blocked };
+    if blocked == 0 && trackers == 0 {
+        return None;
+    }
     if blocked == 0 {
         return Some(Banner {
             blocked,
@@ -164,7 +212,11 @@ pub fn banner(decisions: &[Decision]) -> Option<Banner> {
         blocked,
         trackers_blocked: trackers,
         text,
-        ip_note: Some(IP_NOTE),
-        choices: vec![RemoteChoice::LoadOnce, RemoteChoice::AlwaysFromSender, RemoteChoice::AlwaysFromDomain],
+        ip_note: (mode == RemoteMode::Ask).then_some(IP_NOTE),
+        choices: if mode == RemoteMode::Ask {
+            vec![RemoteChoice::LoadOnce, RemoteChoice::AlwaysFromSender, RemoteChoice::AlwaysFromDomain]
+        } else {
+            vec![]
+        },
     })
 }

@@ -227,10 +227,10 @@ One row per class in 03's vocabulary, so every message matches exactly one class
 
 | Control | Type | Default | Key / notes |
 |---|---|---|---|
-| Remote content in messages | Radio: Block / Always load | Block | `privacy.remote_content` |
+| Remote content in messages | Radio: Ask / Always / Never | Ask | `privacy.remote_content` (`ask`, `always`, `never`; D167). Ask: blocked, with 04's banner. Always: every non-tracker remote image loads, no banner. Never: blocked, and no Load choice. Trackers are blocked under all three. The values `block` and `load` of 0.1.14 and earlier read as `ask` and `always` |
 | Also load for people I have written to | Toggle per account | off | `accounts[].remote_content_sent_to`; 04's per-account allow. "People I have written to" means addresses in that account's Sent mail; Fini has no contacts source and requests no contacts scope |
 | Remote content exceptions | Table: type (Sender / Domain), value, account, date added, remove button (−) | empty | `privacy.remote_content_exceptions[]`; filled by the reader banner's "Always from this sender / domain" (REQ-RDR-11), and each row is revocable here (REQ-SEC-09) |
-| Block tracking pixels | Toggle | on (locked on while remote content is blocked) | `privacy.block_trackers` |
+| Block tracking pixels | Toggle | on, locked on in every mode (D167) | `privacy.block_trackers`; shown so the user can see trackers are blocked, never switchable |
 | Show authentication warnings (SPF, DKIM, DMARC failures) | Toggle | on | `privacy.auth_warnings` |
 | Warn about lookalike sender domains | Toggle | on | `privacy.lookalike_warnings` |
 | Show the real address when link text differs | Toggle | on | `privacy.link_reveal` |
@@ -323,7 +323,7 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: With the default, after Send the "Undo" toast stays for 10 s, and the message is absent from Gmail Sent until the delay ends.
 - **REQ-SET-15** Notifications are set with exactly one row per 03 class: Critical defaults to Banner + sound, Important to Banner, Notifications and Marketing to None (D37), and Critical still notifies during quiet hours.
   Acceptance: Under the defaults, an Important fixture posts a banner without sound and a Marketing fixture posts nothing; during quiet hours a Critical fixture posts a banner with sound and a Notifications fixture posts nothing; the pane has no "Other mail" or "Feed" row.
-- **REQ-SET-16** Remote content is blocked by default, and tracking pixels are blocked whenever remote content is blocked.
+- **REQ-SET-16** Remote content is blocked by default (Ask), and tracking pixels are blocked in every remote-content mode.
   Acceptance: Opening a newsletter with a 1 × 1 tracking image on a fresh install makes no network request to the image host (verified with a proxy log).
 - **REQ-SET-17** Privacy & Security states that Fini collects no usage analytics, Send crash reports defaults to off, and a report never includes mail content or addresses.
   Acceptance: On a fresh install the toggle reads off and a forced crash sends no report (network log); with the toggle on, a forced crash produces a report whose payload contains no `@` characters and no subject strings from the cache.
@@ -336,12 +336,14 @@ One row per class in 03's vocabulary, so every message matches exactly one class
   Acceptance: With a cloud key set and only the personal account ticked, a message arriving in the Deverge account produces no request to the cloud host (proxy log); ticking Deverge shows a confirmation naming the provider; `settings.json` contains no API key.
 - **REQ-SET-21** Mail polling runs at the chosen interval whether Fini's window is shown, hidden or closed, and the notification permission prompt appears once, after the first account is added, not at first launch.
   Acceptance: With default settings and Fini hidden, a Critical fixture delivered to Gmail posts its banner within 60 s; on a fresh install no prompt appears before an account is added, and the prompt appears once after the first account connects.
-- **REQ-SET-22** Privacy & Security lists every remote-content exception (sender or domain, with its account) with a remove button, offers the per-account "Also load for people I have written to" toggle (off), and has a read-receipt prompt toggle that is off by default.
+- **REQ-SET-22** Privacy & Security lists every remote-content exception (sender or domain, with its account) with a remove button, offers the per-account "Also load for people I have written to" toggle (off), and has a read-receipt prompt toggle that is off by default. Choosing "Always from this sender" or "from this domain" in a message's banner adds a row here, so the choice survives a restart (D167).
   Acceptance: Choosing "Always from this domain" in the reader adds a Domain row; removing it blocks images again on the next open; opening a message with `Disposition-Notification-To` under the defaults shows no prompt and sends nothing.
 - **REQ-SET-23** General has a menu bar extra toggle (on while Keep running is on) and an attachment cache size (default 5 GB).
   Acceptance: On a fresh install the menu bar shows the Fini status item and the cache popup reads 5 GB; turning Keep running off removes the status item and disables its toggle.
 - **REQ-SET-25** Agents & MCP shows 08's limits with 08's defaults: per client, write budget 60 write calls a minute and 600 message changes an hour, read limits 120 read calls a minute and 2,000 message bodies an hour; and Max messages per tool call 1–100, default 50; scope checkboxes use exactly 08's nine `read:*` / `write:*` names.
   Acceptance: On a fresh install a new client shows 60, 600, 120 and 2,000, and Max messages per tool call shows 50 and cannot be set above 100; with defaults, `bob`'s 121st `get_thread` in one minute returns `-32012` `read_rate_limited` while a `mark_done` in the same minute succeeds, and its 601st message change in an hour pauses its writes with `-32011`; the scope checkboxes read `read:meta`, `read:body`, `read:headers`, `read:raw`, `read:rules`, `write:labels`, `write:triage`, `write:drafts`, `write:summaries`.
+- **REQ-SET-26** *Remote content in messages* offers Ask (default), Always and Never, and the choice persists. Always loads every remote image that is not a tracker, from every sender, with no remote-content banner; Never blocks remote content and offers no Load choice; trackers stay blocked in all three (D167).
+  Acceptance: Choosing Always writes `"remote_content": "always"` to `settings.json`, and a fresh load reads it back. Under Always a fixture from an unknown sender with one normal image and one 1 × 1 pixel requests only the normal image, shows no remote-content banner and shows "1 tracker blocked". Under Never a fixture from an allow-listed sender makes no request and its banner offers no Load choice.
 - **REQ-SET-24** Undo history accepts 50–500 actions (default 50) and the undo toast defaults to five seconds.
   Acceptance: The Undo history stepper cannot go below 50 or above 500; with defaults, running Done shows the toast for 5 s.
 

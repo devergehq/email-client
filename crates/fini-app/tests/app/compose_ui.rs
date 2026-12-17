@@ -683,3 +683,103 @@ fn ui_preview_renders_read_only_and_never_rewrites_the_body() {
         assert!(!html.contains("&lt;div"), "no escaped HTML source in text/html: {html:?}");
     });
 }
+
+// ------------------------------------------------------------- Enter replies (REQ-KEY-34, D166)
+
+#[test]
+fn ui_key_34_enter_in_reader_opens_inline_reply() {
+    real_text(|cx| {
+        let (v, mut c) = reader(cx);
+        assert_eq!(model(&v, &mut c, |w| w.focus), Pane::Reader, "the reading scene has the reader focused");
+        keys(&mut c, "enter");
+        assert!(inline_open(&v, &mut c), "Enter in the reader opens the reply under the thread");
+        assert_eq!(focused(&v, &mut c), Some("body"), "the reply starts in its body");
+        assert!(drawn(&mut c, "compose-caret"), "the body shows its caret");
+        keys(&mut c, "escape");
+        assert!(!inline_open(&v, &mut c), "Esc closes it");
+        assert_eq!(model(&v, &mut c, |w| w.focus), Pane::Reader, "focus returns to the thread");
+        keys(&mut c, "r");
+        assert!(inline_open(&v, &mut c), "R still opens the reply");
+    });
+}
+
+#[test]
+fn ui_key_34_enter_in_list_opens_thread_then_enter_replies() {
+    real_text(|cx| {
+        let (v, h) = main_window(cx, "inbox");
+        let mut c = vcx(cx, h);
+        assert_eq!(model(&v, &mut c, |w| w.focus), Pane::List, "the inbox scene has the list focused");
+        let thread = model(&v, &mut c, |w| w.focused_thread());
+        assert!(thread.is_some(), "a row is under the cursor");
+        keys(&mut c, "enter");
+        assert_eq!(model(&v, &mut c, |w| w.focus), Pane::Reader, "Enter in the list opens the thread");
+        assert_eq!(model(&v, &mut c, |w| w.focused_thread()), thread, "the same thread");
+        assert!(!inline_open(&v, &mut c), "Enter in the list opens no reply");
+        keys(&mut c, "enter");
+        assert!(inline_open(&v, &mut c), "a second Enter, now in the reader, replies");
+    });
+}
+
+// ------------------------------------------------------------- remote-content mode reaches the reader (REQ-SET-26)
+
+#[test]
+fn ui_set_26_changing_remote_mode_rerenders_the_open_thread() {
+    use fini_render::remote::RemoteMode;
+    real_text(|cx| {
+        let (_v, mut c) = reader(cx);
+        let open = || fini_app::reader::states().iter().filter(|s| s.borrow().thread.is_some()).count();
+        assert!(open() > 0, "the reading scene shows a thread");
+        assert!(fini_app::reader::set_remote_mode(RemoteMode::Always), "a new mode is a change");
+        assert_eq!(fini_app::reader::shared().borrow().policy.mode, RemoteMode::Always, "the reader holds the new mode");
+        assert_eq!(open(), 0, "every open thread is shown afresh under it");
+        c.update(|w, _| w.refresh());
+        c.run_until_parked();
+        assert!(open() > 0, "and the next frame shows the thread again");
+        assert!(!fini_app::reader::set_remote_mode(RemoteMode::Always), "the same mode again changes nothing");
+        fini_app::reader::set_remote_mode(RemoteMode::Ask);
+    });
+}
+
+// ------------------------------------------------------------- "Always from this sender" is saved (REQ-SET-22, D167)
+
+#[test]
+fn ui_set_22_always_from_sender_is_saved_and_survives_a_restart() {
+    real_text(|cx| {
+        let (v, h) = main_window(cx, "dogfood-reader");
+        let mut c = vcx(cx, h);
+        // Walk the list to the bakery newsletter and open it, by keys.
+        let rows = model(&v, &mut c, |w| w.rows().iter().map(|r| r.thread.as_str().to_string()).collect::<Vec<_>>());
+        let at = rows.iter().position(|t| t == "t-bakery").expect("the bakery newsletter is listed");
+        let from = model(&v, &mut c, |w| w.cursor);
+        for _ in from..at {
+            keys(&mut c, "j");
+        }
+        keys(&mut c, "enter");
+        assert_eq!(model(&v, &mut c, |w| w.focused_thread().map(|t| t.as_str().to_string())), Some("t-bakery".into()));
+        // The banner's second choice is "Always from this sender".
+        let i = fini_app::reader::states().iter().find_map(|s| s.borrow().cards.iter().position(|c| c.body.as_ref().is_some_and(|b| b.banner.is_some()))).expect("a card with a banner");
+        click(&mut c, Box::leak(format!("remote-choice-{i}-1").into_boxed_str()));
+        c.update(|w, _| w.refresh());
+        c.run_until_parked();
+        let rows = model(&v, &mut c, |w| w.shared.borrow().settings.privacy.remote_content_exceptions.clone());
+        assert_eq!(rows.len(), 1, "one exception row is saved: {rows:?}");
+        assert_eq!((rows[0].kind.as_str(), rows[0].value.as_str(), rows[0].account.as_str()), ("sender", "news@bakery.example", "personal"));
+        assert_eq!(rows[0].added.len(), 10, "dated YYYY-MM-DD: {}", rows[0].added);
+
+        // Restart: the settings as written, read back, applied to a fresh reader.
+        let json = model(&v, &mut c, |w| w.shared.borrow().settings.to_json());
+        let restarted = fini_app::settings::Settings::parse(&json).unwrap().normalised();
+        fini_app::reader::configure(|s| s.exceptions.clear());
+        assert!(!fini_app::reader::shared().borrow().policy_for("personal").allows("news@bakery.example"), "a fresh reader knows nothing");
+        fini_app::reader::apply_remote_settings(&restarted);
+        let p = fini_app::reader::shared().borrow().policy_for("personal");
+        assert!(p.allows("news@bakery.example"), "after the restart the sender still loads");
+        assert!(!fini_app::reader::shared().borrow().policy_for("deverge").allows("news@bakery.example"), "only in the account the row names");
+
+        // Removing the row in Settings (the table's −) blocks the sender again.
+        let mut removed = restarted.clone();
+        removed.remove_remote_exception(0);
+        fini_app::reader::apply_remote_settings(&removed);
+        assert!(!fini_app::reader::shared().borrow().policy_for("personal").allows("news@bakery.example"), "a removed row no longer allows");
+    });
+}

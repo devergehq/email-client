@@ -69,6 +69,14 @@ pub fn card_time(ms: i64, now_ms: i64, tz_min: i32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn iso_date_is_the_civil_date_in_the_offset() {
+        assert_eq!(super::iso_date(0, 0), "1970-01-01");
+        assert_eq!(super::iso_date(1_800_000_000_000, 0), "2027-01-15");
+        assert_eq!(super::iso_date(1_766_000_000_000, 600), "2025-12-18");
+        assert_eq!(super::iso_date(951_782_400_000, 0), "2000-02-29");
+    }
+
     use super::*;
     // 2026-12-11 09:41 at UTC+11 is 2026-12-10 22:41 UTC.
     const NOW: i64 = 1_796_942_460_000;
@@ -101,4 +109,20 @@ mod tests {
         assert_eq!(list_time(NOW - 400 * DAY_MS, NOW, AEDT), "6 Nov 2025");
         assert_eq!(list_time(NOW - 9 * 3_600_000 - 41 * 60_000 + 30 * 60_000, NOW, AEDT), "12:30", "after midnight shows 12, not 0");
     }
+}
+
+/// `YYYY-MM-DD` for a Unix-ms instant in the given offset (Settings rows' dates).
+pub fn iso_date(ms: i64, tz_min: i32) -> String {
+    let days = (ms + tz_min as i64 * 60_000).div_euclid(86_400_000);
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}")
 }

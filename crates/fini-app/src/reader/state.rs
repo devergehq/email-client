@@ -38,6 +38,13 @@ pub struct ReaderShared {
     pub mark_read: MarkRead,
     /// Default of the Original/Adapted toggle (REQ-RDR-14).
     pub dark_default: DarkToggle,
+    /// Settings › Privacy's Remote content exceptions (REQ-SET-22), as the
+    /// reader last received them, plus rows its banner added since.
+    pub exceptions: Vec<crate::settings::model::RemoteException>,
+    /// Rows the banner added that settings has not taken yet.
+    pub new_exceptions: Vec<crate::settings::model::RemoteException>,
+    /// The theme's text and link colours for the reader stylesheet (REQ-RDR-34).
+    pub ink: fini_render::render::ReaderInk,
     /// Bitmap scale (2.0 on Retina).
     pub scale: f32,
     /// Body layout width in logical px.
@@ -85,6 +92,9 @@ impl ReaderShared {
             export_dir,
             mark_read: MarkRead::default(),
             dark_default: DarkToggle::default(),
+            ink: Default::default(),
+            exceptions: Vec::new(),
+            new_exceptions: Vec::new(),
             remote: Default::default(),
             metadata_on_open: false,
             raw_on_open: false,
@@ -95,6 +105,22 @@ impl ReaderShared {
             quit_hook: false,
             windows: Vec::new(),
         }
+    }
+}
+
+impl ReaderShared {
+    /// The remote-content policy for a message in `account`.
+    /// The global mode, plus the exception rows for `account` (a row with
+    /// no account applies to every account, as `Settings::remote_policy`).
+    pub fn policy_for(&self, account: &str) -> RemotePolicy {
+        let mut p = self.policy.clone();
+        for e in self.exceptions.iter().filter(|e| e.account.is_empty() || e.account == account) {
+            match e.kind.as_str() {
+                "domain" => p.domains.insert(e.value.to_ascii_lowercase()),
+                _ => p.senders.insert(e.value.to_ascii_lowercase()),
+            };
+        }
+        p
     }
 }
 
@@ -245,7 +271,7 @@ pub struct ReaderState {
 pub const MIN_BODY_WIDTH: f32 = 280.0;
 
 fn settings(s: &ReaderShared, dark: bool) -> ReaderSettings {
-    ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline }
+    ReaderSettings { dark, dark_default: s.dark_default, width: s.width, scale: s.scale, deadline: s.deadline, ink: s.ink.clone() }
 }
 
 /// The gate between the renderer and the network (REQ-SEC-12): a URL is
@@ -295,7 +321,8 @@ impl Card {
             let sh = shared();
             let s = sh.borrow();
             let gate = PlanGate::new(s.fetcher.as_ref(), &self.parsed);
-            let b = OpenedBody::open(&self.parsed, &settings(&s, dark), &s.policy, &services(&s, &gate));
+            let policy = s.policy_for(self.account.as_str());
+            let b = OpenedBody::open(&self.parsed, &settings(&s, dark), &policy, &services(&s, &gate));
             self.toggle = s.dark_default;
             self.body = Some(b);
             self.invalidate();
@@ -577,17 +604,36 @@ impl ReaderState {
         let Some(parsed) = self.cards.get(i).map(|c| &c.parsed) else { return };
         let gate = PlanGate::new(s.fetcher.as_ref(), parsed);
         let svc = Services { engine: s.engine.as_ref(), fetcher: &gate, trackers: &s.trackers };
+        let mut policy = s.policy_for(self.cards[i].account.as_str());
         if let Some(c) = self.cards.get_mut(i) {
             if let Some(b) = c.body.as_mut() {
-                f(b, &mut s.policy, &svc);
+                f(b, &mut policy, &svc);
                 c.invalidate();
             }
         }
     }
 
     /// A banner choice: loads in place, without reopening (REQ-RDR-11).
+    /// "Always from this sender / domain" is also saved as a Remote content
+    /// exception row for the card's account (REQ-SET-22), so it outlives the
+    /// session; settings takes it from `new_exceptions` on the next frame.
     pub fn choose(&mut self, i: usize, choice: RemoteChoice) {
         self.with_body(i, |b, p, s| b.choose(choice, p, s));
+        let Some(card) = self.cards.get(i) else { return };
+        let Some(sender) = card.parsed.from_address().map(|a| a.to_ascii_lowercase()) else { return };
+        let (kind, value) = match choice {
+            RemoteChoice::LoadOnce => return,
+            RemoteChoice::AlwaysFromSender => ("sender", sender),
+            RemoteChoice::AlwaysFromDomain => ("domain", sender.rsplit('@').next().unwrap_or("").to_string()),
+        };
+        let row = crate::settings::model::RemoteException { kind: kind.into(), value, account: card.account.as_str().to_string(), added: String::new() };
+        let sh = shared();
+        let mut s = sh.borrow_mut();
+        let same = |e: &crate::settings::model::RemoteException| e.kind == row.kind && e.value == row.value && e.account == row.account;
+        if !s.exceptions.iter().any(same) {
+            s.exceptions.push(row.clone());
+            s.new_exceptions.push(row);
+        }
     }
 
     /// Bring card `i`'s Original/Adapted toggle to `t` (REQ-RDR-14).

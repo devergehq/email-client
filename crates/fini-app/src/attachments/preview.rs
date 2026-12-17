@@ -100,7 +100,7 @@ pub fn render_sheet(
     let net = std::sync::Arc::new(fini_render::net::LocalNet::new(Default::default()));
     let doc = sheet_html(r, bytes);
     let body = BlitzEngine.render(
-        RenderRequest { html: doc.html, width, scale: 1.0, scheme: Scheme::Light, theme_css: None, net: net.clone() },
+        RenderRequest { html: doc.html, width, scale: 1.0, scheme: Scheme::Light, theme_css: None, reader_css: None, net: net.clone() },
         std::time::Duration::from_secs(10),
     )?;
     Ok((body, net))

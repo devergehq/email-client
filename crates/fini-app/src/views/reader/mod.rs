@@ -129,6 +129,17 @@ pub fn render(area: &ReaderArea, w: &WindowModel, cx: &mut Context<MainView>) ->
     let messages = thread.as_ref().map(|id| w.shared.borrow().mailbox.thread_messages(id).into_iter().cloned().collect()).unwrap_or_default();
     let now = Instant::now();
     ensure_quit_hook(cx);
+    crate::reader::set_ink(t.reader_ink());
+    // Banner choices to keep: settings takes them, and its store writes the file (REQ-SET-22).
+    let rows = crate::reader::take_new_exceptions();
+    if !rows.is_empty() {
+        let mut sh = w.shared.borrow_mut();
+        let date = crate::timefmt::iso_date(sh.clock_ms(), sh.tz_offset_min);
+        for mut r in rows {
+            r.added = date.clone();
+            sh.settings.add_remote_exception_row(r);
+        }
+    }
     {
         let mut s = area.state.borrow_mut();
         let opened = s.thread != thread;

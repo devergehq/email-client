@@ -200,6 +200,7 @@ One row per keystroke. **W** is the Windows rule: `=` the Windows key is the mec
 | Reader | `fini.attachment.focus_strip` | Move focus from the body to the first attachment chip | `tab` | `tab` | = | ATT |
 | Reader | `fini.print` | Print | `cmd-p` | `ctrl-p` | = | macOS |
 | Reader | `fini.attachment.save_all` | Save all attachments of the message (File › Save Attachments…) | `cmd-alt-shift-s` | — | × | ATT |
+| Reader | `fini.reply` | Reply in line (the same as `R`) | `enter` | `enter` | = | D166 |
 | AttachmentStrip | `fini.attachment.quick_look` | Quick Look the focused chip | `space` | `space` | = | ATT, macOS |
 | AttachmentStrip | `fini.attachment.open` | Open the focused chip | `enter` | `enter` | = | ATT |
 | AttachmentStrip | `fini.attachment.next` | Next chip | `right` | `right` | = | ATT |
@@ -294,6 +295,7 @@ An inner context may rebind a key its parent also binds only if the pair is list
 | AttachmentLibrary | `alt-enter` | both | `fini.attachment.show_source` | `fini.open_in_window` | ATT: ⌥ Enter jumps to the source message |
 | AttachmentStrip | `space` | both | `fini.attachment.quick_look` | `fini.page_down` | Finder's Quick Look gesture on a focused file |
 | AttachmentStrip | `escape` | both | `fini.attachment.leave` | `fini.back` | Leave the strip before leaving the thread |
+| AttachmentStrip | `enter` | both | `fini.attachment.open` | `fini.reply` | A focused chip opens its file; `Enter` replies only from the message body (D166) |
 | ComposeText | `cmd-z` | macOS | `text.undo` | `fini.undo` | Text undo in text fields (D77) |
 | ComposeText | `cmd-shift-z` | macOS | `text.redo` | `fini.redo` | Text redo in text fields (D77) |
 | ComposeText | `ctrl-z` | Windows | `text.undo` | `fini.undo` | As above |
@@ -593,12 +595,12 @@ Output of `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md` on
 
 <!-- check-summary:begin -->
 ```
-contexts=18 table_rows=210
-bindings mac/fini=212
-bindings mac/superhuman=212
-bindings win/fini=198
-bindings win/superhuman=198
-reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=52
+contexts=18 table_rows=211
+bindings mac/fini=213
+bindings mac/superhuman=213
+bindings win/fini=199
+bindings win/superhuman=199
+reserved_mac=49 reserved_win_rules=11 kept_mac=26 kept_win=13 declared_overrides=54
 win_exceptions=44 win_mechanical_mismatch=0
 preset_diff=5 keys h i shift-u u z (expected h i shift-u u z)
 send_without_modifier=0
@@ -629,7 +631,7 @@ Output on this revision:
 
 <!-- crossref-summary:begin -->
 ```
-CROSSREF ids=173 unknown_ids=0 registry=36 registry_errors=0 menu_rows=201 menu_keys=174 menu_mismatch=0 RESULT=PASS
+CROSSREF ids=177 unknown_ids=0 registry=37 registry_errors=0 menu_rows=204 menu_keys=176 menu_mismatch=0 RESULT=PASS
 ```
 <!-- crossref-summary:end -->
 
@@ -780,6 +782,8 @@ No change is needed in 04, 07, 08, 14 or 15: their keys already match this table
   Acceptance: `python3 scripts/keymap-check.py docs/spec/09-keyboard-commands.md --crossref` exits 0. It prints a `CROSSREF` line with `unknown_ids=0`, `registry_errors=0`, `menu_mismatch=0`, `menu_keys` above 0 and `RESULT=PASS`, matching the *crossref-summary* block under *Verification script*.
 - **REQ-KEY-33** Editing an agent draft in place (`I` in Agent Drafts) uses the `AgentDraftEdit` text context, whose parent is `Global`. No Send command is reachable from it. `Cmd-Enter` (Windows `Ctrl+Enter`) runs `fini.agent_draft.approve_first`, which sends nothing and shows "Approve first: Esc, then Enter". `Esc` keeps the edit locally and returns to the queue, where Approve (`Enter`) is the only way forward (decisions.md D34, CMP REQ-CMP-35).
   Acceptance: In Agent Drafts, press `I`, type "thanks", then press `Cmd-Enter`. Nothing is sent and no provider draft is created, the "Approve first" hint shows, and the draft stays pending in the queue with "thanks" in its body. Typing `e`, `#` and `j` in the editor inserts those characters. `Esc` then `Enter` opens the edited draft in compose as a provider draft. `scripts/keymap-check.py` reports `agent_draft_send_reachable=0`.
+- **REQ-KEY-34** `Enter` with the reading pane focused opens the inline reply, exactly as `R` does. `Enter` in the thread list still opens the thread (`fini.open`), so `Enter` twice from the list opens a thread and then replies to it. `List` and `Reader` are siblings under `Mail`, so neither shadows the other; a focused attachment chip (`AttachmentStrip`, a child of `Reader`) keeps `Enter` = open, declared under *Deliberate overrides* (D166).
+  Acceptance: With a thread open and the reading pane focused, `Enter` opens the inline reply with the caret in its body, and `Esc` closes it. In the list, `Enter` opens the focused thread and opens no reply. `R` in the reading pane still opens the inline reply. With an attachment chip focused, `Enter` opens the file and no reply.
 
 ## References
 

@@ -5,8 +5,8 @@
 use crate::darkmode::{classify, plan, DarkPlan, DarkToggle};
 use crate::fetch::Fetcher;
 use crate::net::LocalNet;
-use crate::remote::{banner, decide, Banner, Decision, RemoteChoice, RemotePolicy, TrackerList};
-use crate::render::{HtmlEngine, RenderRequest, RenderedBody, RENDER_DEADLINE};
+use crate::remote::{banner_in, decide, Banner, Decision, RemoteChoice, RemoteMode, RemotePolicy, TrackerList};
+use crate::render::{reader_css, HtmlEngine, ReaderInk, RenderRequest, RenderedBody, RENDER_DEADLINE};
 use crate::sanitize::{sanitize, Sanitized};
 use crate::simplified::SimplifiedDoc;
 use fini_mime::text::{blocks, paragraphs, TextBlock};
@@ -27,11 +27,13 @@ pub struct ReaderSettings {
     pub scale: f32,
     /// Render deadline before falling back (REQ-RDR-08).
     pub deadline: Duration,
+    /// Theme colours for the reader stylesheet (REQ-RDR-34).
+    pub ink: ReaderInk,
 }
 
 impl Default for ReaderSettings {
     fn default() -> Self {
-        Self { dark: false, dark_default: DarkToggle::Original, width: 640, scale: 1.0, deadline: RENDER_DEADLINE }
+        Self { dark: false, dark_default: DarkToggle::Original, width: 640, scale: 1.0, deadline: RENDER_DEADLINE, ink: ReaderInk::default() }
     }
 }
 
@@ -113,9 +115,15 @@ impl OpenedBody {
             return;
         }
         let s = self.sanitized.as_ref().unwrap();
-        let allowed = self.load_once || self.sender.as_deref().is_some_and(|a| policy.allows(a));
+        // The global mode first (REQ-SET-26, D167); the allow list and "load
+        // once" count only under Ask. Trackers are decided before any of it.
+        let allowed = match policy.mode {
+            RemoteMode::Always => true,
+            RemoteMode::Never => false,
+            RemoteMode::Ask => self.load_once || self.sender.as_deref().is_some_and(|a| policy.allows(a)),
+        };
         self.decisions = decide(&s.resources, allowed, svc.trackers);
-        self.banner = banner(&self.decisions);
+        self.banner = banner_in(&self.decisions, policy.mode);
         let net = Arc::new(LocalNet::new(self.cids.clone()));
         for (r, d) in s.resources.iter().zip(&self.decisions) {
             if *d == Decision::Fetch {
@@ -133,6 +141,7 @@ impl OpenedBody {
             scale: self.settings.scale,
             scheme: dark.scheme,
             theme_css: dark.theme_css.clone(),
+            reader_css: (!s.own_styles).then(|| reader_css(&self.settings.ink, dark.scheme)),
             net,
         };
         self.body = match svc.engine.render(req, self.settings.deadline) {
