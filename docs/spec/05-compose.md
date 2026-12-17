@@ -264,7 +264,7 @@ An approved draft that is sent or deleted in another client (Gmail web or iOS) e
 
 - **REQ-CMP-17** The body is edited as Markdown (CommonMark plus GFM tables, strikethrough and autolinks) and sent as `multipart/alternative`, with the Markdown source as `text/plain` and the rendered, style-inlined HTML as `text/html`.
   Acceptance: Sending `**bold** and a [link](https://example.com)` delivers a message whose raw source has both parts, with a `<strong>` and an `<a href>` in the HTML part.
-- **REQ-CMP-18** `Cmd-Opt-P` toggles a preview of the exact HTML that will be sent, including signature and quote. The *Plain text only* toggle sends only the `text/plain` part.
+- **REQ-CMP-18** `Cmd-Opt-P` toggles a preview of the message as it will be sent, rendered from its HTML part and read-only, including signature and quote (D165). The *Plain text only* toggle sends only the `text/plain` part.
   Acceptance: With Plain text only on, the sent message's raw source has a single `text/plain` part and no HTML part.
 - **REQ-CMP-19** `Cmd-B`, `Cmd-I` and `Cmd-Shift-K` in the body wrap the selection in Markdown bold, italic and link syntax.
   Acceptance: Selecting "word" and pressing `Cmd-B` changes the text to `**word**`.

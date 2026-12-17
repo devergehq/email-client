@@ -21,6 +21,7 @@ mod settings_ui;
 mod settings;
 mod shell;
 mod text_rendering;
+mod text_keys;
 mod theme;
 mod ui;
 mod usr;

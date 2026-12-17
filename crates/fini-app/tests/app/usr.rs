@@ -753,7 +753,7 @@ mod keyboard_only {
         assert_eq!(h.update(&mut scx, |v: &mut SettingsView, _, _| v.pane).unwrap(), pane0);
         // Find a toggle by searching, focus it, flip it.
         scx.simulate_keystrokes(&keys("tracking pixels"));
-        assert_eq!(h.update(&mut scx, |v: &mut SettingsView, _, _| v.query.clone()).unwrap(), "tracking pixels");
+        assert_eq!(h.update(&mut scx, |v: &mut SettingsView, _, _| v.query.to_string()).unwrap(), "tracking pixels");
         scx.simulate_keystrokes("tab");
         let key = h.update(&mut scx, |v: &mut SettingsView, _, _| v.kb_control().and_then(|c| c.key)).unwrap();
         assert_eq!(key, Some("privacy.block_trackers"));

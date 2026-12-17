@@ -615,3 +615,15 @@ fn p6_accounts_pane_is_full_width_rows_with_status_and_a_chooser_below(cx: &mut 
     // + and − and Restore Defaults live in the chooser.
     assert!(has(&mut vcx, "account-add") && has(&mut vcx, "account-remove") && has(&mut vcx, "restore-defaults"));
 }
+
+/// The macOS text-editing keys in the settings search and in a settings
+/// text field (D164).
+#[gpui::test]
+fn settings_fields_take_the_macos_text_keys(cx: &mut TestAppContext) {
+    let _h = setup(cx, "textkeys", |_| {});
+    let (sh, mut vcx) = open(cx);
+    crate::text_keys::single_line(&mut vcx, "settings search", &mut |c| sh.read_with(c, |v, _| v.query.to_string()).unwrap());
+    pane(&mut vcx, Pane::Keyboard);
+    click(&mut vcx, "field-ShortcutFilter");
+    crate::text_keys::single_line(&mut vcx, "shortcut filter", &mut |c| sh.read_with(c, |v, _| v.editing.as_ref().map(|(_, b)| b.to_string()).unwrap_or_default()).unwrap());
+}
