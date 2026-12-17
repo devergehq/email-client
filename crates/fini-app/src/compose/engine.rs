@@ -142,6 +142,9 @@ pub struct ComposeEngine {
     pub want_file_picker: bool,
     clock: Option<i64>,
     seq: u64,
+    /// Starts the app's compose ticker (D168): called when something starts
+    /// to wait on time. It must not touch the engine or the app inline.
+    waker: Option<Rc<dyn Fn()>>,
 }
 
 impl Default for ComposeEngine {
@@ -198,10 +201,34 @@ impl ComposeEngine {
             want_file_picker: false,
             clock: None,
             seq: 0,
+            waker: None,
         }
     }
 
     // ---------------------------------------------------------------- time
+
+    /// Install the app's ticker starter (D168).
+    pub fn set_waker(&mut self, f: Rc<dyn Fn()>) {
+        self.waker = Some(f);
+    }
+
+    /// Something waits on time: a hold counting down, a send on its way, an
+    /// autosave due, a queued retry, a quit in progress, or holds from the
+    /// last run not yet looked at. The app ticks the engine while this is
+    /// true, whether or not any composer is drawn (D168). An overdue send
+    /// waits on the person, not on time, and does not keep it ticking.
+    pub fn busy(&self) -> bool {
+        self.sends.iter().any(|s| s.state != SendState::Overdue) || self.composers.values().any(|c| c.dirty()) || self.quit.is_some() || !self.recovered
+    }
+
+    /// Ask the app to tick while the engine is busy (D168).
+    pub fn wake(&self) {
+        if self.busy() {
+            if let Some(w) = &self.waker {
+                w();
+            }
+        }
+    }
 
     /// Milliseconds since the epoch; tests set a fixed clock.
     pub fn now(&self) -> i64 {
@@ -348,6 +375,7 @@ impl ComposeEngine {
         if c.draft_id.is_none() && !c.saving && c.has_content() {
             self.save_now(id);
         }
+        self.wake();
     }
 
     /// Change From (REQ-CMP-13, REQ-CMP-15): the signature block follows the
@@ -572,6 +600,7 @@ impl ComposeEngine {
         if let Err(e) = self.store.save(&self.sends) {
             self.notices.push(format!("Could not save the Outbox: {e}"));
         }
+        self.wake();
     }
 
     /// Put a message into its undo-send hold (05 D5, REQ-CMP-28/38): the
@@ -599,6 +628,7 @@ impl ComposeEngine {
             attempts: 0,
             next_try_ms: release,
         };
+        tracing::info!(account = %entry.account, key = %key, release_in_ms = release - now, "send: held");
         self.sends.push(entry);
         self.persist();
         self.held.insert(key.clone(), c);
@@ -640,10 +670,23 @@ impl ComposeEngine {
 
     /// Release every hold that has expired (or all of them for Send Now and
     /// Quit). Returns the released keys, whose undo entries leave the stack.
+    /// A hold found more than 15 minutes past its release in a running
+    /// process (the Mac slept, or nothing ticked) is not sent: it becomes
+    /// Overdue and asks, as at launch (REQ-CMP-40, D168). Its key is
+    /// returned too, since its undo entry is gone either way.
     pub fn release_due(&mut self, all: bool) -> Vec<String> {
         let now = self.now();
         let mut out = vec![];
+        let mut changed = false;
         for i in 0..self.sends.len() {
+            let s = &mut self.sends[i];
+            if !all && s.state == SendState::Held && now - s.release_at_ms > OVERDUE_MS {
+                tracing::warn!(account = %s.account, key = %s.key, late_ms = now - s.release_at_ms, "send: overdue");
+                s.state = SendState::Overdue;
+                out.push(s.key.clone());
+                changed = true;
+                continue;
+            }
             let s = &self.sends[i];
             let due = match &s.state {
                 SendState::Held => all || s.release_at_ms <= now,
@@ -657,6 +700,8 @@ impl ComposeEngine {
                 }
                 s.state = SendState::Sending;
                 s.attempts += 1;
+                changed = true;
+                tracing::info!(account = %s.account, key = %s.key, attempt = s.attempts, "send: released");
                 let msg = OutgoingMessage {
                     account: AccountId::new(s.account.clone()),
                     // Fini sends the frozen bytes; the draft is deleted after.
@@ -670,7 +715,7 @@ impl ComposeEngine {
         for k in &out {
             self.held.remove(k);
         }
-        if !out.is_empty() || self.sends.iter().any(|s| s.state == SendState::Sending) {
+        if changed || self.sends.iter().any(|s| s.state == SendState::Sending) {
             self.persist();
         }
         out
@@ -691,6 +736,7 @@ impl ComposeEngine {
                         s.state = SendState::Held;
                         resume.push((s.key.clone(), AccountId::new(s.account.clone()), s.release_at_ms));
                     } else if now - s.release_at_ms > OVERDUE_MS {
+                        tracing::warn!(account = %s.account, key = %s.key, late_ms = now - s.release_at_ms, "send: overdue");
                         s.state = SendState::Overdue;
                     } else {
                         s.state = SendState::Held;
@@ -707,26 +753,45 @@ impl ComposeEngine {
 
     /// The overdue prompt's answers.
     pub fn overdue(&mut self, key: &str, choice: &str) -> Option<ComposerId> {
-        let pos = self.sends.iter().position(|s| s.key == key && s.state == SendState::Overdue)?;
+        if !self.sends.iter().any(|s| s.key == key && s.state == SendState::Overdue) {
+            return None;
+        }
+        self.outbox_action(key, choice)
+    }
+
+    /// The Outbox's *Send now*, *Edit* and *Discard* (REQ-CMP-31, D168), for
+    /// a send in its hold, queued after a failure, or overdue. A send on its
+    /// way to the provider takes none of them. *Edit* returns the composer to
+    /// show; *Discard* drops the send and leaves the provider draft, if any,
+    /// in Drafts. The caller drops the key's undo entry.
+    pub fn outbox_action(&mut self, key: &str, choice: &str) -> Option<ComposerId> {
+        let pos = self.sends.iter().position(|s| s.key == key && s.state != SendState::Sending)?;
         match choice {
             "send_now" => {
                 let now = self.now();
                 let s = &mut self.sends[pos];
+                // Released as a hold due now: sent even while offline is
+                // believed, and never judged overdue.
                 s.state = SendState::Held;
                 s.release_at_ms = now;
+                s.next_try_ms = now;
                 self.release_due(false);
                 None
             }
             "edit" => {
                 let s = self.sends.remove(pos);
+                tracing::info!(account = %s.account, key = %s.key, "send: back to compose");
                 self.persist();
-                let c = self.from_snapshot(&s);
+                let c = self.held.remove(key).unwrap_or_else(|| self.from_snapshot(&s));
                 let id = c.id;
+                self.closed.remove(&id);
                 self.composers.insert(id, c);
                 Some(id)
             }
             _ => {
-                self.sends.remove(pos);
+                let s = self.sends.remove(pos);
+                tracing::info!(account = %s.account, key = %s.key, "send: discarded");
+                self.held.remove(key);
                 self.persist();
                 None
             }
@@ -738,17 +803,41 @@ impl ComposeEngine {
         self.sends
             .iter()
             .filter(|s| !matches!(s.state, SendState::Held))
-            .map(|s| {
-                let status = match &s.state {
-                    SendState::Queued { error } if error.starts_with("Offline") => error.clone(),
-                    SendState::Queued { error } => format!("Not sent — {error}"),
-                    SendState::Sending => "Sending…".into(),
-                    SendState::Overdue => "Overdue — Send now, Edit or Discard".into(),
-                    SendState::Held => String::new(),
-                };
-                (s.snapshot.subject.clone(), status)
-            })
+            .map(|s| (s.snapshot.subject.clone(), self.outbox_status(s)))
             .collect()
+    }
+
+    /// One send's line in the Outbox (D168).
+    pub fn outbox_status(&self, s: &StoredSend) -> String {
+        match &s.state {
+            SendState::Held => {
+                let secs = ((s.release_at_ms - self.now()).max(0) + 999) / 1000;
+                format!("Sending in {secs} s")
+            }
+            // REQ-CMP-31's words: waiting for the network, not failed.
+            SendState::Queued { error } if error.starts_with("Offline") => error.clone(),
+            SendState::Queued { error } => format!("Not sent: {error}"),
+            SendState::Sending => "Sending…".into(),
+            SendState::Overdue => "Overdue — not sent. Send now, Edit or Discard".into(),
+        }
+    }
+
+    /// The send that keeps an update from installing, named for the person
+    /// (D168): “Subject” is waiting to send.
+    pub fn blocking_send(&self) -> Option<String> {
+        let s = self.sends.first()?;
+        let subject = if s.snapshot.subject.trim().is_empty() { "(no subject)".to_string() } else { s.snapshot.subject.trim().to_string() };
+        let more = self.sends.len() - 1;
+        let what = match &s.state {
+            SendState::Overdue => "was not sent and is waiting in the Outbox",
+            SendState::Queued { .. } => "has not been sent and is waiting in the Outbox",
+            _ => "is waiting to send",
+        };
+        Some(match more {
+            0 => format!("“{subject}” {what}"),
+            1 => format!("“{subject}” {what}, and 1 more message"),
+            n => format!("“{subject}” {what}, and {n} more messages"),
+        })
     }
 
     pub fn set_online(&mut self, online: bool) {
@@ -833,12 +922,20 @@ impl ComposeEngine {
                 match result {
                     Ok(_) => {
                         let s = self.sends.remove(pos);
+                        tracing::info!(account = %s.account, key = %s.key, "send: accepted");
                         if let Some(d) = s.draft {
                             self.jobs.push(Job::DeleteDraft { account: AccountId::new(s.account), draft: d });
                         }
                     }
                     Err(e) => {
                         let s = &mut self.sends[pos];
+                        // The class only: a provider's text may quote an address.
+                        let class = match &e {
+                            SendError::Transient(_) => "transient",
+                            SendError::AuthExpired => "auth_expired",
+                            SendError::Rejected(_) => "rejected",
+                        };
+                        tracing::warn!(account = %s.account, key = %s.key, attempt = s.attempts, error = class, "send: failed");
                         let error = match &e {
                             SendError::Transient(m) if !self.online || m.starts_with("network") => "Offline — will send".to_string(),
                             SendError::Transient(m) => format!("{m} — will retry"),
