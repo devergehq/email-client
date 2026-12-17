@@ -8,6 +8,7 @@
 use crate::views::probe::Probe;
 use crate::app;
 use crate::keymap::{Keymap, Stroke};
+use crate::state::text::{TextBuffer, TextOp};
 use crate::settings::model::VIEWS;
 use crate::settings::rules::{self, Field, Preview, RuleDraft};
 use crate::settings::schema::{self, Control, Kind, Pane};
@@ -111,6 +112,11 @@ fn popup_button(t: &Theme, id: impl Into<SharedString>, label: impl Into<SharedS
 /// The settings-accounts frame's Control Box: raised, hairline, 6 pt corners,
 /// 4 × 10 pt padding, 12/15 text: 23 pt tall.
 fn control_box(t: &Theme, value: impl Into<SharedString>) -> gpui::Div {
+    control_box_of(t, div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla("text.primary")).whitespace_nowrap().child(value.into()))
+}
+
+/// The Control Box around any content (an edited field's line, D164).
+fn control_box_of(t: &Theme, content: impl IntoElement) -> gpui::Div {
     div()
         .h(px(23.))
         .px(px(10.))
@@ -121,7 +127,7 @@ fn control_box(t: &Theme, value: impl Into<SharedString>) -> gpui::Div {
         .bg(t.hsla("bg.raised"))
         .border_1()
         .border_color(t.hsla("border.subtle"))
-        .child(div().text_size(px(12.)).line_height(px(15.)).text_color(t.hsla("text.primary")).whitespace_nowrap().child(value.into()))
+        .child(content)
 }
 
 /// A pop-up drawn as a Control Box with the frame's chevron.
@@ -392,8 +398,8 @@ pub struct SettingsView {
     pub focus: FocusHandle,
     pub pane: Pane,
     /// The search field (focused when Settings opens).
-    pub query: String,
-    pub editing: Option<(EditTarget, String)>,
+    pub query: TextBuffer,
+    pub editing: Option<(EditTarget, TextBuffer)>,
     pub open_popup: Option<String>,
     pub selected_account: Option<String>,
     /// Keyboard pane: the command waiting for its new keys.
@@ -436,7 +442,7 @@ impl SettingsView {
             shared,
             focus,
             pane,
-            query: String::new(),
+            query: TextBuffer::default(),
             editing: None,
             open_popup: None,
             selected_account,
@@ -456,8 +462,8 @@ impl SettingsView {
     /// The keyboard-reachable controls in drawn order: the search hits
     /// grouped by pane, or the current pane's controls.
     pub fn kb_controls(&self) -> Vec<&'static Control> {
-        if !self.query.trim().is_empty() {
-            let hits = schema::search(&self.query);
+        if !self.query.text.trim().is_empty() {
+            let hits = schema::search(&self.query.text);
             Pane::ALL.iter().flat_map(|p| hits.iter().filter(move |m| m.control.pane == *p).map(|m| m.control)).filter(|c| kb_editable(c)).collect()
         } else {
             schema::controls(self.pane).filter(|c| kb_editable(c)).collect()
@@ -599,6 +605,7 @@ impl SettingsView {
 
     fn commit_edit(&mut self, cx: &mut Context<Self>) {
         let Some((target, buf)) = self.editing.take() else { return };
+        let buf = buf.text;
         match target {
             EditTarget::Key(k) => self.set(k, Value::from(buf), cx),
             EditTarget::AccountName(id) => self.edit(cx, move |s| {
@@ -733,9 +740,15 @@ impl SettingsView {
             Some((_, b)) => b,
             None => &mut self.query,
         };
+        // The macOS text-editing keys, the same as every Fini field (D164).
+        if let Some(op) = TextOp::from_stroke(&Stroke::from_gpui(k)) {
+            buf.apply(op);
+            cx.notify();
+            return;
+        }
         match k.key.as_str() {
             "backspace" => {
-                buf.pop();
+                buf.backspace();
             }
             "escape" => {
                 if self.editing.take().is_none() {
@@ -745,7 +758,7 @@ impl SettingsView {
             }
             _ => match typed {
                 Some(c) if !c.chars().any(char::is_control) => {
-                    buf.push_str(&c);
+                    buf.insert(&c);
                     // Typing a search starts the focus ring over.
                     self.kb = None;
                 }
@@ -914,8 +927,17 @@ impl SettingsView {
                     .on_click(cx.listener(move |this, _, window, cx| this.select_pane(p, window, cx))),
             );
         }
-        let q = if self.query.is_empty() { "Search".to_string() } else { self.query.clone() };
         let focused = self.editing.is_none();
+        let sel = t.accent_hsla(AccentRole::Selection).opacity(0.35);
+        let q = if self.query.text.is_empty() && !focused {
+            div().text_size(px(12.)).text_color(t.hsla("text.tertiary")).child("Search")
+        } else if self.query.text.is_empty() {
+            // Focused and empty: the caret, then the placeholder.
+            div().flex().items_center().child(div().debug_selector(|| "settings-caret".into()).w(px(1.)).h(px(13.)).bg(t.hsla("text.primary"))).child(div().text_size(px(12.)).text_color(t.hsla("text.tertiary")).child("Search"))
+        } else {
+            let colour = t.hsla("text.primary");
+            crate::views::textline::buffer(&self.query, focused.then_some(colour), 13., "settings-caret", sel, |s| div().text_size(px(12.)).text_color(colour).child(s))
+        };
         // The title row: the pane's name centred as the window title, the
         // settings search (REQ-SET-05) at its right.
         // The frame's toolbar: 10 pt down, the 16 pt title row, 8 pt, the tabs.
@@ -951,7 +973,7 @@ impl SettingsView {
                     .border_1()
                     .border_color(if focused { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
                     .child(crate::icons::icon("search", 11.0, t.hsla("text.tertiary")))
-                    .child(div().text_size(px(12.)).text_color(t.hsla(if self.query.is_empty() { "text.tertiary" } else { "text.primary" })).child(q))
+                    .child(q)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();
@@ -1110,10 +1132,18 @@ impl SettingsView {
 
     fn text_field(&self, t: &Theme, target: EditTarget, value: &str, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let editing = self.editing.as_ref().filter(|(e, _)| *e == target).map(|(_, b)| b.clone());
-        let shown = editing.clone().unwrap_or_else(|| value.to_string());
         let id = format!("field-{target:?}").replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let sel = id.clone();
         let init = value.to_string();
+        let shown = match &editing {
+            Some(b) => {
+                let f = t.font("font.ui");
+                let colour = t.hsla("text.primary");
+                crate::views::textline::buffer(b, Some(colour), f.line as f32 - 2., "settings-caret", t.accent_hsla(AccentRole::Selection).opacity(0.35), |s| text(t, s, "text.primary", "font.ui"))
+                    .font_family(f.family)
+            }
+            None => text(t, value.to_string(), "text.primary", "font.ui"),
+        };
         div()
             .id(SharedString::from(id))
             .debug_selector(move || sel.clone())
@@ -1126,9 +1156,9 @@ impl SettingsView {
             .border_1()
             .border_color(if editing.is_some() { t.accent_hsla(AccentRole::FocusRing) } else { t.hsla("border.subtle") })
             .cursor_text()
-            .child(text(t, shown, "text.primary", "font.ui"))
+            .child(shown)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.editing = Some((target.clone(), init.clone()));
+                this.editing = Some((target.clone(), TextBuffer::new(&init)));
                 cx.notify();
             }))
             .into_any_element()
@@ -1397,7 +1427,7 @@ impl SettingsView {
     fn shortcuts(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let km: Keymap = self.shared.borrow().keymap.clone();
         let mut cmds: Vec<String> = crate::keymap::known_commands().iter().cloned().collect();
-        let typing = self.editing.as_ref().filter(|(e, _)| *e == EditTarget::ShortcutFilter).map(|(_, b)| b.clone());
+        let typing = self.editing.as_ref().filter(|(e, _)| *e == EditTarget::ShortcutFilter).map(|(_, b)| b.text.clone());
         let f = typing.unwrap_or_else(|| self.shortcut_filter.clone()).to_lowercase();
         cmds.retain(|c| f.is_empty() || c.contains(&f) || crate::commands::title(c).to_lowercase().contains(&f));
         let mut col = div().id("shortcuts").debug_selector(|| "shortcuts".into()).role(Role::Table).aria_label("Shortcuts").w_full().flex().flex_col();
@@ -1702,11 +1732,19 @@ impl SettingsView {
     /// A text field drawn as the frame's Control Box: 23 pt, 12/15 text.
     fn box_field(&self, t: &Theme, target: EditTarget, value: &str, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let editing = self.editing.as_ref().filter(|(e, _)| *e == target).map(|(_, b)| b.clone());
-        let shown = editing.clone().unwrap_or_else(|| value.to_string());
         let id = format!("field-{target:?}").replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let sel = id.clone();
         let init = value.to_string();
-        control_box(t, shown)
+        let b = match &editing {
+            Some(buf) => {
+                let colour = t.hsla("text.primary");
+                control_box_of(t, crate::views::textline::buffer(buf, Some(colour), 14., "settings-caret", t.accent_hsla(AccentRole::Selection).opacity(0.35), |s| {
+                    div().text_size(px(12.)).line_height(px(15.)).text_color(colour).whitespace_nowrap().child(s)
+                }))
+            }
+            None => control_box(t, value.to_string()),
+        };
+        b
             .id(SharedString::from(id))
             .debug_selector(move || sel.clone())
             .role(Role::TextInput)
@@ -1715,7 +1753,7 @@ impl SettingsView {
             .when(editing.is_some(), |d| d.border_color(t.accent_hsla(AccentRole::FocusRing)))
             .cursor_text()
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.editing = Some((target.clone(), init.clone()));
+                this.editing = Some((target.clone(), TextBuffer::new(&init)));
                 cx.notify();
             }))
             .into_any_element()
@@ -1796,10 +1834,10 @@ impl SettingsView {
     fn body(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
         let mut col = div().id("settings-body").debug_selector(|| "settings-body".into()).flex().flex_col().px(px(40.)).pt(px(12.)).pb(px(20.)).overflow_y_scroll().flex_1();
-        if !self.query.trim().is_empty() {
-            let hits = schema::search(&self.query);
+        if !self.query.text.trim().is_empty() {
+            let hits = schema::search(&self.query.text);
             if hits.is_empty() {
-                return col.child(text(t, format!("No settings match “{}”", self.query), "text.tertiary", "font.ui")).into_any_element();
+                return col.child(text(t, format!("No settings match “{}”", self.query.text), "text.tertiary", "font.ui")).into_any_element();
             }
             for p in Pane::ALL {
                 let in_pane: Vec<_> = hits.iter().filter(|m| m.control.pane == p).collect();
@@ -2199,7 +2237,7 @@ impl Render for SettingsView {
             })
             .when_some(self.error.clone(), |d, e| d.child(div().px(px(SPACING[4])).child(text(&t, e, "critical.text", "font.footer"))))
             .child(self.body(&t, cx))
-            .when(self.pane != Pane::Accounts || !self.query.trim().is_empty(), |d| d.child(
+            .when(self.pane != Pane::Accounts || !self.query.text.trim().is_empty(), |d| d.child(
                 // Restore Defaults (REQ-SET-06), quiet at the pane's foot.
                 div().flex_none().flex().flex_row().justify_end().px(px(32.)).py(px(10.)).child(
                     div()
