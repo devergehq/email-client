@@ -208,7 +208,8 @@ fn app_09b_inbox_row_tokens_stack_to_the_row_height() {
         let m = t.metrics();
         let read = t.font("font.list.sender");
         let unread = t.font("font.list.sender.unread");
-        assert_eq!((read.size, read.line, read.weight), (size, line, 600), "{d:?} read sender");
+        // Read 400, unread 700 (D170): a read row fades.
+        assert_eq!((read.size, read.line, read.weight), (size, line, 400), "{d:?} read sender");
         assert_eq!((unread.size, unread.line, unread.weight), (size, line, 700), "{d:?} unread sender");
         assert_eq!(m.list_row_padding_y, pad, "{d:?} row padding");
         assert_eq!((m.list_line_gap, m.list_snippet_gap), (4.0, 6.0), "{d:?} gaps");

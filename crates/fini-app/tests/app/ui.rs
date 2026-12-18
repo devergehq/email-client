@@ -402,9 +402,10 @@ fn screener_frame_tabs_lane_chips_and_decisions(cx: &mut TestAppContext) {
     assert_eq!(km.get("Screener", "m"), Some("fini.screener.allow_marketing"));
 }
 
-/// window-critical-lane and window-notifications-lane (D139): the band opens
-/// out into the Critical lane, and Notifications splits into Important /
-/// Unimportant / Marketing tabs, rows carrying their reason chips.
+/// window-critical-lane and window-notifications-lane (D139, D169): the band
+/// opens out into the Critical lane, which keeps its tabs; Notifications is
+/// one list, Gmail's Important marker no longer splits it, and its top bar
+/// only filters it, All or Unread, never leaving it.
 #[gpui::test]
 fn lane_frames_critical_lane_and_notification_tabs(cx: &mut TestAppContext) {
     use fini_app::state::mailbox::View;
@@ -418,6 +419,7 @@ fn lane_frames_critical_lane_and_notification_tabs(cx: &mut TestAppContext) {
         .at("t-imp", 4_000_000)
         .thread("me", "t-review", "GitHub", "Review requested", MailClass::Notification, &[Label::Important])
         .at("t-review", 3_000_000)
+        .without("t-review", &[Label::Unread])
         .thread("me", "t-ci", "GitHub", "CI passed", MailClass::Notification, &[])
         .at("t-ci", 2_000_000)
         .thread("me", "t-sale", "Shop", "Sale", MailClass::Marketing, &[])
@@ -448,36 +450,35 @@ fn lane_frames_critical_lane_and_notification_tabs(cx: &mut TestAppContext) {
     let at = vcx.debug_bounds("list-tab-1").unwrap().center();
     vcx.simulate_click(at, Modifiers::default());
     view.read_with(vcx, |v, _| assert_eq!(v.model.view, View::Critical));
-    // Notifications opens on Important: the marked notification only.
+    // Notifications is one list: Gmail's Important marker does not split it.
     view.update(vcx, |v, cx| {
         v.model.go(View::Notifications);
         cx.notify();
     });
     vcx.run_until_parked();
     let ids = |v: &MainView| v.model.rows().iter().filter(|r| !r.critical_band).map(|r| r.thread.as_str().to_string()).collect::<Vec<_>>();
-    view.read_with(vcx, |v, _| assert_eq!(ids(v), vec!["t-review"]));
-    // Unimportant lists the rest.
+    view.read_with(vcx, |v, _| assert_eq!(ids(v), vec!["t-review", "t-ci"]));
+    // Two tabs, All and Unread; no third, and no Marketing tab.
+    assert!(vcx.debug_bounds("list-tab-2").is_none(), "no third tab over a mail list");
+    let label = |vcx: &mut VisualTestContext, k: usize| vcx.debug_bounds(Box::leak(format!("list-tab-label-{k}").into_boxed_str())).is_some();
+    assert!(label(vcx, 0) && label(vcx, 1));
+    // Unread filters the list in place: the view, and the sidebar, stay.
     let at = vcx.debug_bounds("list-tab-1").unwrap().center();
     vcx.simulate_click(at, Modifiers::default());
     vcx.run_until_parked();
     view.read_with(vcx, |v, _| {
         assert_eq!(v.model.view, View::Notifications);
+        assert!(v.model.unread_only);
         assert_eq!(ids(v), vec!["t-ci"]);
     });
-    // Back to Important.
+    // All brings the read notification back.
     let at = vcx.debug_bounds("list-tab-0").unwrap().center();
     vcx.simulate_click(at, Modifiers::default());
     vcx.run_until_parked();
-    view.read_with(vcx, |v, _| assert_eq!(ids(v), vec!["t-review"]));
-    // Marketing is the third tab of the same strip.
-    let at = vcx.debug_bounds("list-tab-2").unwrap().center();
-    vcx.simulate_click(at, Modifiers::default());
-    vcx.run_until_parked();
     view.read_with(vcx, |v, _| {
-        assert_eq!(v.model.view, View::Marketing);
-        assert_eq!(ids(v), vec!["t-sale"]);
+        assert_eq!(v.model.view, View::Notifications);
+        assert_eq!(ids(v), vec!["t-review", "t-ci"]);
     });
-    assert!(vcx.debug_bounds("list-tab-2").is_some());
 }
 
 /// The thread-reading frame (D140): Reader Off on a wide window keeps the

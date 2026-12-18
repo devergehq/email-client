@@ -652,11 +652,7 @@ impl MainView {
         }
         let mut accounts_started = false;
         for (i, (label_text, view)) in entries.into_iter().enumerate() {
-            // The Critical lane is the Inbox's band opened out, and Important,
-            // Other and Agent drafts are the Inbox's tabs: Inbox stays lit
-            // (D139; the unified-inbox frames light Inbox over the Important tab).
-            let in_inbox = matches!(self.model.view, View::Critical | View::Important | View::Other | View::AgentDrafts);
-            let selected = if in_inbox { view == Some(View::Inbox) } else { view.as_ref() == Some(&self.model.view) };
+            let selected = self.model.sidebar_lit(view.as_ref());
             let account_id = if view.is_none() { self.model.sidebar_account(i) } else { None };
             let account = account_id.is_some();
             let heading_row = view.is_none() && !account;
@@ -714,7 +710,7 @@ impl MainView {
                 Some(View::Snoozed) => (Some("alarm-clock"), 8.0, "Snoozed".into()),
                 Some(View::Muted) => (Some("bell-off"), 8.0, "Muted".into()),
                 Some(View::Outbox) => (Some("clock-4"), 8.0, "Outbox".into()),
-                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, label_text.clone()),
+                Some(View::AgentDrafts) => (Some("sparkles"), 8.0, "Agent drafts".into()),
                 Some(View::Search(_)) => (Some("search"), 8.0, label_text.clone()),
                 _ => (None, 8.0, label_text.clone()),
             };
@@ -885,7 +881,13 @@ impl MainView {
         }
         let m = &self.model;
         if let (Some(lines), Some(card)) = (m.empty_state(), m.empty_card()) {
-            return self.empty_card(t, lines, card, cx);
+            // An empty list keeps its top bar, the card under it (D169): the
+            // filter that emptied it stays in reach.
+            let card = self.empty_card(t, lines, card, cx);
+            return match self.list_tabs(t, cx) {
+                Some(tabs) => div().debug_selector(|| "list".into()).size_full().flex().flex_col().child(tabs).child(div().flex_1().min_h_0().child(card)).into_any_element(),
+                None => card,
+            };
         }
         let rows = m.rows();
         let n = rows.len();
@@ -957,43 +959,26 @@ impl MainView {
             .into_any_element()
     }
 
-    /// The tabs over a list: Important / Other / Agent drafts over an inbox
-    /// view (design frame, D133); New senders / Allowed / Blocked over the
-    /// Screener (window-screener frame, D138). A tab with no view is inert.
+    /// The top bar over a list. Over every mail list it only filters that
+    /// list, All or Unread, and never goes to another sidebar row (D169).
+    /// The Critical lane keeps Critical / Waiting on you / Done today (D139)
+    /// and the Screener New senders / Allowed / Blocked (window-screener
+    /// frame, D138). A tab with no action is inert.
     fn list_tabs(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = &self.model;
         let s = m.shared.borrow();
         let mb = &s.mailbox;
-        let (active, tabs): (usize, Vec<(Option<View>, &str, usize)>) = match m.view {
-            View::Inbox | View::Important | View::Other | View::AgentDrafts => {
-                let active = match m.view {
-                    View::Inbox | View::Important => 0,
-                    View::AgentDrafts => 2,
-                    _ => 1,
-                };
-                let tabs = [(View::Important, "Important"), (View::Other, "Other"), (View::AgentDrafts, "Agent drafts")];
-                (active, tabs.into_iter().map(|(v, n)| (Some(v.clone()), n, mb.count(&v, &m.filter))).collect())
-            }
-            View::Notifications | View::Marketing => {
-                let (important, quiet) = mb.notification_split(&m.filter);
-                let active = match (&m.view, m.notif_quiet) {
-                    (View::Marketing, _) => 2,
-                    (_, true) => 1,
-                    _ => 0,
-                };
-                (
-                    active,
-                    vec![
-                        (Some(View::Notifications), "Important", important),
-                        (Some(View::Notifications), "Unimportant", quiet),
-                        (Some(View::Marketing), "Marketing", mb.count(&View::Marketing, &m.filter)),
-                    ],
-                )
-            }
+        let (active, tabs): (usize, Vec<(Option<Tab>, &str, usize)>) = match m.view {
+            ref v if v.has_read_filter() => (
+                usize::from(m.unread_only),
+                // All carries no count; Unread counts the list's unread mail,
+                // the number on its sidebar row.
+                vec![(Some(Tab::Read(false)), "All", 0), (Some(Tab::Read(true)), "Unread", mb.unread_in(v, &m.filter))],
+            ),
             View::Critical => (
                 0,
                 vec![
-                    (Some(View::Critical), "Critical", mb.count(&View::Critical, &m.filter)),
+                    (Some(Tab::View(View::Critical)), "Critical", mb.count(&View::Critical, &m.filter)),
                     (None, "Waiting on you", mb.critical_waiting),
                     (None, "Done today", mb.critical_done_today),
                 ],
@@ -1001,9 +986,9 @@ impl MainView {
             View::Screener | View::ScreenedOut => (
                 if m.view == View::Screener { 0 } else { 2 },
                 vec![
-                    (Some(View::Screener), "New senders", mb.count(&View::Screener, &m.filter)),
+                    (Some(Tab::View(View::Screener)), "New senders", mb.count(&View::Screener, &m.filter)),
                     (None, "Allowed", mb.allowed_senders(&m.filter)),
-                    (Some(View::ScreenedOut), "Blocked", mb.count(&View::ScreenedOut, &m.filter)),
+                    (Some(Tab::View(View::ScreenedOut)), "Blocked", mb.count(&View::ScreenedOut, &m.filter)),
                 ],
             ),
             _ => return None,
@@ -1034,10 +1019,9 @@ impl MainView {
                     .child(div().h(px(2.)).when(on, |d| d.bg(t.accent_hsla(AccentRole::Link))))
                     .when_some(v, |d, v| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
-                            let notifications = v == View::Notifications;
-                            this.model.go(v.clone());
-                            if notifications {
-                                this.model.notif_quiet = k == 1;
+                            match &v {
+                                Tab::View(v) => this.model.go(v.clone()),
+                                Tab::Read(unread) => this.model.set_unread_only(*unread),
                             }
                             this.after_change(window, cx);
                         }))
@@ -1286,6 +1270,10 @@ impl MainView {
         let color = acc.map(|a| a.color).unwrap_or(0);
         let unread = mb.is_unread(&r.thread);
         let starred = mb.is_starred(&r.thread);
+        // The account stripe shows only when the list can hold mail from more
+        // than one account (D170): one account in view needs no marker.
+        let accounts_in_view = if m.filter.is_empty() { mb.accounts.len() } else { m.filter.len() };
+        let stripe = accounts_in_view > 1;
         // Mail the rules could not clear as not critical (REQ-TRI-04's band takes the sure ones).
         let possibly_critical = !r.critical_band && remote.is_none() && mb.possibly_critical.contains(&r.thread);
         let has_draft = mb.thread_messages(&r.thread).iter().any(|m| m.labels.contains(&fini_core::label::Label::Draft));
@@ -1343,10 +1331,11 @@ impl MainView {
         let metrics = t.metrics();
         let snippet_lines = metrics.snippet_lines;
         let mono = t.font("font.mono").family;
-        // The sender leads the row: larger than the lines under it, unread one step
-        // heavier than read and in text.primary (D133; Patrick, 0.1.11).
+        // Unread at a glance (D170): an unread row's sender is 700 and its
+        // subject 600, in text.primary; a read row fades, its sender regular
+        // in text.secondary and its subject and snippet a step dimmer.
         let sender_tok = t.font(if unread { "font.list.sender.unread" } else { "font.list.sender" });
-        let sender_color = if unread { h(t, "text.primary") } else { h(t, "text.sender.read") };
+        let sender_color = if unread { h(t, "text.primary") } else { h(t, "text.secondary") };
         let sender_el = div()
             .font_family(sender_tok.family)
             .text_size(px(sender_tok.size))
@@ -1423,12 +1412,11 @@ impl MainView {
         if snippet_lines > 0 {
             // The preview is the density's snippet lines (Settings › Appearance ›
             // Density: Compact 0, Comfortable 1, Roomy 2), clamped with an ellipsis.
-            let snippet_el = label_hl(t, snippet, hl_snippet, "text.secondary", "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
+            let snippet_el = label_hl(t, snippet, hl_snippet, if unread { "text.secondary" } else { "text.tertiary" }, "font.list.snippet").min_w_0().overflow_hidden().text_ellipsis();
             let snippet_el = if snippet_lines >= 2 { snippet_el.line_clamp(2) } else { snippet_el.whitespace_nowrap() };
-            // The subject is regular, in text.primary: the sender carries unread, the
-            // subject one step (500) only when unread (Patrick, 0.1.11).
-            let subject_el = label_hl(t, subject, hl_subject, "text.primary", "font.list.subject")
-                .font_weight(gpui::FontWeight(if unread { 500. } else { 400. }))
+            // The subject: 600 in text.primary when unread, regular in
+            // text.secondary when read (D170).
+            let subject_el = label_hl(t, subject, hl_subject, if unread { "text.primary" } else { "text.secondary" }, if unread { "font.list.subject.unread" } else { "font.list.subject" })
                 .flex_1()
                 .min_w_0()
                 .whitespace_nowrap()
@@ -1496,8 +1484,40 @@ impl MainView {
             .rounded(px(8.))
             .border_1()
             .border_color(gpui::transparent_black())
+            // An unread row sits on a faint accent tint, lighter than the
+            // selected row's fill, which wins when the row is selected (D170).
+            .when(unread && bg.is_none(), |d| d.bg(t.accent_hsla(AccentRole::UnreadRow)))
             .when_some(bg, |d, bg| d.bg(bg).border_color(h(t, "border.subtle")))
             .hover(|d| d.bg(h(t, "bg.row.hover")))
+            // The account colour is a 3 pt stripe at the row's left edge (D170),
+            // drawn only when more than one account is in view. Its hover
+            // target is wider than the stripe and carries the short name and
+            // address as a tooltip (REQ-TRI-02).
+            .when(stripe, |d| {
+                d.child(
+                    div()
+                        .id(("acct", i))
+                        .debug_selector(move || format!("account-short-{i}"))
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                        .bottom(px(0.))
+                        .w(px(8.))
+                        .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into())
+                        .child(
+                            div()
+                                .debug_selector(move || format!("account-marker-{i}"))
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(8.))
+                                .bottom(px(8.))
+                                .w(px(3.))
+                                .rounded(px(2.))
+                                .bg(crate::theme::to_hsla(t.account_color(color)))
+                                .child(div().debug_selector(move || format!("row-stripe-{i}")).size_full()),
+                        ),
+                )
+            })
             .child(
                 div()
                     .w(px(10.))
@@ -1506,17 +1526,14 @@ impl MainView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    // The dot is the account marker (D133); the short name moved
-                    // into its tooltip, with the address (REQ-TRI-02).
+                    // The leading slot is the unread dot, in the accent, as
+                    // other mail apps draw it (D170); a read row leaves it empty.
                     .child(
                         div()
-                            .id(("acct", i))
-                            .debug_selector(move || format!("account-short-{i}"))
                             .flex_none()
-                            .tooltip(move |_, cx| cx.new(|_| a11y::Tooltip(format!("{short} · {email}"))).into())
-                            .child(
-                                div().debug_selector(move || format!("account-marker-{i}")).size(px(8.)).child(
-                                    div().debug_selector(move || format!("row-dot-{i}")).size(px(8.)).rounded_full().bg(crate::theme::to_hsla(t.account_color(color))),
+                            .size(px(8.))
+                            .when(unread, |d| d.child(
+                                div().debug_selector(move || format!("row-unread-{i}")).size(px(8.)).rounded_full().bg(t.accent_hsla(AccentRole::UnreadDot)),
                                 ),
                             ),
                     ),
@@ -2115,4 +2132,12 @@ pub fn sidebar_hint(shared: &model::Shared, account: Option<&fini_core::AccountI
 /// found as Go › Account finds it (menus::account_items).
 fn sidebar_hint_account(keymap: &crate::keymap::Keymap, n: u8) -> Option<String> {
     keymap.bindings_for("fini.account.n").into_iter().find(|b| b.keys.is_modifier_shortcut() && b.keys.first().key == n.to_string()).map(|b| b.keys.display(keymap.platform))
+}
+
+/// What a top-bar tab does: filter the list shown by read state (D169), or,
+/// in the Screener and the Critical lane, open the view it names.
+#[derive(Clone, Debug, PartialEq)]
+enum Tab {
+    Read(bool),
+    View(View),
 }

@@ -55,7 +55,7 @@ pub const SCRIM_DARK: Rgba = Rgba::hex(0x000000).with_alpha(122);
 pub const PAPER_CARD: Rgba = Rgba::hex(0xFFFFFF);
 
 /// Tokens that come from the accent set.
-pub const ACCENT_TOKENS: &[&str] = &["bg.row.selected", "accent.fill", "accent.text", "focus.ring", "unread.dot"];
+pub const ACCENT_TOKENS: &[&str] = &["bg.row.selected", "bg.row.unread", "accent.fill", "accent.text", "focus.ring", "unread.dot"];
 
 /// One accent set (13 "Accent").
 #[derive(Clone, Copy, Debug)]
@@ -130,21 +130,21 @@ pub const COMPOSITES: &[(&str, &[&str], &str)] = &[
 pub const USAGE_MATRIX: &[(&str, &[&str], f64)] = &[
     (
         "text.primary",
-        &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.critical.tint", "bg.warning.tint", "bg.agent.tint"],
+        &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.row.unread", "bg.critical.tint", "bg.warning.tint", "bg.agent.tint"],
         4.5,
     ),
     (
         "text.secondary",
-        &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.critical.tint", "bg.warning.tint", "bg.agent.tint"],
+        &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.row.unread", "bg.critical.tint", "bg.warning.tint", "bg.agent.tint"],
         4.5,
     ),
-    ("text.tertiary", &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.agent.tint"], 4.5),
+    ("text.tertiary", &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.row.unread", "bg.agent.tint"], 4.5),
     ("accent.text", &["bg.window", "bg.sidebar", "bg.raised"], 4.5),
     ("critical.text", &["bg.window", "bg.sidebar", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.critical.tint"], 4.5),
     ("warning.text", &["bg.window", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.warning.tint"], 4.5),
     ("success.text", &["bg.window", "bg.sidebar"], 4.5),
     ("critical.bar", &["bg.window", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive"], 3.0),
-    ("unread.dot", &["bg.window", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive"], 3.0),
+    ("unread.dot", &["bg.window", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.row.unread"], 3.0),
     ("focus.ring", &["bg.window", "bg.sidebar", "bg.raised", "bg.row.selected"], 3.0),
     ("border.strong", &["bg.window", "bg.sidebar", "bg.raised"], 3.0),
 ];
@@ -155,7 +155,7 @@ pub const OWN_FILL_PAIRS: &[(&str, &str, f64)] =
 
 /// Surfaces an account marker is drawn on (REQ-APP-04).
 pub const ACCOUNT_MARKER_SURFACES: &[&str] =
-    &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive"];
+    &["bg.window", "bg.sidebar", "bg.raised", "bg.row.hover", "bg.row.selected", "bg.row.selected.inactive", "bg.row.unread"];
 
 /// Every token name in this file (for the design-frame diff, REQ-APP-16).
 pub fn all_token_names() -> Vec<&'static str> {

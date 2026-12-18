@@ -153,9 +153,9 @@
    "text": {
     "content": "Inbox",
     "size": 13,
-    "weight": 600,
-    "colour_token": "text",
-    "colour": "#1D1D1F"
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
   },
@@ -187,9 +187,9 @@
    "text": {
     "content": "Important",
     "size": 13,
-    "weight": 400,
-    "colour_token": "muted",
-    "colour": "#5F5F66"
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
    },
    "check_text": "size,weight,colour"
   },
@@ -199,7 +199,7 @@
    "role": "text",
    "bounds": [
     12,
-    391,
+    421,
     68,
     13
    ],
@@ -220,7 +220,7 @@
    "role": "region",
    "bounds": [
     12,
-    446,
+    476,
     200,
     30
    ],
@@ -233,7 +233,7 @@
    "role": "text",
    "bounds": [
     38,
-    453,
+    483,
     148,
     16
    ],
@@ -254,7 +254,7 @@
    "role": "region",
    "bounds": [
     12,
-    478,
+    508,
     200,
     30
    ],
@@ -267,7 +267,7 @@
    "role": "region",
    "bounds": [
     12,
-    510,
+    540,
     200,
     30
    ],
@@ -280,7 +280,7 @@
    "role": "text",
    "bounds": [
     12,
-    564,
+    594,
     49,
     13
    ],

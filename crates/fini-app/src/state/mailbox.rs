@@ -96,14 +96,17 @@ pub enum View {
 impl View {
     /// 03's sidebar views in order (Snoozed is hidden until snooze ships).
     /// Screened Out is the Screener's Blocked tab in the design frames, not a
-    /// sidebar row (D136); Go › Screened Out still opens it.
-    pub const SIDEBAR: [View; 8] = [
+    /// sidebar row (D136); Go › Screened Out still opens it. Every list is its
+    /// own row, Agent drafts under the Screener: the sidebar is the only
+    /// navigation (D169).
+    pub const SIDEBAR: [View; 9] = [
         View::Inbox,
         View::Important,
         View::Other,
         View::Notifications,
         View::Marketing,
         View::Screener,
+        View::AgentDrafts,
         View::Starred,
         View::Muted,
     ];
@@ -141,6 +144,13 @@ impl View {
     /// Inbox views carry the Critical band (03).
     pub fn is_inbox_view(&self) -> bool {
         matches!(self, View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::Screener)
+    }
+
+    /// The lists whose top bar is the All · Unread filter (D169): every list
+    /// that is a sidebar row of mail. The Screener and the Critical lane
+    /// keep their own tabs.
+    pub fn has_read_filter(&self) -> bool {
+        matches!(self, View::Inbox | View::Important | View::Other | View::Notifications | View::Marketing | View::AgentDrafts)
     }
 
     /// The go-to command for a view, if 09 has one.
@@ -485,13 +495,11 @@ impl Mailbox {
         Facts { class, labels }
     }
 
-    /// The Notifications list split by Gmail's Important marker: the
-    /// Important and Unimportant tabs (window-notifications-lane, D139).
-    pub fn notification_split(&self, filter: &[AccountId]) -> (usize, usize) {
-        let rows = self.rows_shared(&View::Notifications, filter);
-        let important = rows.iter().filter(|r| !r.critical_band && self.is_important(&r.thread)).count();
-        let all = rows.iter().filter(|r| !r.critical_band).count();
-        (important, all - important)
+    /// Unread threads in a view's list, under an account filter: the
+    /// count on the list's Unread filter (D169). Band rows are the band's,
+    /// not the list's, and are not counted.
+    pub fn unread_in(&self, view: &View, filter: &[AccountId]) -> usize {
+        self.rows_shared(view, filter).iter().filter(|r| !r.critical_band && self.is_unread(&r.thread)).count()
     }
 
     /// Does a thread belong in `view` (ignoring the Critical band)?

@@ -1,5 +1,5 @@
 # Exported from the "Design Tokens — Light & Dark" frame of ~/Documents/email-client.pen
-# (pencil execute, build turns 11 and 55). One row per token: name light dark.
+# (pencil execute, build turns 11 and 55; bg.row.unread added for D170). One row per token: name light dark.
 accent.fill #1F5FD6 #2F64D0
 accent.on #FFFFFF #FFFFFF
 accent.text #1F5FD6 #7EA6F8
@@ -11,6 +11,7 @@ bg.raised #FFFFFF #242427
 bg.row.hover #F2F2F5 #232326
 bg.row.selected #E4ECFA #223253
 bg.row.selected.inactive #ECECEF #2A2A2D
+bg.row.unread #F4F7FD #1E2330
 bg.sidebar #F5F5F7 #151517
 bg.toolbar #FFFFFF #1C1C1E
 bg.warning.tint #FDF3E1 #33291A

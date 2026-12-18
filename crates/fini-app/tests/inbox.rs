@@ -1498,8 +1498,8 @@ fn tri_31_rows_keep_full_height_below_no_critical_line(cx: &mut TestAppContext) 
 }
 
 /// One list renderer: with a live hub the list is the designed one (D133), not a plain
-/// list of its own. Every live view shows the Important / Other tabs where the design
-/// has them, and each row its time, star and account dot; the cursor row its done hint.
+/// list of its own. Every live view shows its All / Unread top bar (D169), and each row
+/// its time, star and account stripe (D170); the cursor row its done hint.
 #[gpui::test]
 fn win_one_list_renderer_live_hub_draws_the_designed_list(cx: &mut TestAppContext) {
     let _shared = timing_shared();
@@ -1518,7 +1518,7 @@ fn win_one_list_renderer_live_hub_draws_the_designed_list(cx: &mut TestAppContex
         cx.notify();
     });
     vcx.run_until_parked();
-    // The tabs over the list, with live counts.
+    // The top bar over the list: All and Unread.
     for k in ["list-header", "list-tab-0", "list-tab-1", "list-footer"] {
         assert!(vcx.debug_bounds(k).is_some(), "{k} drawn over a live list");
     }
@@ -1529,9 +1529,10 @@ fn win_one_list_renderer_live_hub_draws_the_designed_list(cx: &mut TestAppContex
     });
     assert_eq!((important, other), (6, 1));
     assert!(starred, "the mirror carries the star");
-    // Each row: the time label and the account dot; the starred row its star.
+    // Each row: the time label and the account stripe (two accounts in view,
+    // D170); the starred row its star.
     for i in 0..4 {
-        for sel in [format!("row-{i}"), format!("row-time-{i}"), format!("row-dot-{i}")] {
+        for sel in [format!("row-{i}"), format!("row-time-{i}"), format!("row-stripe-{i}")] {
             assert!(vcx.debug_bounds(Box::leak(sel.clone().into_boxed_str())).is_some(), "{sel} drawn");
         }
     }

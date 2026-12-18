@@ -294,9 +294,9 @@ pub struct WindowModel {
     pub hint: Option<String>,
     pub expanded_accounts: BTreeSet<AccountId>,
     pub spellcheck: bool,
-    /// The Notifications list shows its Unimportant tab, not Important
-    /// (window-notifications-lane, D139).
-    pub notif_quiet: bool,
+    /// The list's top bar is on Unread, not All: the list shows only its
+    /// unread threads (D169). Going to another view resets it to All.
+    pub unread_only: bool,
     pub key_window: bool,
     /// The saved frame to reopen at (REQ-WIN-20).
     pub frame: Option<Frame>,
@@ -345,7 +345,7 @@ impl WindowModel {
             hint: None,
             expanded_accounts: BTreeSet::new(),
             spellcheck: true,
-            notif_quiet: false,
+            unread_only: false,
             anchor: None,
             key_window: true,
             frame: None,
@@ -429,10 +429,13 @@ impl WindowModel {
         }
         let s = self.shared.borrow();
         let rows = s.mailbox.rows_shared(&self.view, &self.filter);
-        if self.view == View::Notifications {
-            // The Important / Unimportant tabs split the list by Gmail's
-            // Important marker; the band above stays (D139).
-            return Rc::new(rows.iter().filter(|r| r.critical_band || s.mailbox.is_important(&r.thread) != self.notif_quiet).cloned().collect());
+        if self.unread_only && self.view.has_read_filter() {
+            // Unread cuts the list to its unread threads; the band above
+            // stays (D169). The thread under the cursor stays too, though
+            // opening it marked it read, so the reader never loses it; it
+            // leaves once the cursor does.
+            let keep = self.anchor.as_ref().map(|(_, id)| id);
+            return Rc::new(rows.iter().filter(|r| r.critical_band || s.mailbox.is_unread(&r.thread) || Some(&r.thread) == keep).cloned().collect());
         }
         rows
     }
@@ -730,6 +733,8 @@ impl WindowModel {
             }
             let label = match v {
                 View::Notifications | View::Marketing => format!("Other › {}", v.title()),
+                // The sidebar's own wording, as the design draws the row (D169).
+                View::AgentDrafts => "Agent drafts".into(),
                 _ => v.title(),
             };
             out.push((label, Some(v)));
@@ -739,8 +744,7 @@ impl WindowModel {
         if self.outbox_len() > 0 {
             out.push((View::Outbox.title(), Some(View::Outbox)));
         }
-        // Agent drafts is a tab over the list, not a sidebar row; Searches
-        // appears only once a search is saved (D136).
+        // Searches appears only once a search is saved (D136).
         if !s.mailbox.saved_searches.is_empty() {
             out.push(("Searches".into(), None));
         }
@@ -1656,11 +1660,9 @@ impl WindowModel {
     }
 
     pub fn go(&mut self, v: View) {
-        if v == View::Notifications && self.view != View::Notifications {
-            // Open on Important unless nothing there needs you (D139).
-            self.notif_quiet = self.shared.borrow().mailbox.notification_split(&self.filter).0 == 0;
-        }
         if v != self.view {
+            // Each list opens on All (D169).
+            self.unread_only = false;
             self.back.push(std::mem::replace(&mut self.view, v));
             self.forward.clear();
         }
@@ -1672,6 +1674,19 @@ impl WindowModel {
         if !matches!(self.focus, Pane::Compose) {
             self.focus = Pane::List;
         }
+    }
+
+    /// The top bar's All / Unread (D169): filter the list shown, staying in
+    /// the view. The cursor goes back to the top, as on a view change.
+    pub fn set_unread_only(&mut self, unread: bool) {
+        if self.unread_only == unread {
+            return;
+        }
+        self.unread_only = unread;
+        self.cursor = 0;
+        self.anchor = None;
+        self.scroll_top = 0;
+        self.selection.clear();
     }
 
     fn visible_panes(&self) -> Vec<Pane> {
@@ -1838,6 +1853,18 @@ impl WindowModel {
                 hub.triage.lock().unwrap().banners.clear();
             }
             self.shared.borrow_mut().mailbox.notices.clear();
+        }
+    }
+
+    /// Is the sidebar row for `view` the lit one? The sidebar is the only
+    /// navigation: its lit row names the list shown (D169). The Critical
+    /// lane has no row of its own; it is the Inbox's band opened out, reached
+    /// from the Inbox row's chip, so the Inbox row stays lit there (D139).
+    pub fn sidebar_lit(&self, view: Option<&View>) -> bool {
+        match view {
+            Some(v) if self.view == View::Critical => *v == View::Inbox,
+            Some(v) => *v == self.view,
+            None => false,
         }
     }
 
@@ -2370,6 +2397,10 @@ impl WindowModel {
         let inbox = self.view.is_inbox_view();
         let across = format!("across {n} account{}", if n == 1 { "" } else { "s" });
         let mut body = if inbox { format!("Nothing {} {across}.", self.view.title().to_lowercase()) } else { format!("Nothing in {} {across}.", self.view.title()) };
+        if self.unread_only && self.view.has_read_filter() {
+            // Unread emptied the list, not triage: say so (D169).
+            body = format!("Nothing unread in {} {across}.", self.view.title());
+        }
         let mut actions = vec![];
         if let Some(p) = pointer {
             // "Other has 23 · G O": the next inbox view with mail.
