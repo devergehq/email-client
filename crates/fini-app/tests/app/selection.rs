@@ -2,11 +2,11 @@
 //! reader shows and the thread R, A and F answer, in every list and tab.
 //!
 //! The fixture is built so that each list's order differs from the
-//! unfiltered list it is cut from: the Notifications tabs from all
-//! notifications, Important/Other from the Inbox, a label from All Mail, and
+//! unfiltered list it is cut from: the Unread filter from the whole list
+//! (D169), Important/Other from the Inbox, a label from All Mail, and
 //! the critical band leads every inbox view. A row index read against the
 //! wrong list shows a different thread here, as it did in 0.1.12's
-//! Notifications › Unimportant.
+//! Notifications › Unimportant, a cut the Unread filter now makes.
 
 use fini_app::compose::{self, EngineRef};
 use fini_app::keymap::{Keymap, Platform, Preset};
@@ -39,6 +39,10 @@ fn mailbox() -> Mailbox {
         .thread("me", "t-teams", "Matthew Allan in Teams", "Matthew sent a message", Notification, &imp)
         .thread("dev", "t-fire", "Fred from Fireflies.ai", "Fireflies was denied entry", Notification, &[])
         .thread("me", "t-news", "Weekly News", "This week in Rust", Marketing, &work)
+        // Read notifications, so the Unread filter cuts the list (D169).
+        .without("t-run", &[Label::Unread])
+        .without("t-linear", &[Label::Unread])
+        .without("t-teams", &[Label::Unread])
         .build()
 }
 
@@ -72,18 +76,12 @@ fn lists() -> Vec<(&'static str, Box<dyn Fn(&mut WindowModel)>)> {
         ("Inbox", view(View::Inbox)),
         ("Important", view(View::Important)),
         ("Other", view(View::Other)),
+        ("Notifications", view(View::Notifications)),
         (
-            "Notifications › Important",
+            "Notifications › Unread",
             Box::new(|w: &mut WindowModel| {
                 w.go(View::Notifications);
-                w.notif_quiet = false;
-            }),
-        ),
-        (
-            "Notifications › Unimportant",
-            Box::new(|w: &mut WindowModel| {
-                w.go(View::Notifications);
-                w.notif_quiet = true;
+                w.set_unread_only(true);
             }),
         ),
         ("Marketing", view(View::Marketing)),
@@ -112,10 +110,10 @@ fn sel_00_fixture_lists_differ_from_their_source() {
     let env = env();
     let mut w = env.window();
     w.go(View::Notifications);
-    w.notif_quiet = true;
+    w.set_unread_only(true);
     let quiet = row_ids(&w);
     let all = env.shared.borrow().mailbox.rows(&View::Notifications, &[]).into_iter().map(|r| r.thread).collect::<Vec<_>>();
-    assert_ne!(quiet, all, "Unimportant is a cut of all notifications");
+    assert_ne!(quiet, all, "Unread is a cut of all notifications");
     assert!(quiet.len() >= 3 && quiet.iter().enumerate().any(|(i, t)| all.get(i) != Some(t)));
     // The critical band leads every inbox view.
     w.go(View::Important);
@@ -200,13 +198,14 @@ fn sel_02_reply_all_forward_prefill_from_the_shown_thread_in_every_list() {
 
 /// 0.1.12's report, as a case of its own: Notifications › Unimportant, the
 /// Apple row selected, the reader showed LinkedIn and R answered Linear.
+/// The same cut is now Notifications › Unread (D169).
 #[test]
-fn sel_03_unimportant_tab_apple_row_is_apple() {
+fn sel_03_unread_filter_apple_row_is_apple() {
     let env = env();
     let mut w = env.window();
     w.go(View::Notifications);
-    w.notif_quiet = true;
-    let i = w.rows().iter().position(|r| r.thread.as_str() == "t-apple").expect("Apple is in Unimportant");
+    w.set_unread_only(true);
+    let i = w.rows().iter().position(|r| r.thread.as_str() == "t-apple").expect("Apple is unread");
     w.click_row(i, false);
     assert_eq!(w.focused_thread(), Some(ThreadId::new("t-apple")));
     w.run("fini.reply");
@@ -221,7 +220,7 @@ fn sel_04_cursor_keeps_its_thread_when_the_list_changes() {
     let env = env();
     let mut w = env.window();
     w.go(View::Notifications);
-    w.notif_quiet = true;
+    w.set_unread_only(true);
     let i = w.rows().iter().position(|r| r.thread.as_str() == "t-apple").unwrap();
     w.click_row(i, false);
     // A new notification lands at the top of the list.

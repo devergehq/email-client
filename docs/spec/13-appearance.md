@@ -49,7 +49,7 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 |---|---|---|---|---|
 | `text.primary` | `#1D1D1F` | `#F2F2F4` | text | Subjects, body, labels |
 | `text.secondary` | `#5F5F66` | `#A8A8AF` | text | Snippets, help text, class 3 and 4 rows, badge text |
-| `text.sender.read` | `#3A3A3F` | `#D4D4D9` | text | A read sender in the list (D133); unread senders use `text.primary` (weights in `font.list.sender`) |
+| `text.sender.read` | `#3A3A3F` | `#D4D4D9` | text | Secondary values in the reader's from-row and metadata grid. The list's read sender used it until D170, which fades read rows to `text.secondary` |
 | `text.tertiary` | `#66666C` | `#9E9EA5` | text | Timestamps, counts, footer status |
 | `accent.text` | from the accent set (`text`) | from the accent set (`text`) | text | Links |
 | `accent.on` | `#FFFFFF` | `#FFFFFF` | text | Text on `accent.fill` (default button) |
@@ -59,7 +59,8 @@ Contrast ratios are WCAG 2.x relative-luminance ratios, `(L1 + 0.05) / (L2 + 0.0
 | `danger.on` | `#FFFFFF` | `#FFFFFF` | text | Text on `danger.fill` |
 | `critical.bar` | `#B42318` | `#FF8A80` | non-text | 3 pt left bar on Critical rows |
 | `focus.ring` | from the accent set (`ring`) | from the accent set (`ring`) | non-text | 2 pt keyboard focus ring |
-| `unread.dot` | from the accent set (`ring`) | from the accent set (`ring`) | non-text | Unread dot |
+| `unread.dot` | from the accent set (`ring`) | from the accent set (`ring`) | non-text | Unread dot, in the row's leading slot (D170) |
+| `bg.row.unread` | from the accent set: `fill` at 5 % over `#FFFFFF` | from the accent set: dark `fill` at 10 % over `#1C1C1E` | surface | An unread row's background, lighter than `bg.row.selected` (D170) |
 | `border.strong` | `#86868C` | `#77777E` | non-text | Input outlines |
 | `border.success` | `#BFE5CF` | `#24563A` | non-text | Outline of a passing auth badge in the metadata panel (D134) |
 | `account.*` | see Account colours | see Account colours | non-text | Account dot and bar |
@@ -203,9 +204,9 @@ The old Blue and Orange are gone: Blue was ΔE00 3.2 from Fini Blue, and Orange 
 |---|---|---|---|
 | `font.ui` | Inter, bundled (D130) | Inter, bundled | 13 / 18 / 400 |
 | `font.ui.emphasis` | same | same | 13 / 18 / 600 (selected view) |
-| `font.list.sender` | same | same | 14 / 18; 13 / 16 in Compact. Read 600 in `text.sender.read`, unread 700 in `text.primary`: the row's lead line, larger or heavier than everything under it |
-| `font.list.subject` | same | same | 13 / 16, `text.primary`; 500 when unread, 400 when read (D133). Reason chips sit at the end of this line |
-| `font.list.snippet` | same | same | 12 / 15 / 400, `text.secondary` (D133) |
+| `font.list.sender` | same | same | 14 / 18; 13 / 16 in Compact. Read 400 in `text.secondary`, unread 700 in `text.primary` (D170): the row's lead line, larger than everything under it |
+| `font.list.subject` | same | same | 13 / 16; unread 600 in `text.primary`, read 400 in `text.secondary` (D170). Reason chips sit at the end of this line |
+| `font.list.snippet` | same | same | 12 / 15 / 400; `text.secondary` when unread, `text.tertiary` when read (D170) |
 | `font.list.meta` | same, tabular numerals | same | 11 / 14 / 400, `text.tertiary` |
 | `font.reader.body` | System UI, or New York if "Serif reader" is on | Segoe UI Variable / Georgia | 14 / 22 / 400 |
 | `font.reader.subject` | same | same | 22 / 27 / 600 (D134) |
@@ -319,7 +320,7 @@ The heuristic in mode 1 runs on the sanitised DOM produced by RDR, so it works w
   Acceptance: The `theme_contrast` unit test iterates the usage matrix (rows × the surfaces marked in this file) for Light and Dark and for each of the eight accent sets, plus each account colour on `bg.window`, `bg.sidebar`, `bg.raised`, `bg.row.hover`, `bg.row.selected` and `bg.row.selected.inactive`, and fails if any ratio is below its threshold; with this file's values it reports the lowest text ratio as 4.72 and the lowest non-text ratio as 3.08.
 - **REQ-APP-05** Apart from account colours 1–3, which the design frames fix (D130), colours in the critical hue band (HSL hue 345°–25°, saturation ≥ 20 %) are used only by `critical.*`, `danger.*` and `bg.critical.tint`, which appear only on Critical-class mail, error states and destructive buttons.
   Acceptance: A test computes the HSL hue of every chromatic token, accent set and account colour, and finds only `critical.text`, `critical.bar`, `danger.fill` and `bg.critical.tint` in the band; a screenshot review of all manifest frames finds red only on Critical rows, the Critical band, the Critical chip, the auth-expired banner and destructive buttons.
-- **REQ-APP-06** Accent colour marks only selection, unread dots, links, the default button and the focus ring.
+- **REQ-APP-06** Accent colour marks only selection, unread dots and the faint unread-row tint (D170), links, the default button and the focus ring.
   Acceptance: In the Unified Inbox frame with three accounts using the first three palette colours, every pixel cluster within ΔE00 5 of `accent.fill` or `accent.text` belongs to one of those five element types or to the design frames' Blue account dot (colour 3, D130), and no dot of colours 4–8 falls within it.
 - **REQ-APP-07** Settings › Appearance offers Fini Blue plus the seven alternative sets in this file and "Follow system accent", which maps the nine macOS accent values by the fixed table.
   Acceptance: Selecting each of the eight sets and running `theme_contrast` passes for all eight; setting the macOS accent to Red with Follow system on selects the Pink set, and Orange and Yellow select Graphite.

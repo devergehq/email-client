@@ -250,7 +250,7 @@
    "x": 12,
    "y": 106,
    "w": 200,
-   "h": 261
+   "h": 291
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Views Heading",
@@ -286,7 +286,7 @@
    "y": 129,
    "w": 200,
    "h": 28,
-   "fill": "$raised"
+   "fill": "#00000000"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Icon",
@@ -297,7 +297,7 @@
    "y": 136,
    "w": 14,
    "h": 14,
-   "fill": "$text"
+   "fill": "$muted"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Inbox Item / Inbox Label",
@@ -309,8 +309,8 @@
    "w": 137,
    "h": 16,
    "fontSize": 13,
-   "fontWeight": "600",
-   "fill": "$text",
+   "fontWeight": "normal",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "Inbox"
   },
@@ -325,7 +325,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$accent-text",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "12"
   },
@@ -353,7 +353,8 @@
    "x": 12,
    "y": 159,
    "w": 200,
-   "h": 28
+   "h": 28,
+   "fill": "$raised"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Important Item / Important Icon",
@@ -364,7 +365,7 @@
    "y": 166,
    "w": 14,
    "h": 14,
-   "fill": "$muted"
+   "fill": "$text"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Important Item / Important Label",
@@ -376,8 +377,8 @@
    "w": 129,
    "h": 16,
    "fontSize": 13,
-   "fontWeight": "normal",
-   "fill": "$muted",
+   "fontWeight": "600",
+   "fill": "$text",
    "fontFamily": "$sans",
    "content": "Important"
   },
@@ -392,7 +393,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$faint",
+   "fill": "$accent-text",
    "fontFamily": "$sans",
    "content": "7"
   },
@@ -659,12 +660,48 @@
    "content": "G K"
   },
   {
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Agent drafts Item",
+   "name": "Agent drafts Item",
+   "type": "frame",
+   "depth": 4,
+   "x": 12,
+   "y": 309,
+   "w": 200,
+   "h": 28
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Agent drafts Item / Agent drafts Icon",
+   "name": "Agent drafts Icon",
+   "type": "icon",
+   "depth": 5,
+   "x": 20,
+   "y": 316,
+   "w": 14,
+   "h": 14,
+   "fill": "$muted"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Agent drafts Item / Agent drafts Label",
+   "name": "Agent drafts Label",
+   "type": "text",
+   "depth": 5,
+   "x": 44,
+   "y": 315,
+   "w": 160,
+   "h": 16,
+   "fontSize": 13,
+   "fontWeight": "normal",
+   "fill": "$muted",
+   "fontFamily": "$sans",
+   "content": "Agent drafts"
+  },
+  {
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Starred Item",
    "name": "Starred Item",
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 309,
+   "y": 339,
    "w": 200,
    "h": 28
   },
@@ -674,7 +711,7 @@
    "type": "icon",
    "depth": 5,
    "x": 20,
-   "y": 316,
+   "y": 346,
    "w": 14,
    "h": 14,
    "fill": "$muted"
@@ -685,7 +722,7 @@
    "type": "text",
    "depth": 5,
    "x": 44,
-   "y": 315,
+   "y": 345,
    "w": 160,
    "h": 16,
    "fontSize": 13,
@@ -700,7 +737,7 @@
    "type": "text",
    "depth": 5,
    "x": 184,
-   "y": 315.5,
+   "y": 345.5,
    "w": 20,
    "h": 15,
    "hidden": true,
@@ -771,7 +808,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 339,
+   "y": 369,
    "w": 200,
    "h": 28
   },
@@ -781,7 +818,7 @@
    "type": "icon",
    "depth": 5,
    "x": 20,
-   "y": 346,
+   "y": 376,
    "w": 14,
    "h": 14,
    "fill": "$muted"
@@ -792,7 +829,7 @@
    "type": "text",
    "depth": 5,
    "x": 44,
-   "y": 345,
+   "y": 375,
    "w": 160,
    "h": 16,
    "fontSize": 13,
@@ -807,7 +844,7 @@
    "type": "frame",
    "depth": 3,
    "x": 12,
-   "y": 391,
+   "y": 421,
    "w": 200,
    "h": 149
   },
@@ -817,7 +854,7 @@
    "type": "text",
    "depth": 4,
    "x": 12,
-   "y": 391,
+   "y": 421,
    "w": 68,
    "h": 13,
    "fontSize": 11,
@@ -832,7 +869,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 406,
+   "y": 436,
    "w": 200,
    "h": 6
   },
@@ -842,7 +879,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 414,
+   "y": 444,
    "w": 200,
    "h": 30
   },
@@ -852,7 +889,7 @@
    "type": "icon",
    "depth": 5,
    "x": 20,
-   "y": 421.5,
+   "y": 451.5,
    "w": 15,
    "h": 15,
    "fill": "$muted"
@@ -863,7 +900,7 @@
    "type": "text",
    "depth": 5,
    "x": 45,
-   "y": 421,
+   "y": 451,
    "w": 134,
    "h": 16,
    "fontSize": 13,
@@ -878,7 +915,7 @@
    "type": "text",
    "depth": 5,
    "x": 189,
-   "y": 421.5,
+   "y": 451.5,
    "w": 15,
    "h": 15,
    "fontSize": 12,
@@ -893,7 +930,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 446,
+   "y": 476,
    "w": 200,
    "h": 30
   },
@@ -903,7 +940,7 @@
    "type": "ellipse",
    "depth": 5,
    "x": 20,
-   "y": 457,
+   "y": 487,
    "w": 8,
    "h": 8,
    "fill": "$acct-personal"
@@ -914,7 +951,7 @@
    "type": "text",
    "depth": 5,
    "x": 38,
-   "y": 453,
+   "y": 483,
    "w": 148,
    "h": 16,
    "fontSize": 13,
@@ -929,7 +966,7 @@
    "type": "text",
    "depth": 5,
    "x": 196,
-   "y": 453.5,
+   "y": 483.5,
    "w": 8,
    "h": 15,
    "fontSize": 12,
@@ -944,7 +981,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 478,
+   "y": 508,
    "w": 200,
    "h": 30
   },
@@ -954,7 +991,7 @@
    "type": "ellipse",
    "depth": 5,
    "x": 20,
-   "y": 489,
+   "y": 519,
    "w": 8,
    "h": 8,
    "fill": "$acct-work"
@@ -965,7 +1002,7 @@
    "type": "text",
    "depth": 5,
    "x": 38,
-   "y": 485,
+   "y": 515,
    "w": 144,
    "h": 16,
    "fontSize": 13,
@@ -980,7 +1017,7 @@
    "type": "text",
    "depth": 5,
    "x": 192,
-   "y": 485.5,
+   "y": 515.5,
    "w": 12,
    "h": 15,
    "fontSize": 12,
@@ -995,7 +1032,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 510,
+   "y": 540,
    "w": 200,
    "h": 30
   },
@@ -1005,7 +1042,7 @@
    "type": "ellipse",
    "depth": 5,
    "x": 20,
-   "y": 521,
+   "y": 551,
    "w": 8,
    "h": 8,
    "fill": "$acct-client"
@@ -1016,7 +1053,7 @@
    "type": "text",
    "depth": 5,
    "x": 38,
-   "y": 517,
+   "y": 547,
    "w": 148,
    "h": 16,
    "fontSize": 13,
@@ -1031,7 +1068,7 @@
    "type": "text",
    "depth": 5,
    "x": 196,
-   "y": 517.5,
+   "y": 547.5,
    "w": 8,
    "h": 15,
    "fontSize": 12,
@@ -1046,7 +1083,7 @@
    "type": "frame",
    "depth": 3,
    "x": 12,
-   "y": 564,
+   "y": 594,
    "w": 200,
    "h": 136
   },
@@ -1056,7 +1093,7 @@
    "type": "text",
    "depth": 4,
    "x": 12,
-   "y": 564,
+   "y": 594,
    "w": 49,
    "h": 13,
    "fontSize": 11,
@@ -1071,7 +1108,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 579,
+   "y": 609,
    "w": 200,
    "h": 6
   },
@@ -1081,7 +1118,7 @@
    "type": "frame",
    "depth": 4,
    "x": 12,
-   "y": 587,
+   "y": 617,
    "w": 200,
    "h": 113
   },
@@ -1091,7 +1128,7 @@
    "type": "frame",
    "depth": 5,
    "x": 22,
-   "y": 597,
+   "y": 627,
    "w": 180,
    "h": 15
   },
@@ -1101,7 +1138,7 @@
    "type": "ellipse",
    "depth": 6,
    "x": 22,
-   "y": 601,
+   "y": 631,
    "w": 7,
    "h": 7,
    "fill": "$ok"
@@ -1112,7 +1149,7 @@
    "type": "text",
    "depth": 6,
    "x": 37,
-   "y": 597,
+   "y": 627,
    "w": 74,
    "h": 15,
    "fontSize": 12,
@@ -1127,7 +1164,7 @@
    "type": "text",
    "depth": 5,
    "x": 22,
-   "y": 618,
+   "y": 648,
    "w": 180,
    "h": 51,
    "fontSize": 12,
@@ -1142,7 +1179,7 @@
    "type": "text",
    "depth": 5,
    "x": 22,
-   "y": 675,
+   "y": 705,
    "w": 147,
    "h": 15,
    "fontSize": 12,
@@ -1172,185 +1209,109 @@
    "h": 46
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab",
-   "name": "Important Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab",
+   "name": "All Tab",
    "type": "frame",
    "depth": 4,
    "x": 244,
    "y": 60,
-   "w": 75,
+   "w": 17,
    "h": 30
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row",
-   "name": "Important Tab Row",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab / All Tab Row",
+   "name": "All Tab Row",
    "type": "frame",
    "depth": 5,
    "x": 244,
    "y": 60,
-   "w": 75,
+   "w": 17,
    "h": 16
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Label",
-   "name": "Important Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab / All Tab Row / All Tab Label",
+   "name": "All Tab Label",
    "type": "text",
    "depth": 6,
    "x": 244,
    "y": 60,
-   "w": 62,
+   "w": 17,
    "h": 16,
    "fontSize": 13,
    "fontWeight": "600",
    "fill": "$text",
    "fontFamily": "$sans",
-   "content": "Important"
+   "content": "All"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Count",
-   "name": "Important Tab Count",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab / All Tab Underline",
+   "name": "All Tab Underline",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 244,
+   "y": 88,
+   "w": 17,
+   "h": 2,
+   "fill": "$accent"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab",
+   "name": "Unread Tab",
+   "type": "frame",
+   "depth": 4,
+   "x": 281,
+   "y": 60,
+   "w": 58,
+   "h": 30
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Row",
+   "name": "Unread Tab Row",
+   "type": "frame",
+   "depth": 5,
+   "x": 281,
+   "y": 60,
+   "w": 58,
+   "h": 16
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Row / Unread Tab Label",
+   "name": "Unread Tab Label",
    "type": "text",
    "depth": 6,
-   "x": 312,
+   "x": 281,
+   "y": 60,
+   "w": 45,
+   "h": 16,
+   "fontSize": 13,
+   "fontWeight": "normal",
+   "fill": "$muted",
+   "fontFamily": "$sans",
+   "content": "Unread"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Row / Unread Tab Count",
+   "name": "Unread Tab Count",
+   "type": "text",
+   "depth": 6,
+   "x": 332,
    "y": 60.5,
    "w": 7,
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$accent-text",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "7"
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Underline",
-   "name": "Important Tab Underline",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Underline",
+   "name": "Unread Tab Underline",
    "type": "rectangle",
    "depth": 5,
-   "x": 244,
+   "x": 281,
    "y": 88,
-   "w": 75,
-   "h": 2,
-   "fill": "$accent"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab",
-   "name": "Other Tab",
-   "type": "frame",
-   "depth": 4,
-   "x": 339,
-   "y": 60,
-   "w": 56,
-   "h": 30
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Row",
-   "name": "Other Tab Row",
-   "type": "frame",
-   "depth": 5,
-   "x": 339,
-   "y": 60,
-   "w": 56,
-   "h": 16
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Row / Other Tab Label",
-   "name": "Other Tab Label",
-   "type": "text",
-   "depth": 6,
-   "x": 339,
-   "y": 60,
-   "w": 35,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "normal",
-   "fill": "$muted",
-   "fontFamily": "$sans",
-   "content": "Other"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Row / Other Tab Count",
-   "name": "Other Tab Count",
-   "type": "text",
-   "depth": 6,
-   "x": 380,
-   "y": 60.5,
-   "w": 15,
-   "h": 15,
-   "fontSize": 12,
-   "fontWeight": "normal",
-   "fill": "$faint",
-   "fontFamily": "$sans",
-   "content": "23"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Underline",
-   "name": "Other Tab Underline",
-   "type": "rectangle",
-   "depth": 5,
-   "x": 339,
-   "y": 88,
-   "w": 56,
-   "h": 2,
-   "fill": "#00000000"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab",
-   "name": "Agent drafts Tab",
-   "type": "frame",
-   "depth": 4,
-   "x": 415,
-   "y": 60,
-   "w": 90,
-   "h": 30
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row",
-   "name": "Agent drafts Tab Row",
-   "type": "frame",
-   "depth": 5,
-   "x": 415,
-   "y": 60,
-   "w": 90,
-   "h": 16
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Label",
-   "name": "Agent drafts Tab Label",
-   "type": "text",
-   "depth": 6,
-   "x": 415,
-   "y": 60,
-   "w": 76,
-   "h": 16,
-   "fontSize": 13,
-   "fontWeight": "normal",
-   "fill": "$muted",
-   "fontFamily": "$sans",
-   "content": "Agent drafts"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Count",
-   "name": "Agent drafts Tab Count",
-   "type": "text",
-   "depth": 6,
-   "x": 497,
-   "y": 60.5,
-   "w": 8,
-   "h": 15,
-   "fontSize": 12,
-   "fontWeight": "normal",
-   "fill": "$faint",
-   "fontFamily": "$sans",
-   "content": "2"
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Underline",
-   "name": "Agent drafts Tab Underline",
-   "type": "rectangle",
-   "depth": 5,
-   "x": 415,
-   "y": 88,
-   "w": 90,
+   "w": 58,
    "h": 2,
    "fill": "#00000000"
   },
@@ -1359,9 +1320,9 @@
    "name": "Header Spacer",
    "type": "frame",
    "depth": 4,
-   "x": 525,
+   "x": 359,
    "y": 89,
-   "w": 231,
+   "w": 397,
    "h": 1
   },
   {
@@ -1537,7 +1498,8 @@
    "x": 232,
    "y": 167,
    "w": 584,
-   "h": 79
+   "h": 79,
+   "fill": "$row-unread"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Gutter 2",
@@ -1550,15 +1512,15 @@
    "h": 13
   },
   {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Gutter 2 / Account Dot 2",
-   "name": "Account Dot 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Gutter 2 / Unread Dot 2",
+   "name": "Unread Dot 2",
    "type": "ellipse",
    "depth": 6,
    "x": 245,
    "y": 182,
    "w": 8,
    "h": 8,
-   "fill": "$acct-client"
+   "fill": "$accent"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Main 2",
@@ -1630,7 +1592,7 @@
    "w": 538,
    "h": 16,
    "fontSize": 13,
-   "fontWeight": "500",
+   "fontWeight": "600",
    "fill": "$text",
    "fontFamily": "$sans",
    "content": "Re: Sprint 12 scope — one change on payments"
@@ -1672,6 +1634,17 @@
    "fill": "$line"
   },
   {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Account Stripe 2",
+   "name": "Account Stripe 2",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 233,
+   "y": 226,
+   "w": 3,
+   "h": 61,
+   "fill": "$acct-client"
+  },
+  {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3",
    "name": "Row 3",
    "type": "frame",
@@ -1690,17 +1663,6 @@
    "y": 256,
    "w": 10,
    "h": 13
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Gutter 3 / Account Dot 3",
-   "name": "Account Dot 3",
-   "type": "ellipse",
-   "depth": 6,
-   "x": 245,
-   "y": 261,
-   "w": 8,
-   "h": 8,
-   "fill": "$acct-personal"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Row Main 3",
@@ -1729,11 +1691,11 @@
    "depth": 7,
    "x": 266,
    "y": 256,
-   "w": 64,
+   "w": 63,
    "h": 18,
    "fontSize": 14,
-   "fontWeight": "600",
-   "fill": "$text-2",
+   "fontWeight": "normal",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "Mia Chen"
   },
@@ -1742,9 +1704,9 @@
    "name": "Row Spacer 3",
    "type": "frame",
    "depth": 7,
-   "x": 338,
+   "x": 337,
    "y": 264.5,
-   "w": 432,
+   "w": 433,
    "h": 1
   },
   {
@@ -1773,7 +1735,7 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "Dinner Saturday?"
   },
@@ -1798,7 +1760,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$muted",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "We could do the new place on Brunswick St, 7pm works for us."
   },
@@ -1812,6 +1774,17 @@
    "w": 538,
    "h": 1,
    "fill": "$line"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3 / Account Stripe 3",
+   "name": "Account Stripe 3",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 233,
+   "y": 305,
+   "w": 3,
+   "h": 61,
+   "fill": "$acct-personal"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4",
@@ -1832,17 +1805,6 @@
    "y": 335,
    "w": 10,
    "h": 13
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Gutter 4 / Account Dot 4",
-   "name": "Account Dot 4",
-   "type": "ellipse",
-   "depth": 6,
-   "x": 245,
-   "y": 340,
-   "w": 8,
-   "h": 8,
-   "fill": "$acct-work"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Row Main 4",
@@ -1871,11 +1833,11 @@
    "depth": 7,
    "x": 266,
    "y": 335,
-   "w": 32,
+   "w": 31,
    "h": 18,
    "fontSize": 14,
-   "fontWeight": "600",
-   "fill": "$text-2",
+   "fontWeight": "normal",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "Xero"
   },
@@ -1884,9 +1846,9 @@
    "name": "Row Spacer 4",
    "type": "frame",
    "depth": 7,
-   "x": 306,
+   "x": 305,
    "y": 343.5,
-   "w": 464,
+   "w": 465,
    "h": 1
   },
   {
@@ -1915,7 +1877,7 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "BAS for Oct–Dec is ready to lodge"
   },
@@ -1940,7 +1902,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$muted",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "Your activity statement has been prepared and is ready for r"
   },
@@ -1954,6 +1916,17 @@
    "w": 538,
    "h": 1,
    "fill": "$line"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 4 / Account Stripe 4",
+   "name": "Account Stripe 4",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 233,
+   "y": 384,
+   "w": 3,
+   "h": 61,
+   "fill": "$acct-work"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5",
@@ -1974,17 +1947,6 @@
    "y": 414,
    "w": 10,
    "h": 13
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Gutter 5 / Account Dot 5",
-   "name": "Account Dot 5",
-   "type": "ellipse",
-   "depth": 6,
-   "x": 245,
-   "y": 419,
-   "w": 8,
-   "h": 8,
-   "fill": "$acct-client"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Row Main 5",
@@ -2013,11 +1975,11 @@
    "depth": 7,
    "x": 266,
    "y": 414,
-   "w": 47,
+   "w": 46,
    "h": 18,
    "fontSize": 14,
-   "fontWeight": "600",
-   "fill": "$text-2",
+   "fontWeight": "normal",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "GitHub"
   },
@@ -2026,9 +1988,9 @@
    "name": "Row Spacer 5",
    "type": "frame",
    "depth": 7,
-   "x": 321,
+   "x": 320,
    "y": 422.5,
-   "w": 418,
+   "w": 419,
    "h": 1
   },
   {
@@ -2057,7 +2019,7 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "[tc-portal] Review requested on #9512"
   },
@@ -2082,7 +2044,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$muted",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "Patrick, you have been requested to review: Refactor billing"
   },
@@ -2096,6 +2058,17 @@
    "w": 538,
    "h": 1,
    "fill": "$line"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 5 / Account Stripe 5",
+   "name": "Account Stripe 5",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 233,
+   "y": 463,
+   "w": 3,
+   "h": 61,
+   "fill": "$acct-client"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6",
@@ -2116,17 +2089,6 @@
    "y": 493,
    "w": 10,
    "h": 13
-  },
-  {
-   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Gutter 6 / Account Dot 6",
-   "name": "Account Dot 6",
-   "type": "ellipse",
-   "depth": 6,
-   "x": 245,
-   "y": 498,
-   "w": 8,
-   "h": 8,
-   "fill": "$acct-work"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Row Main 6",
@@ -2155,11 +2117,11 @@
    "depth": 7,
    "x": 266,
    "y": 493,
-   "w": 78,
+   "w": 76,
    "h": 18,
    "fontSize": 14,
-   "fontWeight": "600",
-   "fill": "$text-2",
+   "fontWeight": "normal",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "AWS Billing"
   },
@@ -2168,9 +2130,9 @@
    "name": "Row Spacer 6",
    "type": "frame",
    "depth": 7,
-   "x": 352,
+   "x": 350,
    "y": 501.5,
-   "w": 387,
+   "w": 389,
    "h": 1
   },
   {
@@ -2199,7 +2161,7 @@
    "h": 16,
    "fontSize": 13,
    "fontWeight": "normal",
-   "fill": "$text",
+   "fill": "$muted",
    "fontFamily": "$sans",
    "content": "Your invoice for November is available"
   },
@@ -2224,7 +2186,7 @@
    "h": 15,
    "fontSize": 12,
    "fontWeight": "normal",
-   "fill": "$muted",
+   "fill": "$faint",
    "fontFamily": "$sans",
    "content": "Total due: USD 412.88. View the invoice in the Billing and C"
   },
@@ -2238,6 +2200,17 @@
    "w": 538,
    "h": 1,
    "fill": "$line"
+  },
+  {
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 6 / Account Stripe 6",
+   "name": "Account Stripe 6",
+   "type": "rectangle",
+   "depth": 5,
+   "x": 233,
+   "y": 542,
+   "w": 3,
+   "h": 61,
+   "fill": "$acct-work"
   },
   {
    "path": "Window — Unified Inbox — Light / Body / Message List / List Footer",

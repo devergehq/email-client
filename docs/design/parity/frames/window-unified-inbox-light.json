@@ -216,9 +216,9 @@
    "text": {
     "content": "Inbox",
     "size": 13,
-    "weight": 600,
-    "colour_token": "text",
-    "colour": "#1D1D1F"
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
   },
@@ -238,8 +238,8 @@
     "content": "12",
     "size": 12,
     "weight": 400,
-    "colour_token": "accent-text",
-    "colour": "#1F5FD6"
+    "colour_token": "faint",
+    "colour": "#66666C"
    },
    "check_text": "size,weight,colour"
   },
@@ -271,9 +271,9 @@
    "text": {
     "content": "Important",
     "size": 13,
-    "weight": 400,
-    "colour_token": "muted",
-    "colour": "#5F5F66"
+    "weight": 600,
+    "colour_token": "text",
+    "colour": "#1D1D1F"
    },
    "check_text": "size,weight,colour"
   },
@@ -414,12 +414,46 @@
    "check_text": "size,weight,colour"
   },
   {
+   "name": "Agent drafts Item",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Agent drafts Item",
+   "role": "region",
+   "bounds": [
+    12,
+    309,
+    200,
+    28
+   ],
+   "selector": "sidebar-item-agent-drafts",
+   "check": "xywh"
+  },
+  {
+   "name": "Agent drafts Label",
+   "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Agent drafts Item / Agent drafts Label",
+   "role": "text",
+   "bounds": [
+    44,
+    315,
+    160,
+    16
+   ],
+   "selector": "sidebar-label-agent-drafts",
+   "check": "xyh",
+   "text": {
+    "content": "Agent drafts",
+    "size": 13,
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
+   },
+   "check_text": "size,weight,colour"
+  },
+  {
    "name": "Starred Item",
    "path": "Window — Unified Inbox — Light / Body / Sidebar / Views Section / Starred Item",
    "role": "region",
    "bounds": [
     12,
-    309,
+    339,
     200,
     28
    ],
@@ -432,7 +466,7 @@
    "role": "text",
    "bounds": [
     44,
-    315,
+    345,
     160,
     16
    ],
@@ -453,7 +487,7 @@
    "role": "region",
    "bounds": [
     12,
-    339,
+    369,
     200,
     28
    ],
@@ -466,7 +500,7 @@
    "role": "text",
    "bounds": [
     44,
-    345,
+    375,
     160,
     16
    ],
@@ -487,7 +521,7 @@
    "role": "text",
    "bounds": [
     12,
-    391,
+    421,
     68,
     13
    ],
@@ -508,7 +542,7 @@
    "role": "region",
    "bounds": [
     12,
-    414,
+    444,
     200,
     30
    ],
@@ -521,7 +555,7 @@
    "role": "text",
    "bounds": [
     45,
-    421,
+    451,
     134,
     16
    ],
@@ -542,7 +576,7 @@
    "role": "region",
    "bounds": [
     12,
-    446,
+    476,
     200,
     30
    ],
@@ -555,7 +589,7 @@
    "role": "text",
    "bounds": [
     38,
-    453,
+    483,
     148,
     16
    ],
@@ -576,7 +610,7 @@
    "role": "region",
    "bounds": [
     12,
-    478,
+    508,
     200,
     30
    ],
@@ -589,7 +623,7 @@
    "role": "text",
    "bounds": [
     38,
-    485,
+    515,
     144,
     16
    ],
@@ -610,7 +644,7 @@
    "role": "region",
    "bounds": [
     12,
-    510,
+    540,
     200,
     30
    ],
@@ -623,7 +657,7 @@
    "role": "text",
    "bounds": [
     38,
-    517,
+    547,
     148,
     16
    ],
@@ -644,7 +678,7 @@
    "role": "text",
    "bounds": [
     12,
-    564,
+    594,
     49,
     13
    ],
@@ -665,7 +699,7 @@
    "role": "region",
    "bounds": [
     12,
-    587,
+    617,
     200,
     113
    ],
@@ -699,32 +733,32 @@
    "check": "xywh"
   },
   {
-   "name": "Important Tab",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab",
+   "name": "All Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab",
    "role": "region",
    "bounds": [
     244,
     60,
-    75,
+    17,
     30
    ],
    "selector": "list-tab-0",
    "check": "xywh"
   },
   {
-   "name": "Important Tab Label",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Label",
+   "name": "All Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / All Tab / All Tab Row / All Tab Label",
    "role": "text",
    "bounds": [
     244,
     60,
-    62,
+    17,
     16
    ],
    "selector": "list-tab-label-0",
    "check": "xyh",
    "text": {
-    "content": "Important",
+    "content": "All",
     "size": 13,
     "weight": 600,
     "colour_token": "text",
@@ -733,53 +767,32 @@
    "check_text": "size,weight,colour"
   },
   {
-   "name": "Important Tab Count",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Important Tab / Important Tab Row / Important Tab Count",
-   "role": "text",
-   "bounds": [
-    312,
-    60.5,
-    7,
-    15
-   ],
-   "selector": "list-tab-count-0",
-   "check": "xyh",
-   "text": {
-    "content": "7",
-    "size": 12,
-    "weight": 400,
-    "colour_token": "accent-text",
-    "colour": "#1F5FD6"
-   },
-   "check_text": "size,weight,colour"
-  },
-  {
-   "name": "Other Tab",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab",
+   "name": "Unread Tab",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab",
    "role": "region",
    "bounds": [
-    339,
+    281,
     60,
-    56,
+    58,
     30
    ],
    "selector": "list-tab-1",
    "check": "xywh"
   },
   {
-   "name": "Other Tab Label",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Other Tab / Other Tab Row / Other Tab Label",
+   "name": "Unread Tab Label",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Row / Unread Tab Label",
    "role": "text",
    "bounds": [
-    339,
+    281,
     60,
-    35,
+    45,
     16
    ],
    "selector": "list-tab-label-1",
    "check": "xyh",
    "text": {
-    "content": "Other",
+    "content": "Unread",
     "size": 13,
     "weight": 400,
     "colour_token": "muted",
@@ -788,53 +801,19 @@
    "check_text": "size,weight,colour"
   },
   {
-   "name": "Agent drafts Tab",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab",
-   "role": "region",
-   "bounds": [
-    415,
-    60,
-    90,
-    30
-   ],
-   "selector": "list-tab-2",
-   "check": "xywh"
-  },
-  {
-   "name": "Agent drafts Tab Label",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Label",
+   "name": "Unread Tab Count",
+   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Unread Tab / Unread Tab Row / Unread Tab Count",
    "role": "text",
    "bounds": [
-    415,
-    60,
-    76,
-    16
-   ],
-   "selector": "list-tab-label-2",
-   "check": "xyh",
-   "text": {
-    "content": "Agent drafts",
-    "size": 13,
-    "weight": 400,
-    "colour_token": "muted",
-    "colour": "#5F5F66"
-   },
-   "check_text": "size,weight,colour"
-  },
-  {
-   "name": "Agent drafts Tab Count",
-   "path": "Window — Unified Inbox — Light / Body / Message List / List Header / Agent drafts Tab / Agent drafts Tab Row / Agent drafts Tab Count",
-   "role": "text",
-   "bounds": [
-    497,
+    332,
     60.5,
-    8,
+    7,
     15
    ],
-   "selector": "list-tab-count-2",
+   "selector": "list-tab-count-1",
    "check": "xyh",
    "text": {
-    "content": "2",
+    "content": "7",
     "size": 12,
     "weight": 400,
     "colour_token": "faint",
@@ -988,7 +967,7 @@
    "text": {
     "content": "Re: Sprint 12 scope — one change on payments",
     "size": 13,
-    "weight": 500,
+    "weight": 600,
     "colour_token": "text",
     "colour": "#1D1D1F"
    },
@@ -1029,6 +1008,19 @@
    "check": "xywh"
   },
   {
+   "name": "Unread Dot 2",
+   "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 2 / Row Gutter 2 / Unread Dot 2",
+   "role": "shape",
+   "bounds": [
+    245,
+    182,
+    8,
+    8
+   ],
+   "selector": "row-unread-2",
+   "check": "xywh"
+  },
+  {
    "name": "Row 3",
    "path": "Window — Unified Inbox — Light / Body / Message List / Rows / Row 3",
    "role": "region",
@@ -1048,7 +1040,7 @@
    "bounds": [
     266,
     256,
-    64,
+    63,
     18
    ],
    "selector": "row-sender-3",
@@ -1056,9 +1048,9 @@
    "text": {
     "content": "Mia Chen",
     "size": 14,
-    "weight": 600,
-    "colour_token": "text-2",
-    "colour": "#3A3A3F"
+    "weight": 400,
+    "colour_token": "muted",
+    "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
   },
@@ -1078,8 +1070,8 @@
     "content": "Dinner Saturday?",
     "size": 13,
     "weight": 400,
-    "colour_token": "text",
-    "colour": "#1D1D1F"
+    "colour_token": "muted",
+    "colour": "#5F5F66"
    },
    "check_text": "size,weight,colour"
   },
@@ -1099,8 +1091,8 @@
     "content": "We could do the new place on Brunswick St, 7pm works for us.",
     "size": 12,
     "weight": 400,
-    "colour_token": "muted",
-    "colour": "#5F5F66"
+    "colour_token": "faint",
+    "colour": "#66666C"
    },
    "check_text": "size,weight,colour"
   },

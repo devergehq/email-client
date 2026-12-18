@@ -652,7 +652,7 @@ fn win_22_sidebar_order_and_account_folders() {
     let labels: Vec<String> = m.sidebar().into_iter().map(|(l, _)| l).collect();
     assert_eq!(
         labels,
-        ["Inbox", "Important", "Other", "Other › Notifications", "Other › Marketing", "Screener", "Starred", "Muted", "Searches", "Invoices", "ME", "DEV", "ACME"]
+        ["Inbox", "Important", "Other", "Other › Notifications", "Other › Marketing", "Screener", "Agent drafts", "Starred", "Muted", "Searches", "Invoices", "ME", "DEV", "ACME"]
     );
     assert!(!labels.iter().any(|l| l == "Critical" || l == "Notifications" || l == "Feed"));
     let dev = labels.iter().position(|l| l == "DEV").unwrap();

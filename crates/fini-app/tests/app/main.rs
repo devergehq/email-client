@@ -10,6 +10,7 @@ mod compose;
 mod compose_ui;
 mod keymap;
 mod menus;
+mod nav_unread;
 mod parity;
 mod pixels;
 mod privacy;
