@@ -142,6 +142,9 @@ pub fn accent_set(name: &str) -> Option<&'static AccentSet> {
 pub enum AccentRole {
     Selection,
     UnreadDot,
+    /// An unread row's background: a faint wash of the accent over the
+    /// window, lighter than the selected row (D170).
+    UnreadRow,
     Link,
     DefaultButton,
     FocusRing,
@@ -251,10 +254,14 @@ impl Theme {
         to_hsla(self.c(name))
     }
 
-    /// The accent, only for its five roles.
+    /// The accent, only for its roles.
     pub fn accent(&self, role: AccentRole) -> Rgba {
         let s = self.accent;
         match (role, self.dark()) {
+            // 5 % of the fill over the light window, 10 % over the dark one:
+            // visible on a row, and well short of the selected fill.
+            (AccentRole::UnreadRow, false) => s.light_fill.with_alpha(13).over(self.c("bg.window")),
+            (AccentRole::UnreadRow, true) => s.dark_fill.with_alpha(26).over(self.c("bg.window")),
             (AccentRole::Selection, false) => s.light_selected,
             (AccentRole::Selection, true) => s.dark_selected,
             (AccentRole::DefaultButton, false) => s.light_fill,
@@ -292,6 +299,7 @@ impl Theme {
             "accent.text" => Some(self.accent(AccentRole::Link)),
             "focus.ring" => Some(self.accent(AccentRole::FocusRing)),
             "unread.dot" => Some(self.accent(AccentRole::UnreadDot)),
+            "bg.row.unread" => Some(self.accent(AccentRole::UnreadRow)),
             n => self.color(n),
         }
     }
@@ -355,10 +363,10 @@ impl Theme {
             "font.ui" => self.type_token(13.0, 18.0, 400),
             "font.ui.emphasis" => self.type_token(13.0, 18.0, 600),
             // The row's lead line: 14 / 18 where the row has a subject under it,
-            // 13 / 16 in Compact's one-line row. Read 600, unread 700 (0.1.11).
+            // 13 / 16 in Compact's one-line row. Read 400, unread 700 (D170).
             "font.list.sender" | "font.list.sender.unread" => {
                 let (size, line) = if self.density == Density::Compact { (13.0, 16.0) } else { (14.0, 18.0) };
-                self.type_token(size, line, if name.ends_with(".unread") { 700 } else { 600 })
+                self.type_token(size, line, if name.ends_with(".unread") { 700 } else { 400 })
             }
             "font.list.subject" => self.type_token(13.0, 16.0, 400),
             "font.list.subject.unread" => self.type_token(13.0, 16.0, 600),

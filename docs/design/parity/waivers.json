@@ -35,18 +35,14 @@
  },
  "window-unified-inbox-dark": {
   "Agent Activity": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
-  "Agent drafts Tab Count": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
   "Agents Heading": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
   "Body Para 1 | drawn": "D3 (fini-html-reader): the reader body is that session's area and is not probed yet. Remove when its paragraphs carry .probe(...).",
-  "Message Chips": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
-  "Agent drafts Tab | bounds": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches."
+  "Message Chips": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches."
  },
  "window-unified-inbox-light": {
   "Agent Activity": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
-  "Agent drafts Tab Count": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
   "Agents Heading": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
   "Body Para 1 | drawn": "D3 (fini-html-reader): the reader body is that session's area and is not probed yet. Remove when its paragraphs carry .probe(...).",
-  "Message Chips": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches.",
-  "Agent drafts Tab | bounds": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches."
+  "Message Chips": "M2 (expires with M2): MCP agents, agent summaries, agent stars and the Agent Drafts queue are M2 features (16-roadmap) with no live source yet. Remove when M2 draws them; the gate fails this waiver as stale the moment the node matches."
  }
 }
